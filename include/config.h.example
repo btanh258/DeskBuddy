@@ -1,0 +1,61 @@
+// Desk Buddy — private config TEMPLATE.
+// Copy this file to `config.h` in the same folder and fill in YOUR values.
+// `config.h` is in .gitignore and must NEVER be committed / pushed to GitHub.
+// Only the local key (16 chars) and WiFi password are secrets; LAN IPs below
+// are your own network addresses, not credentials — still, keep config.h local.
+#pragma once
+
+// ---- Firmware ----
+#define FW_VERSION "0.1.0"
+#define FW_NAME "DeskBuddy"
+
+// ---- WiFi (fallback; first boot uses WiFiManager captive portal "DeskBuddy-Setup") ----
+#define WIFI_SSID "YOUR_WIFI_SSID"
+#define WIFI_PASS "YOUR_WIFI_PASSWORD"
+
+// ---- Time ----
+#define TZ_INFO "ICT-7"  // Vietnam, UTC+7. NTP: pool.ntp.org
+#define NTP_SERVER "pool.ntp.org"
+
+// ---- Weather — Tan Phu, Dong Nai (Open-Meteo, no API key) ----
+// GeoHack: Tan Phu district, Dong Nai = 11.272, 107.4367
+#define WEATHER_LAT 11.272
+#define WEATHER_LON 107.437
+#define WEATHER_LOCATION "Tan Phu, Dong Nai"
+#define WEATHER_TZ "Asia/Ho_Chi_Minh"
+
+// ---- Printer — Creality SPARKX i7, Klipper/Moonraker on LAN ----
+// Verified by user: http://192.168.1.167:7125/printer/objects/query?...
+#define PRINTER_HOST "192.168.1.167"
+#define PRINTER_PORT 7125
+
+// ---- GitHub OTA ----
+// Public repo that hosts releases. Firmware is downloaded from
+// https://github.com/<owner>/<repo>/releases/latest/download/firmware.bin
+// Fill in after creating the repo; leave empty to disable GitHub OTA
+// (local web OTA at http://<desk-buddy-ip>/update still works).
+#define GITHUB_OWNER "btanh258"
+#define GITHUB_REPO "DeskBuddy"
+
+// ---- Tuya LAN (v3.5, LynkTuyaLocal) ----
+// Get IP + local key per device with TinyTuya (see docs/TUYA.md).
+// The local key is the secret. NEVER put the real key in a public file.
+// DPS map (from the user's TinyTuya dump — names, not keys):
+//   Light Bedroom (bulb E27): DPS 20 switch, 21 mode white/colour,
+//     22 brightness 10-1000, 23 temp 0-1000, 24 colour HSV JSON, 26 countdown
+//   Switch Terrarium / Switch Fish Tank: DPS 1 switch, 9 countdown
+//   Plug Sparkx i7: DPS 1 switch, 17 kWh x1000, 18 mA, 19 W x10, 20 V x10
+#define TUYA_BULB_IP "192.168.1.11"
+#define TUYA_BULB_KEY "YOUR_BULB_LOCAL_KEY_16"
+#define TUYA_TERRARIUM_IP "192.168.1.15"
+#define TUYA_TERRARIUM_KEY "YOUR_TERRARIUM_LOCAL_KEY"
+#define TUYA_FISHTANK_IP "192.168.1.17"
+#define TUYA_FISHTANK_KEY "YOUR_FISHTANK_LOCAL_KEY"
+#define TUYA_PLUG_IP "192.168.1.20"
+#define TUYA_PLUG_KEY "YOUR_PLUG_LOCAL_KEY_16"
+
+// ---- Hardware: JC2432W328 (plain, resistive touch) ----
+// Backlight GPIO 21, speaker GPIO 26. If yours is the JC2432W328C
+// (capacitive touch), define CYD_CAPACITIVE in platformio.ini instead.
+#define PIN_BACKLIGHT 21
+#define PIN_SPEAKER 26
