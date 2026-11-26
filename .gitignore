@@ -1,0 +1,24 @@
+# PlatformIO
+.pio/
+.pioenvs/
+.piolibdeps/
+.vscode/
+# Private config — NEVER commit. Contains WiFi password, Tuya local keys,
+# device IDs and LAN IPs. Copy the .example files and fill them in locally.
+include/config.h
+include/private_config.h
+include/secrets.h
+*.local.h
+# Build outputs / local test files
+firmware.bin
+*.bin
+*.elf
+*.map
+.DS_Store
+Thumbs.db
+# Any file the user was given separately that contains Tuya keys
+devices.json
+snapshot.json
+tuya-raw.json
+tinytuya.json
+Test_light_bedroom.py
