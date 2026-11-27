@@ -1,0 +1,1 @@
+{"author":"DeskBuddy","connections":[["esp:TX","$serialMonitor:RX","",[]],["esp:RX","$serialMonitor:TX","",[]]],"editor":"wokwi","parts":[{"attrs":{},"id":"esp","left":0,"rotate":90,"top":0,"type":"board-esp32-2432s028r"}],"version":1}

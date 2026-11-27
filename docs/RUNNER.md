@@ -41,6 +41,14 @@ Nhung GitHub dang tam dung + Contents API chan file `.github/workflows/*`
 
 Workflow chay khi: push doi code (`src/`, `include/`, `platformio.ini`,
 `diagram.json`, `wokwi.toml`, `tools/`) hoac bam Run workflow tay.
+Sim chay bang `diagram-ci.json` (ban sao cua `diagram.json` nhung bo day
+loa): wokwi-cli kiem tra so do chat hon VS Code — part CYD khong co chan
+GPIO 26 nen day loa `esp:26` bi bao invalid-pin, sim khong chay duoc
+(Sim test #17). Loa khong can cho test headless; sim tren VS Code van
+dung `diagram.json` goc. Luu y phu: day loa khong co chan that trong sim
+cung giai thich vi sao tieng "chip" khoi dong khong nghe duoc trong sim
+o v0.3.14 — day noi toi chan khong ton tai nen coi chua bao gio keu
+trong mo phong, khong phai do LEDC hay bit-bang.
 
 Doc ket qua o dau:
 - Tab Actions > lan chay "Sim test" > xem log step "Check log"
