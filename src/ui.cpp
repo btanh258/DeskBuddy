@@ -12,20 +12,28 @@
 
 // Corner radius helper. In the sim (v0.3.10) every radius is 0:
 // v0.3.9 proved hiding the rounded-rect AQI card unblocks chunk 3
-// (flush #3+#4 appeared), so rounded-corner rendering is the prime
-// suspect for the stalls. Square corners in the sim only; the real
-// board keeps the rounded design.
-#ifdef DESKBUDDY_WOKWI
-#define R(x) 0
-#else
+// v0.3.18: rounded corners restored everywhere (sim + real board).
+// The heap fix below (draw buffer 320x12 + LV_MEM_SIZE 56K) should
+// leave enough headroom for the corner-mask allocation that stalled
+// v0.3.0-0.3.9 on the 99%-full 48K heap. If the sim still stalls,
+// the heap is still too small.
 #define R(x) (x)
-#endif
 static TFT_eSPI tft;
 // Touch bus: the CYD's XPT2046 is on its own SPI bus (VSPI), the
 // display on HSPI — same assignment on the real board and in the sim
 // (the integrated CYD part in Wokwi hardwires the display to the
 // CYD's HSPI pins 13/14/15/2, so the sim uses HSPI too).
+#ifdef DESKBUDDY_WOKWI
+// Sim (v0.3.17): try the touch on HSPI, shared with the display.
+// The VSPI reads in v0.3.14-16 returned only garbage (floating MISO:
+// all-0 one run, all-1 the next), i.e. no touch chip answers on VSPI
+// in the sim — the Wokwi part may wire its touch to the display's
+// HSPI bus instead. Data pins are the display's (SCK 14 / MISO 12 /
+// MOSI 13), CS stays 33. Real board keeps VSPI (25/39/32/33).
+static SPIClass touchSPI(HSPI);
+#else
 static SPIClass touchSPI(VSPI);
+#endif
 static XPT2046_Touchscreen ts(33, 36);  // CS 33, IRQ 36 (resistive fallback)
 // JC2432W328C default: CST816/CST820 capacitive touch on I2C.
 // SDA 33 / SCL 32 / RST 25, address 0x15. Probed first at boot; if no
@@ -36,7 +44,7 @@ static XPT2046_Touchscreen ts(33, 36);  // CS 33, IRQ 36 (resistive fallback)
 #define CST816_RST 25
 static bool touchCap = false;
 static lv_disp_draw_buf_t drawBuf;
-static lv_color_t buf1[320 * 24];
+static lv_color_t buf1[320 * 12];
 static lv_disp_drv_t dispDrv;
 static lv_indev_drv_t indevDrv;
 static uint32_t flushCount = 0;
@@ -392,10 +400,22 @@ void uiBegin() {
 #else
   touchCap = cst816Probe();
 #endif
-  if (!touchCap) { touchSPI.begin(25, 39, 32, 33); ts.begin(touchSPI); ts.setRotation(1); }
+  if (!touchCap) {
+#ifdef DESKBUDDY_WOKWI
+    touchSPI.begin(14, 12, 13, 33);  // HSPI data pins (shared with display), CS 33
+#else
+    // Gemini review §5.3.1: the CST816 probe began I2C (Wire) on pins
+    // 33/32, which the XPT2046 SPI bus also uses. Release the pins from
+    // I2C before reconfiguring them for SPI, or the fallback bus can
+    // misbehave.
+    Wire.end();
+    touchSPI.begin(25, 39, 32, 33);
+#endif
+    ts.begin(touchSPI); ts.setRotation(1);
+  }
 
   lv_init();
-  lv_disp_draw_buf_init(&drawBuf, buf1, nullptr, 320 * 24);
+  lv_disp_draw_buf_init(&drawBuf, buf1, nullptr, 320 * 12);
   lv_disp_drv_init(&dispDrv);
   dispDrv.hor_res = 320; dispDrv.ver_res = 240;
   dispDrv.flush_cb = flushCb; dispDrv.draw_buf = &drawBuf;
@@ -428,6 +448,20 @@ void uiBegin() {
     lv_obj_set_style_bg_color(t, lv_color_hex(colBg), 0);
 
   buildHome(); buildTimer(); buildLights(); buildPrinter(); buildSettings(); buildWork();
+#ifdef DESKBUDDY_WOKWI
+  // Heap check (v0.3.18, Gemini review §5.1): LVGL heap + system DRAM
+  // after building all 6 pages. Rounded corners need a mask allocation
+  // bigger than the biggest free LVGL block; this line proves the 56K
+  // heap leaves enough headroom (v0.3.11 on the 48K heap: free ~768,
+  // biggest ~740, used 99%).
+  { lv_mem_monitor_t mon; lv_mem_monitor(&mon);
+    Serial.print("mem after UI build LVGL free="); Serial.print(mon.free_size);
+    Serial.print(" biggest="); Serial.print(mon.free_biggest_size);
+    Serial.print(" used="); Serial.print(mon.used_pct);
+    Serial.print("% frag="); Serial.print(mon.frag_pct);
+    Serial.print("% | sys free="); Serial.print(ESP.getFreeHeap());
+    Serial.print(" maxBlock="); Serial.println(ESP.getMaxAllocHeap()); }
+#endif
   // LVGL 8.3 tileview has no set_tile API; the first added tile (0,0)
   // is active by default, so nothing to do here.
 #ifdef DESKBUDDY_WOKWI
@@ -476,17 +510,7 @@ void uiTick() {
   if (last == 0) last = now;
   lv_tick_inc(now - last);
   last = now;
-#ifdef DESKBUDDY_WOKWI
-  // Sim diagnostics (v0.3.3): log tick entry/exit so a hang inside
-  // lv_timer_handler (the refresh) is visible — entry without exit
-  // means the refresh never returned.
-  Serial.print("uiTick tick="); Serial.print(lv_tick_get());
-  Serial.print(" flush="); Serial.println(flushCount);
-#endif
   lv_timer_handler();
-#ifdef DESKBUDDY_WOKWI
-  Serial.println("uiTick done");
-#endif
   if (toast && millis() > toastUntil) { lv_obj_del(toast); toast = nullptr; }
   delay(5);
 }

@@ -5,7 +5,7 @@
 #define LV_CONF_H
 #define LV_CONF_INCLUDE_SIMPLE 1
 #define LV_COLOR_DEPTH 16
-#define LV_MEM_SIZE (48U * 1024U)
+#define LV_MEM_SIZE (56U * 1024U)
 #define LV_MEM_ADR 0
 #define LV_USE_PERF_MONITOR 0
 #define LV_USE_LOG 0

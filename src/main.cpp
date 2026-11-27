@@ -1,4 +1,4 @@
-// Desk Buddy v0.3.15 — main: WiFi, NTP, polling schedule, local + GitHub OTA.
+// Desk Buddy v0.3.19 — main: WiFi, NTP, polling schedule, local + GitHub OTA.
 // Hardware: JC2432W328C, ESP32-WROOM-32, 2.8" 240x320 ST7789, CST816 touch.
 #if !__has_include("config.h")
 #error "Copy include/config.h.example to include/config.h and fill in your values (see README)."
@@ -226,13 +226,16 @@ void setup() {
 void loop() {
   unsigned long now = millis();
 #ifdef DESKBUDDY_WOKWI
-  // Sim diagnostics (v0.3.3): heartbeat at the top of every loop
-  // iteration — millis, LVGL tick, flush count, deepest row flushed,
-  // and how many invalid areas LVGL still owes (inv_p). If this
-  // stops advancing, loop() is stuck (in uiTick or in a blocking
-  // network call); if it advances but flush/maxY never grow, LVGL
-  // is not rendering.
-  {
+  // Sim diagnostics (v0.3.3, throttled in v0.3.19): a short heartbeat
+  // proving loop() is alive — millis, LVGL tick, flush count, deepest
+  // row flushed, and how many invalid areas LVGL still owes (inv_p).
+  // It used to print every iteration (~7 ms) and flooded the log, so
+  // now it prints once every 5 s. If it stops advancing, loop() is
+  // stuck (in uiTick or in a blocking network call); if it advances
+  // but flush/maxY never grow, LVGL is not rendering.
+  static unsigned long lastBeat = 0;
+  if (now - lastBeat >= 5000) {
+    lastBeat = now;
     lv_disp_t* d0 = lv_disp_get_default();
     Serial.print("loop ms="); Serial.print(now);
     Serial.print(" tick="); Serial.print(lv_tick_get());
