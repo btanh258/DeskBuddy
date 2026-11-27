@@ -1,5 +1,5 @@
-// Desk Buddy v0.1.0 — main: WiFi, NTP, polling schedule, local + GitHub OTA.
-// Hardware: JC2432W328, ESP32-WROOM-32, 2.8" 240x320, XPT2046 touch.
+// Desk Buddy v0.3.15 — main: WiFi, NTP, polling schedule, local + GitHub OTA.
+// Hardware: JC2432W328C, ESP32-WROOM-32, 2.8" 240x320 ST7789, CST816 touch.
 #if !__has_include("config.h")
 #error "Copy include/config.h.example to include/config.h and fill in your values (see README)."
 #endif
@@ -43,7 +43,7 @@ static void webSetup() {
       "<input type='file' name='firmware'><input type='submit' value='Update'></form>");
   });
   server.on("/update", HTTP_POST, []() {
-    server.send(200, "text/plain", Update.hasError() ? "Update FAILED" : "Update OK — rebooting");
+    server.send(200, "text/plain", Update.hasError() ? "Update FAILED" : "Update OK - rebooting");
     delay(500); ESP.restart();
   }, []() {
     HTTPUpload& up = server.upload();
@@ -101,7 +101,7 @@ void otaCheckGithub() {
   }
   h2.end();
   if (!Update.end(true)) { uiSetStatus("OTA: Update.end failed"); return; }
-  uiSetStatus("OTA done — rebooting");
+  uiSetStatus("OTA done - rebooting");
   beepAlarm(); delay(500); ESP.restart();
 }
 
@@ -123,38 +123,161 @@ static void saveAlarms() {
     snprintf(k, sizeof(k), "al%den", i); prefs.putBool(k, g_timer.alarms[i].enabled);
   }
 }
+static void loadWork() {
+  g_work.running = prefs.getBool("wk_run", false);
+  g_work.paused = prefs.getBool("wk_pause", false);
+  g_work.sitSec = prefs.getInt("wk_sit", 0);
+  g_work.sinceWater = prefs.getInt("wk_sw", 0);
+  g_work.sinceMove = prefs.getInt("wk_sm", 0);
+  g_work.sinceEye = prefs.getInt("wk_se", 0);
+  g_work.waterGlasses = prefs.getInt("wk_wtr", 0);
+  g_work.waterYday = prefs.getInt("wk_wyd", -1);
+  g_work.medCount = constrain(prefs.getInt("wk_medn", 2), 1, WORK_MED_MAX);
+  for (int i = 0; i < WORK_MED_MAX; i++) {
+    char k[16];
+    snprintf(k, sizeof(k), "md%dh", i); g_work.meds[i].hour = prefs.getInt(k, 8 + i * 6);
+    snprintf(k, sizeof(k), "md%dm", i); g_work.meds[i].minute = prefs.getInt(k, 0);
+    snprintf(k, sizeof(k), "md%de", i); g_work.meds[i].enabled = prefs.getBool(k, i < 2);
+    snprintf(k, sizeof(k), "md%df", i); g_work.meds[i].firedYday = prefs.getInt(k, -1);
+    snprintf(k, sizeof(k), "md%dt", i); g_work.meds[i].taken = prefs.getBool(k, false);
+  }
+  // A reboot must not resume a session mid-snooze with stale counters.
+  g_work.snoozeWaterAt = g_work.snoozeMoveAt = -1;
+  g_work.snoozeMedUntil = 0; g_work.medEventSlot = -1;
+}
+static void saveWork() {
+  prefs.putBool("wk_run", g_work.running);
+  prefs.putBool("wk_pause", g_work.paused);
+  prefs.putInt("wk_sit", (int)g_work.sitSec);
+  prefs.putInt("wk_sw", (int)g_work.sinceWater);
+  prefs.putInt("wk_sm", (int)g_work.sinceMove);
+  prefs.putInt("wk_se", (int)g_work.sinceEye);
+  prefs.putInt("wk_wtr", g_work.waterGlasses);
+  prefs.putInt("wk_wyd", g_work.waterYday);
+  prefs.putInt("wk_medn", g_work.medCount);
+  for (int i = 0; i < WORK_MED_MAX; i++) {
+    char k[16];
+    snprintf(k, sizeof(k), "md%dh", i); prefs.putInt(k, g_work.meds[i].hour);
+    snprintf(k, sizeof(k), "md%dm", i); prefs.putInt(k, g_work.meds[i].minute);
+    snprintf(k, sizeof(k), "md%de", i); prefs.putBool(k, g_work.meds[i].enabled);
+    snprintf(k, sizeof(k), "md%df", i); prefs.putInt(k, g_work.meds[i].firedYday);
+    snprintf(k, sizeof(k), "md%dt", i); prefs.putBool(k, g_work.meds[i].taken);
+  }
+}
 
 void setup() {
   Serial.begin(115200);
+  delay(100);
+  Serial.println();
+  Serial.println("DeskBuddy v" FW_VERSION " starting...");
   soundBegin();
   loadAlarms();
+  loadWork();
   uiBegin();
+  Serial.println("UI ready");
   uiSetStatus("Connecting WiFi...");
 
+#ifdef DESKBUDDY_WOKWI
+  // Wokwi simulator: the virtual WiFi gateway is the open AP "Wokwi-GUEST".
+  // (WiFiManager's captive portal can't be opened inside the simulator.)
+  uiSetStatus("Connecting WiFi (Wokwi-GUEST)...");
+  WiFi.begin("Wokwi-GUEST", "");
+  for (int i = 0; i < 40 && WiFi.status() != WL_CONNECTED; i++) delay(500);
+  if (WiFi.status() != WL_CONNECTED) uiSetStatus("Wokwi WiFi failed");
+#else
   WiFiManager wm;
   wm.setConfigPortalTimeout(180);
   wm.setTitle("DeskBuddy-Setup");
   if (!wm.autoConnect("DeskBuddy-Setup")) {
-    uiSetStatus("WiFi setup failed — rebooting");
+    uiSetStatus("WiFi setup failed - rebooting");
     delay(2000); ESP.restart();
   }
+#endif
   uiSetWifi(WiFi.SSID().c_str(), WiFi.localIP().toString().c_str());
+  Serial.print("WiFi: "); Serial.print(WiFi.SSID());
+  Serial.print("  IP "); Serial.println(WiFi.localIP());
   MDNS.begin("deskbuddy");
   configTime(0, 0, NTP_SERVER);
   setenv("TZ", TZ_INFO, 1); tzset();
   // Wait briefly for NTP so clock + Tuya timestamps are right
+#ifdef DESKBUDDY_WOKWI
+  // Wokwi's gateway blocks NTP (UDP 123): after a short wait, fall back
+  // to a fixed demo time so the clock tile shows something sensible.
+  for (int i = 0; i < 4; i++) { if (time(nullptr) > 1700000000) break; delay(500); }
+  if (time(nullptr) < 1700000000) {
+    struct timeval tv = { .tv_sec = 1795755600, .tv_usec = 0 };  // 2026-11-27 12:00 +07
+    settimeofday(&tv, nullptr);
+    Serial.println("Time: demo time (NTP blocked in sim)");
+  } else Serial.println("Time: NTP ok");
+#else
   for (int i = 0; i < 10; i++) { if (time(nullptr) > 1700000000) break; delay(500); }
+  Serial.print("Time: "); Serial.println(time(nullptr) > 1700000000 ? "NTP ok" : "NTP timeout");
+#endif
   tuyaBegin();
   webSetup();
-  uiSetStatus("Ready — swipe for Timer / Lights / Printer");
+  uiSetStatus("Ready - swipe for Timer / Lights / Printer");
   // First fetches (non-blocking schedule below also does them)
   fetchWeather(g_weather); uiUpdateWeather(g_weather);
   fetchPrinter(g_printerCache); uiUpdatePrinter(g_printerCache, g_plug);
+  Serial.println("Setup done — entering loop");
+  beep(880, 120);  // v0.3.14: power-on chirp — confirms the speaker works
 }
 
 void loop() {
   unsigned long now = millis();
+#ifdef DESKBUDDY_WOKWI
+  // Sim diagnostics (v0.3.3): heartbeat at the top of every loop
+  // iteration — millis, LVGL tick, flush count, deepest row flushed,
+  // and how many invalid areas LVGL still owes (inv_p). If this
+  // stops advancing, loop() is stuck (in uiTick or in a blocking
+  // network call); if it advances but flush/maxY never grow, LVGL
+  // is not rendering.
+  {
+    lv_disp_t* d0 = lv_disp_get_default();
+    Serial.print("loop ms="); Serial.print(now);
+    Serial.print(" tick="); Serial.print(lv_tick_get());
+    Serial.print(" flush="); Serial.print(uiFlushCount());
+    Serial.print(" maxY="); Serial.print(uiFlushMaxY());
+    Serial.print(" inv_p="); Serial.print(d0 ? (int)d0->inv_p : -1);
+    if (d0 && d0->inv_p > 0) {
+      Serial.print(" inv0=("); Serial.print(d0->inv_areas[0].x1);
+      Serial.print(","); Serial.print(d0->inv_areas[0].y1);
+      Serial.print(")-("); Serial.print(d0->inv_areas[0].x2);
+      Serial.print(","); Serial.print(d0->inv_areas[0].y2);
+      Serial.print(")");
+    }
+    Serial.println();
+  }
+#endif
   uiTick();
+#ifdef DESKBUDDY_WOKWI
+  // Simulator diagnostics: how many LVGL flushes happened — 0 means
+  // LVGL never drew, >0 means it drew and the display path is the
+  // suspect. Printed at 3 s and 10 s so it is visible even in a log
+  // copied soon after boot.
+  static bool flushReported3 = false, flushReported10 = false;
+  if (!flushReported3 && now > 3000) {
+    flushReported3 = true;
+    Serial.print("LVGL flush count @3s: "); Serial.println(uiFlushCount());
+  }
+  if (!flushReported10 && now > 10000) {
+    flushReported10 = true;
+    Serial.print("LVGL flush count @10s: "); Serial.println(uiFlushCount());
+  }
+  // Sim only: if LVGL still hasn't flushed down to the bottom of the
+  // screen (max y2 < 200 means only the top strip ever rendered),
+  // re-invalidate the whole screen once a second (max 5 times) to
+  // force a fresh full-screen render. Stops as soon as a flush
+  // reaches the bottom rows.
+  static unsigned long lastForce = 0;
+  static int forceTries = 0;
+  if (uiFlushMaxY() < 200 && forceTries < 5 && now - lastForce >= 1000) {
+    lastForce = now;
+    forceTries++;
+    Serial.print("WOKWI force redraw #"); Serial.println(forceTries);
+    uiForceRedraw();
+  }
+#endif
   server.handleClient();
   g_timer.tick(now);
 
@@ -162,9 +285,24 @@ void loop() {
     lastClock = now;
     uiUpdateClock();
     uiUpdateTimer();
+#ifdef DESKBUDDY_WOKWI
+    uiTouchDebugLog();  // v0.3.14: raw touch x/y/z, 1 line/s (sim only)
+#endif
     int slot = -1;
     if (alarmDueNow(slot)) { beepAlarm(); uiShowToast("Alarm!"); }
     if (g_timer.cdDone) { g_timer.cdDone = false; beepAlarm(); uiShowToast("Countdown done"); }
+    // Work + medication reminders (see docs/WORK.md for the intervals)
+    int wev = workTick1s(uiReminderShowing());
+    if (wev == 1) { beepAlarm(); uiShowReminder(1, -1, "Drink water", "1 glass - 250 ml"); }
+    else if (wev == 2) { beepAlarm(); uiShowReminder(2, -1, "Move break", "Walk 5 min - stand up, stretch"); }
+    else if (wev == 3) { uiShowToast("Rest eyes: look far 20s"); }
+    else if (wev == 4) {
+      int s = g_work.medEventSlot;
+      char t[48]; snprintf(t, sizeof(t), "Dose %d - %02d:%02d", s + 1,
+                           g_work.meds[s].hour, g_work.meds[s].minute);
+      beepMed(); uiShowReminder(4, s, "Take medicine", t);
+    }
+    uiUpdateWork();
   }
   if (now - lastWeather >= 15UL * 60 * 1000 || lastWeather == 0) {
     lastWeather = now;
@@ -193,5 +331,5 @@ void loop() {
     }
     tuyaPollIdx = (tuyaPollIdx + 1) % 4;
   }
-  if (now - lastAlarmSave >= 30000) { lastAlarmSave = now; saveAlarms(); }
+  if (now - lastAlarmSave >= 30000) { lastAlarmSave = now; saveAlarms(); saveWork(); }
 }
