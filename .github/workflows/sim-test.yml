@@ -1,4 +1,10 @@
 # Sim test — chay Wokwi headless tren cloud, lay log + anh man hinh tu dong.
+# Dung diagram-ci.json (ban sao cua diagram.json nhung KHONG co day loa):
+# wokwi-cli kiem tra so do chat hon VS Code — part board-esp32-2432s028r
+# khong co chan GPIO 26 nen day "esp:26" cua coi bi bao invalid-pin va
+# sim khong chay duoc (Sim test #17). Loa khong can cho test headless
+# (chi can log + anh man hinh) nen so do CI bo loa; sim tren VS Code
+# cua Bach van dung diagram.json goc, khong doi.
 # Moi lan push (hoac bam Run workflow tay) la chay lai: build env wokwi,
 # roi wokwi-cli chay firmware 60 giay, ghi serial ra sim-serial.log,
 # chup man hinh part "esp" luc 25 giay ra screenshot.png.
@@ -67,6 +73,7 @@ jobs:
         # Timeout 60s du qua bai test do 2s + xanh la 2s + dung UI.
         run: |
           wokwi-cli . \
+            --diagram-file diagram-ci.json \
             --timeout 60000 \
             --serial-log-file sim-serial.log \
             --screenshot-part esp \
