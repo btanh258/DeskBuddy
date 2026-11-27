@@ -50,6 +50,12 @@ def ask_wifi(cur_ssid, cur_pass):
         print("\nWiFi prompt skipped — keeping current values.")
     return cur_ssid, cur_pass
 
+def c_escape(s):
+    """Escape a value for a C string literal (config.h). A WiFi password
+    containing a quote or backslash would otherwise break the generated
+    #define and fail the build with a confusing error."""
+    return s.replace("\\", "\\\\").replace('"', '\\"')
+
 def main():
     ap = argparse.ArgumentParser(description="Generate include/config.h from devices.json")
     ap.add_argument("devices_json")
@@ -60,6 +66,10 @@ def main():
     args = ap.parse_args()
 
     devices = json.loads(pathlib.Path(args.devices_json).read_text())
+    if not isinstance(devices, list):
+        print(f"ERROR: {args.devices_json} is not a JSON list of devices "
+              f"(got {type(devices).__name__}) — TinyTuya devices.json is a list.")
+        return 1
     tmpl = (ROOT / "include" / "config.h.example").read_text()
     dest = ROOT / "include" / "config.h"
 
@@ -112,13 +122,13 @@ def main():
         done = False
         for prefix, (ip, key) in by_prefix.items():
             if line.startswith(f"#define {prefix}_IP "):
-                lines.append(f'#define {prefix}_IP "{ip}"'); done = True; break
+                lines.append(f'#define {prefix}_IP "{c_escape(ip)}"'); done = True; break
             if line.startswith(f"#define {prefix}_KEY "):
-                lines.append(f'#define {prefix}_KEY "{key}"'); done = True; break
+                lines.append(f'#define {prefix}_KEY "{c_escape(key)}"'); done = True; break
         if not done and line.startswith("#define WIFI_SSID "):
-            lines.append(f'#define WIFI_SSID "{ssid}"'); done = True
+            lines.append(f'#define WIFI_SSID "{c_escape(ssid)}"'); done = True
         if not done and line.startswith("#define WIFI_PASS "):
-            lines.append(f'#define WIFI_PASS "{passwd}"'); done = True
+            lines.append(f'#define WIFI_PASS "{c_escape(passwd)}"'); done = True
         if not done:
             lines.append(line)
     dest.write_text("\n".join(lines) + "\n")

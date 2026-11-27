@@ -1,4 +1,4 @@
-// Desk Buddy v0.3.19 — main: WiFi, NTP, polling schedule, local + GitHub OTA.
+// Desk Buddy v0.3.21 — main: WiFi, NTP, polling schedule, local + GitHub OTA.
 // Hardware: JC2432W328C, ESP32-WROOM-32, 2.8" 240x320 ST7789, CST816 touch.
 #if !__has_include("config.h")
 #error "Copy include/config.h.example to include/config.h and fill in your values (see README)."
@@ -216,9 +216,12 @@ void setup() {
   tuyaBegin();
   webSetup();
   uiSetStatus("Ready - swipe for Timer / Lights / Printer");
-  // First fetches (non-blocking schedule below also does them)
-  fetchWeather(g_weather); uiUpdateWeather(g_weather);
-  fetchPrinter(g_printerCache); uiUpdatePrinter(g_printerCache, g_plug);
+  // First fetches happen in loop() (lastWeather==0 triggers weather
+  // immediately, printer at 5 s) — NOT here. fetchWeather/fetchPrinter
+  // block up to ~21 s on a slow network, and lv_timer_handler only
+  // runs in loop(), so fetching in setup() left the screen black
+  // until the fetches finished. Drawing the UI first, then fetching,
+  // is the fix (Gemini review §5.5, v0.3.20).
   Serial.println("Setup done — entering loop");
   beep(880, 120);  // v0.3.14: power-on chirp — confirms the speaker works
 }
@@ -226,7 +229,7 @@ void setup() {
 void loop() {
   unsigned long now = millis();
 #ifdef DESKBUDDY_WOKWI
-  // Sim diagnostics (v0.3.3, throttled in v0.3.19): a short heartbeat
+  // Sim diagnostics (v0.3.3, throttled in v0.3.20): a short heartbeat
   // proving loop() is alive — millis, LVGL tick, flush count, deepest
   // row flushed, and how many invalid areas LVGL still owes (inv_p).
   // It used to print every iteration (~7 ms) and flooded the log, so

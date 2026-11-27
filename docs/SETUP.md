@@ -43,5 +43,5 @@ thành `map(..., 319, 0)` cho trục đó), nạp lại và thử.
 - Một số lô panel là ILI9341 (màu hiện như phim âm bản với driver ST7789):
   đổi sang `ILI9341_2_DRIVER` và `PIN_BACKLIGHT` 27 → 21, hoặc thử thêm
   `-DTFT_INVERSION_ON=1`, hoặc `-DTFT_RGB_ORDER=TFT_BGR`.
-- LVGL 8.3, buffer 320×24 px, `LV_MEM_SIZE` 48 KB (board không có PSRAM).
+- LVGL 8.3, buffer 320×12 px, `LV_MEM_SIZE` 56 KB (board không có PSRAM).
   Đừng tăng buffer / font quá lớn — hết RAM là treo.

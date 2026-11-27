@@ -1,6 +1,6 @@
-// Desk Buddy — LVGL UI. 320x240 landscape, dark theme like the
-// Google Weather screenshot the user sent: big temp, yellow hourly curve,
-// 8-day strip below. Home tile = clock + weather together (decor page).
+// Desk Buddy — LVGL UI. 320x240 landscape, warm light theme ("warm
+// weather" style, cream/beige cards, amber accent — v0.2.1 redesign).
+// Home tile = clock + weather together (decor page).
 #include "ui.h"
 #include "config.h"
 #include <esp_arduino_version.h>
@@ -10,13 +10,12 @@
 #include <SPI.h>
 #include <time.h>
 
-// Corner radius helper. In the sim (v0.3.10) every radius is 0:
-// v0.3.9 proved hiding the rounded-rect AQI card unblocks chunk 3
-// v0.3.18: rounded corners restored everywhere (sim + real board).
-// The heap fix below (draw buffer 320x12 + LV_MEM_SIZE 56K) should
-// leave enough headroom for the corner-mask allocation that stalled
-// v0.3.0-0.3.9 on the 99%-full 48K heap. If the sim still stalls,
-// the heap is still too small.
+// Corner radius helper. v0.3.10 set every radius to 0 in the sim
+// (v0.3.9 proved hiding the rounded-rect AQI card unblocks chunk 3);
+// v0.3.18 restored rounded corners everywhere (sim + real board).
+// The heap fix (draw buffer 320x12 + LV_MEM_SIZE 56K) leaves enough
+// headroom for the corner-mask allocation that stalled v0.3.0-0.3.9
+// on the 99%-full 48K heap.
 #define R(x) (x)
 static TFT_eSPI tft;
 // Touch bus: the CYD's XPT2046 is on its own SPI bus (VSPI), the
@@ -84,6 +83,7 @@ static lv_obj_t *swTerr, *swFish, *swPlug, *lblPlugPower;
 static lv_obj_t *lblPrintState, *lblFile, *barProg, *lblProg, *lblLayer;
 static lv_obj_t *lblNozzle, *lblBed, *lblFanZ, *lblPrintTime, *lblPlugLine;
 static lv_obj_t *btnPause, *btnCancel; static bool cancelArmed = false;
+static unsigned long cancelArmedAt = 0;  // v0.3.21: auto-disarm timestamp
 // Settings
 static lv_obj_t *lblWifi, *lblVer, *lblStatus, *sldBacklight;
 static lv_obj_t *toast = nullptr; static unsigned long toastUntil = 0;
@@ -294,12 +294,12 @@ static void evAlarmPlus(lv_event_t* e) {
   g_timer.alarms[i].minute += 10; if (g_timer.alarms[i].minute >= 60) { g_timer.alarms[i].minute -= 60; g_timer.alarms[i].hour = (g_timer.alarms[i].hour + 1) % 24; }
 }
 static void evPause(lv_event_t* e) {
-  if (String(g_printerCache.state) == "paused") printerPost("/printer/print/resume");
+  if (strcmp(g_printerCache.state, "paused") == 0) printerPost("/printer/print/resume");
   else printerPost("/printer/print/pause");
 }
 static void evCancel(lv_event_t* e) {
-  if (!cancelArmed) { cancelArmed = true; lv_label_set_text(lv_obj_get_child((lv_obj_t*)lv_event_get_target(e), 0), "Sure?"); return; }
-  cancelArmed = false;
+  if (!cancelArmed) { cancelArmed = true; cancelArmedAt = millis(); lv_label_set_text(lv_obj_get_child((lv_obj_t*)lv_event_get_target(e), 0), "Sure?"); return; }
+  cancelArmed = false; cancelArmedAt = 0;
   printerPost("/printer/print/cancel");
   lv_label_set_text(lv_obj_get_child((lv_obj_t*)lv_event_get_target(e), 0), "Cancel");
 }
@@ -511,6 +511,14 @@ void uiTick() {
   lv_tick_inc(now - last);
   last = now;
   lv_timer_handler();
+  // v0.3.21: Printer Cancel "Sure?" auto-disarms after 5 s. Without
+  // this, a tap minutes later would cancel a print the user no longer
+  // meant to cancel. Any future destructive confirm button should
+  // use the same pattern.
+  if (cancelArmed && btnCancel && millis() - cancelArmedAt >= 5000) {
+    cancelArmed = false; cancelArmedAt = 0;
+    lv_label_set_text(lv_obj_get_child(btnCancel, 0), "Cancel");
+  }
   if (toast && millis() > toastUntil) { lv_obj_del(toast); toast = nullptr; }
   delay(5);
 }
@@ -562,23 +570,28 @@ static void refreshHourBars() {
   }
   if (mx - mn < 1) mx = mn + 1;
   char b[16];
+  // v0.3.21: bars were 6..28 tall on a 46 baseline, so the value label
+  // of the hottest hour sat at y=5 — on top of the "24H FORECAST"
+  // title and the Temp/Rain pills. Bars are now 6..14 on a 48 baseline,
+  // so the tallest value label starts at y=22, exactly where the pill
+  // row (y 4..22) ends. Hour labels stay at y=48, bar bottom at 48.
   for (int i = 0; i < 8; i++) {
     int h; uint32_t c;
     if (hourMode == 0) {
-      h = 6 + (int)((lastWx.hourlyTemp[i] - mn) / (mx - mn) * 22);
+      h = 6 + (int)((lastWx.hourlyTemp[i] - mn) / (mx - mn) * 14);
       c = lastWx.hourlyTemp[i] >= 27 ? colAccent : colGreen;  // warm = amber, cool = green
       snprintf(b, sizeof(b), "%.0f°", lastWx.hourlyTemp[i]);
     } else {
-      h = mxMm < 0.05f ? 6 : 6 + (int)(lastWx.hourlyPrecipMm[i] / mxMm * 22);
+      h = mxMm < 0.05f ? 6 : 6 + (int)(lastWx.hourlyPrecipMm[i] / mxMm * 14);
       c = colBlue;
       if (lastWx.hourlyPrecipMm[i] < 0.05f) snprintf(b, sizeof(b), "0");
       else snprintf(b, sizeof(b), "%.1f", lastWx.hourlyPrecipMm[i]);
     }
     lv_obj_set_size(barObj[i], 18, h);
-    lv_obj_set_pos(barObj[i], 17 + i * 36, 46 - h);
+    lv_obj_set_pos(barObj[i], 17 + i * 36, 48 - h);
     lv_obj_set_style_bg_color(barObj[i], lv_color_hex(c), 0);
     lv_label_set_text(lblBarVal[i], b);
-    lv_obj_set_pos(lblBarVal[i], 8 + i * 36, 46 - h - 13);
+    lv_obj_set_pos(lblBarVal[i], 8 + i * 36, 48 - h - 12);
   }
 }
 static void evHourTemp(lv_event_t* e) { (void)e; hourMode = 0; refreshHourBars(); }
@@ -597,6 +610,7 @@ void buildHome() {
   lv_obj_set_style_radius(pill, R(9), 0);
   lv_obj_set_style_border_width(pill, 0, 0);
   lblWxUpdated = label(tileHome, "Tan Phu - --:--", &lv_font_montserrat_12, colMuted, 211, 7);
+  lv_label_set_long_mode(lblWxUpdated, LV_LABEL_LONG_DOT); lv_obj_set_width(lblWxUpdated, 96);
   // Big temperature (left) + AQI card (right)
 #ifdef DESKBUDDY_WOKWI
   // Sim (v0.3.12): show the big temperature label again. It was hidden
@@ -619,11 +633,17 @@ void buildHome() {
   // card. If it renders, rounded corners were the chunk-3 blocker.
   lblAqi = label(aqiCard, "-- AQI", &lv_font_montserrat_16, colText, 8, 6);
   lblAqiText = label(aqiCard, "No data", &lv_font_montserrat_12, colText, 8, 30);
+  // v0.3.21: AQI text is capped to the card's inner width (84 px) —
+  // "Poor (sensitive)" used to run past the card edge; data.cpp now
+  // shortens it to "Sensitive" and DOT is the safety net.
+  lv_label_set_long_mode(lblAqiText, LV_LABEL_LONG_DOT); lv_obj_set_width(lblAqiText, 84);
   // Sim (v0.3.12): AQI text is visible again too — v0.3.9 proved the
   // chunk-3 blocker was the card's rounded corners, not this text.
   // Condition + one-line meta (feels / rain / humidity / wind)
   lblCond = label(tileHome, "--", &lv_font_montserrat_14, colText, 8, 78);
+  lv_label_set_long_mode(lblCond, LV_LABEL_LONG_DOT); lv_obj_set_width(lblCond, 196);
   lblMeta = label(tileHome, "", &lv_font_montserrat_12, colMuted, 8, 96);
+  lv_label_set_long_mode(lblMeta, LV_LABEL_LONG_DOT); lv_obj_set_width(lblMeta, 304);
   // 24h card: title + °C/mm toggle + hour bars
   hourCard = card(tileHome, 8, 112, 304, 64);
   label(hourCard, "24H FORECAST", &lv_font_montserrat_12, colMuted, 8, 5);
@@ -741,6 +761,7 @@ void buildPrinter() {
   lblProg = label(tilePrinter, "--%", &lv_font_montserrat_20, colText, 256, 44);
   lblLayer = label(tilePrinter, "Layer -- / --", &lv_font_montserrat_12, colMuted, 8, 72);
   lblPrintTime = label(tilePrinter, "Elapsed --  Left --", &lv_font_montserrat_12, colMuted, 150, 72);
+  lv_label_set_long_mode(lblPrintTime, LV_LABEL_LONG_DOT); lv_obj_set_width(lblPrintTime, 162);
   lblNozzle = label(tilePrinter, "Nozzle -- / -- C", &lv_font_montserrat_14, colText, 8, 96);
   lblBed = label(tilePrinter, "Bed -- / -- C", &lv_font_montserrat_14, colText, 170, 96);
   lblFanZ = label(tilePrinter, "Fan --%   Z -- mm", &lv_font_montserrat_12, colMuted, 8, 120);
@@ -755,6 +776,7 @@ void buildPrinter() {
 void buildSettings() {
   label(tileSettings, "Settings", &lv_font_montserrat_20, colText, 8, 6);
   lblWifi = label(tileSettings, "WiFi: --", &lv_font_montserrat_14, colText, 8, 36);
+  lv_label_set_long_mode(lblWifi, LV_LABEL_LONG_DOT); lv_obj_set_width(lblWifi, 304);
   lblVer = label(tileSettings, "DeskBuddy v" FW_VERSION, &lv_font_montserrat_12, colMuted, 8, 60);
   lblStatus = label(tileSettings, "", &lv_font_montserrat_12, colMuted, 8, 80);
   lv_label_set_long_mode(lblStatus, LV_LABEL_LONG_SCROLL_CIRCULAR); lv_obj_set_width(lblStatus, 304);
@@ -1004,7 +1026,7 @@ void uiUpdatePrinter(const PrinterData &p, const PlugState &plug) {
   if (plug.ok) { snprintf(b, sizeof(b), "Plug: %.1f W  %.2f kWh", plug.watts, plug.kwh); lv_label_set_text(lblPlugLine, b); }
   // Pause button label follows state
   auto* lab = lv_obj_get_child(btnPause, 0);
-  lv_label_set_text(lab, String(p.state) == "paused" ? "Resume" : "Pause");
+  lv_label_set_text(lab, strcmp(p.state, "paused") == 0 ? "Resume" : "Pause");
 }
 void uiSetWifi(const char* ssid, const char* ip) {
   char b[64]; snprintf(b, sizeof(b), "WiFi: %s  %s", ssid, ip);

@@ -141,7 +141,7 @@ bool fetchWeather(WeatherData &out) {
           const char* t = out.aqi < 0 ? "--"
             : out.aqi <= 50 ? "Good"
             : out.aqi <= 100 ? "Moderate"
-            : out.aqi <= 150 ? "Poor (sensitive)"
+            : out.aqi <= 150 ? "Sensitive"  // v0.3.21: was "Poor (sensitive)", too wide for the 100px AQI card
             : out.aqi <= 200 ? "Unhealthy"
             : out.aqi <= 300 ? "Very unhealthy" : "Hazardous";
           strncpy(out.aqiText, t, sizeof(out.aqiText) - 1);

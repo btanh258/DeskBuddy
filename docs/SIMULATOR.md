@@ -2,7 +2,9 @@
 
 Board thật đang trên đường về thì test bằng **Wokwi** (mô phỏng ESP32
 chạy ngay trên trình duyệt / trong VS Code): chạy **đúng firmware thật**,
-bấm chuột lên màn hình là chạm, vuốt để đổi trang. Không cần mua thêm gì.
+xem được giao diện đầy đủ. **Cảm ứng không hoạt động trong mô phỏng**
+(part Wokwi không mô phỏng chip cảm ứng — chỉ xem, không bấm/vuốt được;
+cảm ứng và loa chỉ test được trên board thật). Không cần mua thêm gì.
 
 ## Chuẩn bị (làm 1 lần)
 
@@ -26,12 +28,11 @@ pio run -e desk-buddy-wokwi
 ```
 
 rồi F1 → `Wokwi: Start Simulator`. Cửa sổ mô phỏng hiện nguyên board
-CYD ESP32-2432S028R (màn hình + cảm ứng tích hợp sẵn trong part) + loa
-buzzer. **Bấm chuột lên màn hình là chạm** (kéo để vuốt đổi trang).
-Bấm nút Start trên tile Work, thử menu thuốc, hẹn giờ… như trên board
-thật. (Từ v0.3.2 sim dùng part `board-esp32-2432s028r` — trước đó dùng
-board ESP32 rời + part màn hình `wokwi-ili9341` không có cảm ứng nên
-chỉ xem được, không bấm được.)
+CYD ESP32-2432S028R (màn hình tích hợp sẵn trong part). **Cảm ứng không
+hoạt động trong mô phỏng** (part không mô phỏng chip cảm ứng — bấm/vuốt
+không có phản hồi, log chỉ ra giá trị rác trôi nổi); chỉ xem giao diện,
+đồng hồ, thời tiết. (Từ v0.3.2 sim dùng part `board-esp32-2432s028r` —
+trước đó dùng board ESP32 rời + part màn hình `wokwi-ili9341`.)
 
 > **Màn hình hiện ngang (xoay 90°) trong mô phỏng là bình thường:**
 > part board CYD của Wokwi chỉ có dạng dọc 240×320, còn firmware vẽ
@@ -121,22 +122,22 @@ chỉ xem được, không bấm được.)
 
 | | Mô phỏng (Wokwi) | Board thật (JC2432W328C) |
 |---|---|---|
-| Màn hình | CYD 240×320 + chạm điện trở XPT2046 tích hợp sẵn trong part (bấm chuột, vuốt được) | ST7789 + chạm điện dung CST816 |
+| Màn hình | CYD 240×320 (xem giao diện; **cảm ứng không hoạt động** — part không mô phỏng chip cảm ứng) | ST7789 + chạm điện dung CST816 |
 | WiFi | Tự nối mạng ảo `Wokwi-GUEST` (không cần portal) | WiFiManager, portal `DeskBuddy-Setup` |
 | Đồng hồ + thời tiết | Có, qua NTP + Open-Meteo (mạng ảo ra được Internet) | Có |
 | Đèn Tuya, máy in | Hiện offline (không có thiết bị LAN thật) | Chạy thật |
-| Loa | Buzzer kêu trong trình duyệt | Loa 2W GPIO 26 |
+| Loa | Không kêu (còi đã bỏ khỏi sơ đồ sim từ v0.3.16 — part không có chân GPIO 26) | Loa 2W GPIO 26 |
 | Tốc độ | Chạy đúng giờ thật, nhưng vẽ màn hình có thể chậm hơn thật một chút | Chuẩn |
 
 Lưu ý khi soi giao diện trên mô phỏng:
 
-- **Bố cục, chữ, nút, vuốt trang là thật** — đây là code firmware chạy
+- **Bố cục, chữ, nút là thật** — đây là code firmware chạy
   luôn, không phải ảnh vẽ lại. Thấy chỗ nào chật/chữ tràn thì báo lại.
+  Vuốt đổi trang / bấm nút chỉ test được trên board thật (cảm ứng sim
+  không hoạt động).
 - **Màu sắc chỉ tương đối:** panel mô phỏng là ILI9341, board thật là
   ST7789 — tông màu có thể lệch nhẹ. Trên board thật nếu màu như phim
   âm bản thì panel là ILI9341 (xem README mục "Biến thể").
-- Chạm trên mô phỏng đi qua đường XPT2046 (bản điện trở) — trên board
-  thật là CST816, nhưng tọa độ chạm sau khi map là như nhau.
 
 ## Cơ chế kỹ thuật (để sửa khi cần)
 
@@ -151,9 +152,10 @@ Lưu ý khi soi giao diện trên mô phỏng:
   table + boot_app0 + app thành `firmware.merged.bin` (Wokwi cần cả
   flash image vì project dùng partition dual-OTA riêng). `wokwi.toml`
   trỏ tới file merged này.
-- `diagram.json`: chỉ còn part `board-esp32-2432s028r` (màn + cảm ứng
-  nối sẵn bên trong) + loa buzzer ngoài nối GPIO 26 + GND. Đèn nền
-  trong sim bật cả GPIO 21 (đèn nền của bản điện trở) lẫn 27.
+- `diagram.json`: chỉ còn part `board-esp32-2432s028r` (màn nối sẵn
+  bên trong) + serial monitor. Còi đã bỏ khỏi sơ đồ sim từ v0.3.16
+  (part không có chân GPIO 26). Đèn nền trong sim bật cả GPIO 21
+  (đèn nền của bản điện trở) lẫn 27.
 - `src/ui.cpp` (sim): tự test màn hình lúc boot (đỏ → xanh lá →
   10 ô xanh dương), log từng lần LVGL flush, và vẽ lại toàn màn hình
   nếu sau 1 giây vẫn chưa có flush nào chạm tới hàng dưới cùng.

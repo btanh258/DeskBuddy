@@ -6,7 +6,7 @@ Màn hình để bàn chạy độc lập (không cần máy tính chạy kèm):
 
 | Trang | Nội dung |
 |---|---|
-| 0 — Home | Nhiệt độ lớn, điều kiện tiếng Việt, thẻ AQI, cảm giác như / % mưa / ẩm / gió, thẻ dự báo 24h (cột nhiệt độ hổ phách–xanh lá hoặc lượng mưa mm, bấm pill để đổi), dải 7 ngày. Kiểu giao diện "warm weather" theo ảnh mẫu (xem `docs/HOME_STYLE.md`). |
+| 0 — Home | Nhiệt độ lớn, điều kiện tiếng Anh, thẻ AQI, cảm giác như / % mưa / ẩm / gió, thẻ dự báo 24h (cột nhiệt độ hổ phách–xanh lá hoặc lượng mưa mm, bấm pill để đổi), dải 7 ngày. Kiểu giao diện "warm weather" theo ảnh mẫu (xem `docs/HOME_STYLE.md`). |
 | 1 — Timer | Đếm ngược (preset 5/10/15/30/60 phút, vòng arc), đồng hồ bấm giờ, 2 báo thức (chạm giờ +10 phút, gạt công tắc bật/tắt, lưu NVS, kêu loa khi tới giờ). |
 | 2 — Lights | Bóng Light Bedroom: bật/tắt, độ sáng, ấm–lạnh, màu preset. Công tắc Terrarium, Fish Tank. Ổ cắm Plug Sparkx i7 + công suất / điện áp tức thời. |
 | 3 — Printer | SPARKX i7 qua Moonraker: trạng thái, tên file, % tiến độ, layer, thời gian đã in / còn lại, nhiệt độ đầu in + bàn, quạt, Z, filament đã dùng, công suất ổ cắm. Nút Pause/Resume, Cancel (chạm 2 lần để xác nhận). Kêu loa khi in xong. |
@@ -41,9 +41,11 @@ Lần đầu bật: CYD phát WiFi `DeskBuddy-Setup`, mở trình duyệt điệ
 
 ## Test không cần board thật (Wokwi)
 
-Chưa có board vẫn xem + bấm thử được giao diện: `docs/SIMULATOR.md`.
-Build bản mô phỏng rồi chạy trong Wokwi (màn ILI9341 + chạm XPT2046,
-WiFi ảo `Wokwi-GUEST`):
+Chưa có board vẫn xem được giao diện: `docs/SIMULATOR.md`.
+Build bản mô phỏng rồi chạy trong Wokwi (màn ILI9341, WiFi ảo
+`Wokwi-GUEST`). **Lưu ý: cảm ứng không hoạt động trong mô phỏng**
+(part Wokwi không mô phỏng chip cảm ứng — chỉ xem giao diện, không
+bấm/vuốt được; cảm ứng chỉ test được trên board thật).
 
 ```bash
 pio run -e desk-buddy-wokwi
@@ -54,13 +56,13 @@ rồi F1 → `Wokwi: Start Simulator`.
 ## Bảo mật — đọc kỹ
 
 - `include/config.h` chứa WiFi password + **Tuya local key** (16 ký tự) — file này đã có trong `.gitignore`, **không bao giờ** `git add` nó, không chụp màn hình key, không gửi kèm file zip public.
-- Repo public chỉ chứa `config.h.example` (toàn placeholder `YOUR_...`), code, docs.
+- Repo private chỉ chứa `config.h.example` (toàn placeholder `YOUR_...`), code, docs.
 - Tuya local key lấy bằng TinyTuya trên máy bạn, xem `docs/TUYA.md`. Key đổi khi unpair / reset thiết bị thì cập nhật lại `config.h` rồi nạp lại.
 - Thời tiết dùng Open-Meteo, không cần API key. Máy in + đèn đều gọi LAN nội bộ, không qua cloud.
 
 ## OTA
 
-- **GitHub OTA (khuyên dùng):** tạo tag `v0.2.0` → GitHub Actions build ra `firmware.bin` → vào Settings > Check OTA trên CYD, hoặc CYD tự kiểm tra khi khởi động. Xem `.github/workflows/release.yml`.
+- **GitHub OTA (khuyên dùng):** tạo tag `vX.Y.Z` → GitHub Actions build ra `firmware.bin` → vào Settings > Check OTA trên CYD, hoặc CYD tự kiểm tra khi khởi động. Xem `.github/workflows/release.yml`.
 - **Web OTA dự phòng:** mở `http://<ip-cua-cyd>/update` trên cùng mạng, chọn file `firmware.bin` rồi upload.
 - Phân vùng flash: 2 slot OTA ~1.9 MB mỗi slot (`partitions.csv`), nên firmware phải build đúng partition này thì OTA mới chạy.
 

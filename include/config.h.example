@@ -6,7 +6,7 @@
 #pragma once
 
 // ---- Firmware ----
-#define FW_VERSION "0.3.19"
+#define FW_VERSION "0.3.21"
 #define FW_NAME "DeskBuddy"
 
 // ---- WiFi (fallback; first boot uses WiFiManager captive portal "DeskBuddy-Setup") ----

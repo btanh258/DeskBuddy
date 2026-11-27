@@ -1,6 +1,6 @@
-// Desk Buddy — LVGL UI: 5 tiles, swipe left/right.
+// Desk Buddy — LVGL UI: 6 tiles, swipe left/right.
 //   0 Home (clock + weather, decor page) | 1 Timer | 2 Lights
-//   3 Printer | 4 Settings / OTA
+//   3 Printer | 4 Settings / OTA | 5 Work (session + reminders)
 // UI text is English (the bundled Montserrat font has no Vietnamese
 // diacritics); the README is in Vietnamese.
 #pragma once
