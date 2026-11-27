@@ -16,6 +16,11 @@ struct WeatherData {
   float hourlyTemp[8] = {0};
   int hourlyHour[8] = {0};
   int hourlyCode[8] = {0};
+  float hourlyPrecipMm[8] = {0};  // rain, mm per hour (toggle on Home)
+  // Air quality (Open-Meteo air-quality API, no key): -1 = not available
+  int aqi = -1;                    // US AQI
+  float pm25 = 0;
+  char aqiText[24] = "--";
   // 8 days incl. today
   char dailyDay[8][4] = {"", "", "", "", "", "", "", ""};
   float dailyMax[8] = {0}, dailyMin[8] = {0};
@@ -97,8 +102,59 @@ struct TimerMgr {
 extern TimerMgr g_timer;
 bool alarmDueNow(int &slot);  // true once when an enabled alarm hits its minute
 
+// ---------- Work session + medication ----------
+// Research-based defaults (see docs/WORK.md):
+//   Move:  5-min light walk every 30 min of sitting — Diaz et al. 2023
+//          (Columbia, Med Sci Sports Exerc): the only break pattern that
+//          significantly lowered both blood sugar and blood pressure;
+//          post-meal glucose spikes -58% vs sitting all day.
+//   Eyes:  20-20-20 rule (American Optometric Association): every 20 min,
+//          look 20 ft away for 20 s. (Exact numbers are a memorable
+//          heuristic; regular breaks are what help.)
+//   Water: 1 glass (250 ml) per hour of sitting; 8 glasses/day ~= 2 L,
+//          within EFSA adequate intake (2.5 L men / 2.0 L women total
+//          water) and US National Academies (3.7 / 2.7 L total, ~80% from
+//          drinks). A glass an hour over an 8-hour workday = 8 glasses.
+#define WORK_MOVE_EVERY_SEC 1800   // 30 min sitting -> 5-min walk break
+#define WORK_WATER_EVERY_SEC 3600  // 60 min sitting -> 1 glass (250 ml)
+#define WORK_EYE_EVERY_SEC 1200    // 20 min screen -> look far 20 s
+#define WORK_WATER_GOAL 8          // glasses per day
+#define WORK_SNOOZE_SEC 600        // snooze a reminder for 10 min
+#define WORK_MED_MAX 4             // up to 4 doses per day
+struct MedDose { int hour=8, minute=0; bool enabled=false; int firedYday=-1; bool taken=false; };
+struct WorkMgr {
+  // work session (manual Start/Stop; sitSec survives reboot via NVS)
+  bool running=false, paused=false;
+  long sitSec=0;                 // seconds sat this session
+  long sinceWater=0, sinceMove=0, sinceEye=0;  // seconds since last fire
+  long snoozeWaterAt=-1, snoozeMoveAt=-1;      // sitSec values; -1 = none
+  time_t snoozeMedUntil=0;       // epoch; 0 = none
+  int medEventSlot=-1;           // slot of the med reminder being shown
+  // water counter (per calendar day)
+  int waterGlasses=0, waterYday=-1;
+  // medication: user picks count (1..4) + time per dose, on this device
+  int medCount=2;
+  MedDose meds[WORK_MED_MAX];
+};
+extern WorkMgr g_work;
+// Called once a second from loop(). overlayBusy=true while a reminder
+// overlay is on screen (timers keep counting, nothing new fires).
+// Returns 0 none, 1 water, 2 move, 3 eye (quiet toast), 4 medication.
+int workTick1s(bool overlayBusy);
+void workStart();                 // Start session (resets sit timers)
+void workStop();                  // End session (resets sit timers)
+void workPauseToggle();           // Pause / resume sitting timer
+void workAddGlass();              // +1 glass of water (today)
+void workSnoozeWater();           // water reminder again in 10 min
+void workSnoozeMove();            // move reminder again in 10 min
+void workMedTaken(int slot);      // mark dose taken, dismiss reminder
+void workMedSnooze(int slot);     // medication again in 10 min
+void workSetMedCount(int n);      // 1..4 doses per day
+void workBumpMedTime(int slot);   // dose time +10 min (tap to edit)
+
 // ---------- Sound: CYD speaker, GPIO 26 ----------
 void soundBegin();
 void beep(int freqHz, int ms);
 void beepTouch();
 void beepAlarm();   // 3-note pattern for countdown / alarm / print-done
+void beepMed();     // distinct 2-tone pattern for medication
