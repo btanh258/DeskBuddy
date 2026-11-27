@@ -1,0 +1,92 @@
+# Sim test — chay Wokwi headless tren cloud, lay log + anh man hinh tu dong.
+# Moi lan push (hoac bam Run workflow tay) la chay lai: build env wokwi,
+# roi wokwi-cli chay firmware 60 giay, ghi serial ra sim-serial.log,
+# chup man hinh part "esp" luc 25 giay ra screenshot.png.
+# Ket qua (pass/fail + 2 file artifact) doc duoc ngay tren trang Actions,
+# khong can ai gui log tay nua.
+#
+# Can 1 secret truoc khi chay lan dau (xem docs/RUNNER.md):
+#   WOKWI_CLI_TOKEN — token lay o https://wokwi.com/dashboard/ci
+#   Repo > Settings > Secrets and variables > Actions > New repository secret.
+#
+# Chay tren ubuntu-latest (cloud), KHONG can may Windows cua Bach bat:
+# Wokwi mo phong chay tren server cua Wokwi, khong phai tren may chay
+# workflow — may self-hosted chi can khi test tool Windows that
+# (Taskbar Widget, AutoClickTool...) can phan cung/driver that.
+name: Sim test
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "include/**"
+      - "platformio.ini"
+      - "partitions.csv"
+      - "diagram.json"
+      - "wokwi.toml"
+      - "tools/**"
+      - ".github/workflows/sim-test.yml"
+  pull_request:
+    paths:
+      - "src/**"
+      - "include/**"
+      - "platformio.ini"
+      - "partitions.csv"
+      - "diagram.json"
+      - "wokwi.toml"
+      - "tools/**"
+  workflow_dispatch:
+
+jobs:
+  sim:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ hashFiles('platformio.ini') }}
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install platformio
+      # config.h la private; CI build bang template (placeholder).
+      - run: cp include/config.h.example include/config.h
+      - name: Build env wokwi
+        run: pio run -e desk-buddy-wokwi
+      - name: Install wokwi-cli
+        run: curl -L https://wokwi.com/ci/install.sh | sh
+      - name: Run sim 60s (headless)
+        env:
+          WOKWI_CLI_TOKEN: ${{ secrets.WOKWI_CLI_TOKEN }}
+        # Khong dung --expect-text: neu sim thoat som khi thay text
+        # thi screenshot o giay 25 se khong kip chup. Cu chay tron
+        # 60s (timeout exit code 42 la binh thuong) roi ket luan
+        # o buoc Check log. "Setup done" = firmware chay toi vong
+        # loop; "uiTick done" = LVGL ve xong 1 khung (flush #1..#10).
+        # Timeout 60s du qua bai test do 2s + xanh la 2s + dung UI.
+        run: |
+          wokwi-cli . \
+            --timeout 60000 \
+            --serial-log-file sim-serial.log \
+            --screenshot-part esp \
+            --screenshot-time 25000 \
+            --screenshot-file screenshot.png || true
+      - name: Check log
+        if: always()
+        run: |
+          echo "--- last 80 lines of sim-serial.log ---"
+          tail -n 80 sim-serial.log || echo "(no sim-serial.log)"
+          echo "--- flush summary ---"
+          grep -c "flush #" sim-serial.log || true
+          grep "flush #" sim-serial.log | tail -n 15 || true
+          if grep -q "uiTick done" sim-serial.log; then echo "RESULT: UI drew OK"; else echo "RESULT: uiTick done NOT seen — FAIL"; exit 1; fi
+      - name: Upload sim log + screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sim-${{ github.sha }}
+          path: |
+            sim-serial.log
+            screenshot.png
+          if-no-files-found: warn
