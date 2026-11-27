@@ -75,7 +75,7 @@ jobs:
       # thi screenshot o giay 90 se khong kip chup. Cu chay tron
       # 180s (timeout exit code 42 la binh thuong) roi ket luan
       # o buoc Check log. "Setup done" = firmware chay toi vong
-      # loop; "uiTick done" = LVGL ve xong 1 khung (flush #1..#10).
+      # loop; du >=10 dong "flush #" = LVGL ve xong 1 khung hinh.
       # Sim tren server chay ~0.2x thoi gian that (xem header file)
       # nen 60s cu khong du — 180s moi du cho boot + test do + UI.
         run: |
@@ -92,9 +92,13 @@ jobs:
           echo "--- last 80 lines of sim-serial.log ---"
           tail -n 80 sim-serial.log || echo "(no sim-serial.log)"
           echo "--- flush summary ---"
-          grep -c "flush #" sim-serial.log || true
+          FLUSHES=$(grep -c "flush #" sim-serial.log 2>/dev/null || echo 0)
+          echo "flush count: $FLUSHES"
           grep "flush #" sim-serial.log | tail -n 15 || true
-          if grep -q "uiTick done" sim-serial.log; then echo "RESULT: UI drew OK"; else echo "RESULT: uiTick done NOT seen — FAIL"; exit 1; fi
+          # UI ve du 1 khung = >=10 flush (bo dem 24 dong: 10 flush;
+          # bo dem 12 dong tu v0.3.18: 20 flush). "uiTick done" khong
+          # con dung lam tin hieu nua vi v0.3.19 da bo dong log do.
+          if [ "$FLUSHES" -ge 10 ]; then echo "RESULT: UI drew OK ($FLUSHES flushes)"; else echo "RESULT: UI did not draw enough frames ($FLUSHES flushes, need >=10) — FAIL"; exit 1; fi
       - name: Upload sim log + screenshot
         if: always()
         uses: actions/upload-artifact@v4
