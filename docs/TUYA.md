@@ -15,7 +15,12 @@ protocol v3.4 / v3.5, AES-GCM với v3.5). Tất cả thiết bị của bạn �
    python tools/gen_config.py devices.json
    ```
    Script chỉ đọc file local và ghi `include/config.h` (đã gitignore).
-   Không commit `devices.json` / `snapshot.json` / `tuya-raw.json`.
+   Nó hỏi luôn tên WiFi + mật khẩu (gõ mù, không hiện lên màn hình) nên
+   không cần mở `config.h` sửa tay; Enter là giữ nguyên giá trị cũ.
+   Muốn bỏ qua phần hỏi: thêm `--no-prompt`, hoặc truyền thẳng
+   `--wifi-ssid TEN --wifi-pass MATKHAU`. Chạy lại script không làm mất
+   WiFi đã nhập trước đó. Không commit `devices.json` / `snapshot.json` /
+   `tuya-raw.json`.
 
 ## Thiết bị (tên trong app Tuya)
 
