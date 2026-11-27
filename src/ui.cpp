@@ -5,17 +5,42 @@
 #include "config.h"
 #include <esp_arduino_version.h>
 #include <TFT_eSPI.h>
-#include <XPT2046_Touchscreen.h>
+#include <XPT2046_Touchscreen.h>  // fallback only; see touchCap probe below
+#include <Wire.h>
 #include <SPI.h>
 #include <time.h>
 
+// Corner radius helper. In the sim (v0.3.10) every radius is 0:
+// v0.3.9 proved hiding the rounded-rect AQI card unblocks chunk 3
+// (flush #3+#4 appeared), so rounded-corner rendering is the prime
+// suspect for the stalls. Square corners in the sim only; the real
+// board keeps the rounded design.
+#ifdef DESKBUDDY_WOKWI
+#define R(x) 0
+#else
+#define R(x) (x)
+#endif
 static TFT_eSPI tft;
+// Touch bus: the CYD's XPT2046 is on its own SPI bus (VSPI), the
+// display on HSPI — same assignment on the real board and in the sim
+// (the integrated CYD part in Wokwi hardwires the display to the
+// CYD's HSPI pins 13/14/15/2, so the sim uses HSPI too).
 static SPIClass touchSPI(VSPI);
-static XPT2046_Touchscreen ts(33, 36);  // CS 33, IRQ 36
+static XPT2046_Touchscreen ts(33, 36);  // CS 33, IRQ 36 (resistive fallback)
+// JC2432W328C default: CST816/CST820 capacitive touch on I2C.
+// SDA 33 / SCL 32 / RST 25, address 0x15. Probed first at boot; if no
+// chip answers, the firmware falls back to the XPT2046 resistive panel.
+#define CST816_ADDR 0x15
+#define CST816_SDA 33
+#define CST816_SCL 32
+#define CST816_RST 25
+static bool touchCap = false;
 static lv_disp_draw_buf_t drawBuf;
 static lv_color_t buf1[320 * 24];
 static lv_disp_drv_t dispDrv;
 static lv_indev_drv_t indevDrv;
+static uint32_t flushCount = 0;
+static uint32_t maxFlushY = 0;
 
 // Touch calibration (raw XPT2046). If touch is mirrored / offset on your
 // unit, adjust these four numbers — see README "Cam ung lech".
@@ -25,13 +50,22 @@ static lv_indev_drv_t indevDrv;
 #define TOUCH_Y_MAX 3900
 
 static lv_obj_t *tv;
-static lv_obj_t *tileHome, *tileTimer, *tileLights, *tilePrinter, *tileSettings;
-// Home
-static lv_obj_t *lblClock, *lblDate, *lblSun, *lblTemp, *lblCond, *lblLoc;
-static lv_obj_t *lblPrecip, *lblHum, *lblWind, *lblWxUpdated;
-static lv_obj_t *chartHourly; static lv_chart_series_t *serHourly;
-static lv_obj_t *lblHour[8]; static lv_obj_t *lblDay[8];
-static lv_obj_t *lblDayTemp[8]; static lv_obj_t *lblDayCode[8];
+static lv_obj_t *tileHome, *tileTimer, *tileLights, *tilePrinter, *tileSettings, *tileWork;
+// Work
+static lv_obj_t *lblWorkState, *lblSitTime, *btnWorkStart, *btnWorkPause;
+static lv_obj_t *lblWater, *lblWaterNext, *lblMoveNext, *lblEyeNext;
+static lv_obj_t *lblMedCount, *medTimeBtn[WORK_MED_MAX], *medTimeLbl[WORK_MED_MAX];
+static lv_obj_t *medSw[WORK_MED_MAX], *medNumLbl[WORK_MED_MAX], *medDoneLbl[WORK_MED_MAX];
+// Reminder overlay (one at a time; eye reminders are a quiet toast instead)
+static lv_obj_t *remOverlay = nullptr; static int remKind = 0, remSlot = -1;
+// Home — warm weather-app style (see docs/HOME_STYLE.md)
+static lv_obj_t *lblWxUpdated, *lblTemp, *lblCond, *lblMeta;
+static lv_obj_t *aqiCard, *lblAqi, *lblAqiText;
+static lv_obj_t *hourCard, *pillTemp, *pillRain;
+static lv_obj_t *barObj[8], *lblBarVal[8], *lblBarHour[8];
+static int hourMode = 0;  // 0 = temperature °C, 1 = rain mm
+static WeatherData lastWx;
+static lv_obj_t *dayCard[7], *lblDayName[7], *lblDayIcon[7], *lblDayMax[7];
 // Timer
 static lv_obj_t *lblCd, *arcCd, *lblSw, *lblAlarm[2];
 static lv_obj_t *alarmBtn[2], *alarmSw[2];
@@ -45,12 +79,16 @@ static lv_obj_t *btnPause, *btnCancel; static bool cancelArmed = false;
 // Settings
 static lv_obj_t *lblWifi, *lblVer, *lblStatus, *sldBacklight;
 static lv_obj_t *toast = nullptr; static unsigned long toastUntil = 0;
-void buildHome(); void buildTimer(); void buildLights(); void buildPrinter(); void buildSettings();
+void buildHome(); void buildTimer(); void buildLights(); void buildPrinter(); void buildSettings(); void buildWork();
 extern PrinterData g_printerCache;
 
-static uint32_t colBg = 0x0F172A, colCard = 0x1E293B, colText = 0xF8FAFC,
-                colMuted = 0x94A3B8, colAccent = 0xF59E0B, colGreen = 0x22C55E,
-                colRed = 0xEF4444, colBlue = 0x38BDF8;
+// Warm weather-app palette (docs/HOME_STYLE.md): cream background,
+// beige cards, near-white pills, dark warm-brown text, amber accent
+// (warm hours), green accent (cool hours / today / good air).
+static uint32_t colBg = 0xF7F1E6, colCard = 0xEFE4CE, colText = 0x2E2620,
+                colMuted = 0x8A7B6A, colAccent = 0xC07A1A, colGreen = 0x2E7D5B,
+                colBlue = 0x3B82A0;
+static uint32_t colWhite = 0xFDFAF3, colMint = 0xD9EFE2, colBorder = 0xE2D5BC;
 
 static lv_obj_t* label(lv_obj_t* p, const char* t, const lv_font_t* f, uint32_t c, int x, int y) {
   auto* o = lv_label_create(p);
@@ -64,12 +102,23 @@ static lv_obj_t* card(lv_obj_t* p, int x, int y, int w, int h) {
   auto* o = lv_obj_create(p);
   lv_obj_set_pos(o, x, y); lv_obj_set_size(o, w, h);
   lv_obj_set_style_bg_color(o, lv_color_hex(colCard), 0);
-  lv_obj_set_style_radius(o, 10, 0);
+  lv_obj_set_style_radius(o, R(12), 0);
   lv_obj_set_style_border_width(o, 0, 0);
   lv_obj_set_style_pad_all(o, 6, 0);
   return o;
 }
 static void flushCb(lv_disp_drv_t* d, const lv_area_t* a, lv_color_t* c) {
+  flushCount++;
+  if ((uint32_t)a->y2 > maxFlushY) maxFlushY = (uint32_t)a->y2;
+#ifdef DESKBUDDY_WOKWI
+  // Sim diagnostics: log every flush with its area, so the log shows
+  // exactly how many chunks LVGL pushed and where (10 chunks of
+  // 320x24 = full screen; 1 chunk = LVGL stopped after the first).
+  Serial.print("flush #"); Serial.print(flushCount);
+  Serial.print(" ("); Serial.print(a->x1); Serial.print(",");
+  Serial.print(a->y1); Serial.print(")-("); Serial.print(a->x2);
+  Serial.print(","); Serial.print(a->y2); Serial.println(")");
+#endif
   uint32_t w = a->x2 - a->x1 + 1, h = a->y2 - a->y1 + 1;
   tft.startWrite();
   tft.setAddrWindow(a->x1, a->y1, w, h);
@@ -77,7 +126,54 @@ static void flushCb(lv_disp_drv_t* d, const lv_area_t* a, lv_color_t* c) {
   tft.endWrite();
   lv_disp_flush_ready(d);
 }
+uint32_t uiFlushCount() { return flushCount; }
+uint32_t uiFlushMaxY() { return maxFlushY; }
+// Sim workaround (v0.3.1: LVGL only ever flushed the top strip — the
+// initial full-screen invalidate was lost before the first refresh).
+// Re-invalidating the screen forces a fresh full-screen render.
+void uiForceRedraw() { lv_obj_invalidate(lv_scr_act()); }
+void uiTouchDebugLog() {
+#ifdef DESKBUDDY_WOKWI
+  // Sim diagnostics (v0.3.15): read the raw XPT2046 values even when
+  // touched() is false, and report touched() too — so we can tell
+  // "SPI returns no data" (z=4095, x=y=0, touched=1 = MISO stuck low,
+  // chip not answering) from "LVGL never polls touchCb" (touched=1
+  // here but no touchCb log lines). z=4095 + x=y=0 is the no-chip
+  // signature: with MISO reading 0, z = z1+4095-z2 = 0+4095-0.
+  TS_Point p = ts.getPoint();
+  bool t = ts.touched();
+  Serial.print("touch raw x="); Serial.print(p.x);
+  Serial.print(" y="); Serial.print(p.y);
+  Serial.print(" z="); Serial.print(p.z);
+  Serial.print(" touched="); Serial.println(t ? 1 : 0);
+#endif
+}
+#ifdef DESKBUDDY_WOKWI
+// Sim diagnostics (v0.3.3): LVGL calls wait_cb while spinning in the
+// "wait until the draw buffer is free" loop at the start of each
+// refresh chunk. If this prints, the refresh is stuck waiting for a
+// flush that never signalled ready — i.e. the hang is in the flush
+// handshake, not in rendering. (Without a wait_cb the loop spins
+// with no yield at all.)
+static void waitCb(lv_disp_drv_t* d) {
+  (void)d;
+  static uint32_t n = 0;
+  n++;
+  if (n % 1000 == 1) { Serial.print("wait_cb spinning, n="); Serial.println(n); }
+  delay(1);
+}
+#endif
+static bool cst816Probe();
+static bool cst816Read(int &sx, int &sy);
 static void touchCb(lv_indev_drv_t* d, lv_indev_data_t* data) {
+  if (touchCap) {
+    int sx, sy;
+    if (cst816Read(sx, sy)) {
+      data->point.x = sx; data->point.y = sy;
+      data->state = LV_INDEV_STATE_PR;
+    } else data->state = LV_INDEV_STATE_REL;
+    return;
+  }
   if (ts.touched()) {
     TS_Point p = ts.getPoint();
     // Portrait raw -> landscape screen: swap axes, invert Y.
@@ -86,7 +182,55 @@ static void touchCb(lv_indev_drv_t* d, lv_indev_data_t* data) {
     data->point.x = constrain(sx, 0, 319);
     data->point.y = constrain(sy, 0, 239);
     data->state = LV_INDEV_STATE_PR;
+#ifdef DESKBUDDY_WOKWI
+    // Sim diagnostics (v0.3.13): log each touch so Bạch can verify
+    // taps register and where they land (throttled to 1 line / 500 ms).
+    static unsigned long lastTouchLog = 0;
+    if (millis() - lastTouchLog > 500) {
+      lastTouchLog = millis();
+      Serial.print("touch raw x="); Serial.print(p.x);
+      Serial.print(" y="); Serial.print(p.y);
+      Serial.print(" -> screen x="); Serial.print(data->point.x);
+      Serial.print(" y="); Serial.println(data->point.y);
+    }
+#endif
   } else data->state = LV_INDEV_STATE_REL;
+}
+// ---- CST816/CST820 capacitive touch (I2C, polled, no IRQ) ----
+static bool cst816WriteReg(uint8_t reg, uint8_t val) {
+  Wire.beginTransmission(CST816_ADDR);
+  Wire.write(reg); Wire.write(val);
+  return Wire.endTransmission() == 0;
+}
+static bool cst816Probe() {
+  pinMode(CST816_RST, OUTPUT);
+  digitalWrite(CST816_RST, LOW); delay(10);   // reset pulse
+  digitalWrite(CST816_RST, HIGH); delay(100);
+  Wire.begin(CST816_SDA, CST816_SCL, 400000);
+  Wire.beginTransmission(CST816_ADDR);
+  if (Wire.endTransmission() != 0) return false;  // nobody on 0x15
+  // Keep the chip awake and responsive (CST816 family registers).
+  cst816WriteReg(0xFE, 0x01);  // DisAutoSleep
+  cst816WriteReg(0xEC, 0x01);  // MotionMask
+  cst816WriteReg(0xFA, 0x70);  // IrqCtl: all IRQ sources
+  return true;
+}
+static bool cst816Read(int &sx, int &sy) {
+  Wire.beginTransmission(CST816_ADDR);
+  Wire.write(0x00);
+  if (Wire.endTransmission(false) != 0) return false;
+  if (Wire.requestFrom(CST816_ADDR, (uint8_t)7) < 7) return false;
+  uint8_t b[7];
+  for (int i = 0; i < 7; i++) b[i] = Wire.read();
+  if (b[1] == 0) return false;             // no finger
+  if ((b[2] >> 6) == 1) return false;      // event 01 = lift
+  int x = ((b[2] & 0x0F) << 8) | b[3];     // 0..239, panel portrait
+  int y = ((b[4] & 0x0F) << 8) | b[5];     // 0..319
+  // Rotation 1 (landscape 320x240): swap axes, mirror X-after-swap.
+  // Same transform as the resistive path above.
+  sx = constrain(y, 0, 319);
+  sy = constrain(239 - x, 0, 239);
+  return true;
 }
 static void onTileChange(lv_event_t* e) { beepTouch(); (void)e; }
 
@@ -157,38 +301,114 @@ static void evBacklight(lv_event_t* e) {
 static void evBeep(lv_event_t* e) { beepAlarm(); }
 static void evOta(lv_event_t* e);
 static void evReboot(lv_event_t* e) { ESP.restart(); }
+static void evWorkStart(lv_event_t* e) {
+  beepTouch();
+  if (g_work.running) workStop(); else workStart();
+}
+static void evWorkPause(lv_event_t* e) { beepTouch(); workPauseToggle(); }
+static void evWaterPlus(lv_event_t* e) { beepTouch(); workAddGlass(); }
+static void evMedCount(lv_event_t* e) {
+  beepTouch();
+  workSetMedCount(g_work.medCount + (int)(intptr_t)lv_event_get_user_data(e));
+}
+static void evMedTime(lv_event_t* e) {
+  beepTouch();
+  workBumpMedTime((int)(intptr_t)lv_event_get_user_data(e));
+}
+static void evMedToggle(lv_event_t* e) {
+  int i = (int)(intptr_t)lv_event_get_user_data(e);
+  g_work.meds[i].enabled = lv_obj_has_state((lv_obj_t*)lv_event_get_target(e), LV_STATE_CHECKED);
+}
+static void remHide() {
+  if (remOverlay) { lv_obj_del(remOverlay); remOverlay = nullptr; remKind = 0; remSlot = -1; }
+}
+static void evRemPrimary(lv_event_t* e) {
+  beepTouch();
+  if (remKind == 1) workAddGlass();          // water: "Drank it" logs a glass
+  else if (remKind == 4) workMedTaken(remSlot);
+  remHide();
+}
+static void evRemSnooze(lv_event_t* e) {
+  beepTouch();
+  if (remKind == 1) workSnoozeWater();
+  else if (remKind == 2) workSnoozeMove();
+  else if (remKind == 4) workMedSnooze(remSlot);
+  remHide();
+}
 
 static lv_obj_t* btn(lv_obj_t* p, const char* t, int x, int y, int w, int h, lv_event_cb_t cb, void* ud = nullptr) {
   auto* b = lv_btn_create(p);
   lv_obj_set_pos(b, x, y); lv_obj_set_size(b, w, h);
-  lv_obj_set_style_bg_color(b, lv_color_hex(colCard), 0);
-  lv_obj_set_style_radius(b, 8, 0);
+  lv_obj_set_style_bg_color(b, lv_color_hex(colWhite), 0);
+  lv_obj_set_style_border_color(b, lv_color_hex(colBorder), 0);
+  lv_obj_set_style_border_width(b, 1, 0);
+  lv_obj_set_style_radius(b, R(8), 0);
   auto* l = lv_label_create(b); lv_label_set_text(l, t);
+  lv_obj_set_style_text_color(l, lv_color_hex(colText), 0);
   lv_obj_center(l);
   if (cb) lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, ud);
   return b;
 }
 
 void uiBegin() {
+  // BambuHelper does a 500 ms pre-init delay on every board: the panel
+  // needs time to power up before it accepts init commands.
+  delay(500);
   tft.init();
-  tft.setRotation(1);
+  // Clear the whole GRAM at rotation 0 first, then switch to landscape
+  // (BambuHelper: rotations 1/3 otherwise leave 80 px of uninitialized
+  // VRAM visible as noise on the extra screen edge).
+  tft.setRotation(0);
   tft.fillScreen(TFT_BLACK);
+  tft.setRotation(1);
   pinMode(PIN_BACKLIGHT, OUTPUT);
+#ifdef DESKBUDDY_WOKWI
+  // Simulator only: drive the backlight with a steady HIGH. Wokwi's
+  // LEDC simulation does not reliably light the display part's LED pin,
+  // and a steady HIGH removes that variable from the display path.
+  // (The real board keeps the LEDC brightness path below.)
+  // The integrated CYD part in the sim is the resistive 2432S028R,
+  // whose backlight is GPIO 21 (not 27 as on the capacitive C board),
+  // so drive 21 as well — harmless if the part ignores it.
+  digitalWrite(PIN_BACKLIGHT, HIGH);
+  pinMode(21, OUTPUT); digitalWrite(21, HIGH);
+#else
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
   ledcAttach(PIN_BACKLIGHT, 5000, 8);
 #else
   ledcSetup(1, 5000, 8); ledcAttachPin(PIN_BACKLIGHT, 1);
 #endif
   uiBacklight(90);
-  touchSPI.begin(25, 39, 32, 33);
-  ts.begin(touchSPI); ts.setRotation(1);
+#endif
+  // Capacitive (CST816) first; resistive (XPT2046) only if nothing
+  // answers on I2C 0x15 — so one firmware serves both board variants.
+#ifdef DESKBUDDY_WOKWI
+  // Sim (v0.3.13): the integrated CYD part is the resistive XPT2046
+  // variant, so skip the CST816 I2C probe. Probing I2C on pins 33/32
+  // (the XPT2046 SPI lines) can answer spuriously, leaving the
+  // firmware on the dead I2C path — which is why touch did not work.
+  touchCap = false;
+  Serial.println("Touch: XPT2046 (sim, CST816 probe skipped)");
+#else
+  touchCap = cst816Probe();
+#endif
+  if (!touchCap) { touchSPI.begin(25, 39, 32, 33); ts.begin(touchSPI); ts.setRotation(1); }
 
   lv_init();
   lv_disp_draw_buf_init(&drawBuf, buf1, nullptr, 320 * 24);
   lv_disp_drv_init(&dispDrv);
   dispDrv.hor_res = 320; dispDrv.ver_res = 240;
   dispDrv.flush_cb = flushCb; dispDrv.draw_buf = &drawBuf;
-  lv_disp_drv_register(&dispDrv);
+#ifdef DESKBUDDY_WOKWI
+  dispDrv.wait_cb = waitCb;
+#endif
+  lv_disp_t* disp = lv_disp_drv_register(&dispDrv);
+  // Warm light theme: amber primary (buttons/sliders/arcs/bars),
+  // green secondary (switches) — matches the weather-app palette.
+  lv_theme_t* th = lv_theme_default_init(disp, lv_color_hex(colAccent),
+                                         lv_color_hex(colGreen), false,
+                                         &lv_font_montserrat_14);
+  lv_disp_set_theme(disp, th);
   lv_indev_drv_init(&indevDrv);
   indevDrv.type = LV_INDEV_TYPE_POINTER; indevDrv.read_cb = touchCb;
   lv_indev_drv_register(&indevDrv);
@@ -202,21 +422,82 @@ void uiBegin() {
   tileTimer = lv_tileview_add_tile(tv, 1, 0, LV_DIR_LEFT | LV_DIR_RIGHT);
   tileLights = lv_tileview_add_tile(tv, 2, 0, LV_DIR_LEFT | LV_DIR_RIGHT);
   tilePrinter = lv_tileview_add_tile(tv, 3, 0, LV_DIR_LEFT | LV_DIR_RIGHT);
-  tileSettings = lv_tileview_add_tile(tv, 4, 0, LV_DIR_LEFT);
-  for (auto* t : {tileHome, tileTimer, tileLights, tilePrinter, tileSettings})
+  tileSettings = lv_tileview_add_tile(tv, 4, 0, LV_DIR_LEFT | LV_DIR_RIGHT);
+  tileWork = lv_tileview_add_tile(tv, 5, 0, LV_DIR_LEFT);
+  for (auto* t : {tileHome, tileTimer, tileLights, tilePrinter, tileSettings, tileWork})
     lv_obj_set_style_bg_color(t, lv_color_hex(colBg), 0);
 
-  buildHome(); buildTimer(); buildLights(); buildPrinter(); buildSettings();
+  buildHome(); buildTimer(); buildLights(); buildPrinter(); buildSettings(); buildWork();
   // LVGL 8.3 tileview has no set_tile API; the first added tile (0,0)
   // is active by default, so nothing to do here.
+#ifdef DESKBUDDY_WOKWI
+  // Display self-test, simulator only: paint the whole screen red
+  // straight through TFT_eSPI (bypassing LVGL) for 2 s. It runs at
+  // rotation 0 (portrait) so the address window is in range no matter
+  // how the part handles MADCTL. If the sim screen turns red, SPI +
+  // the part all work and any remaining black screen is LVGL-side;
+  // if it stays black, the display path itself is the problem.
+  // The ID readback proves the SPI bus: a value containing 0x9341 =
+  // the part answers, 0x00000000/0xFFFFFFFF = no SPI traffic reaches it.
+  uint32_t dispId = tft.readcommand32(0xD3, 0);
+  Serial.print("WOKWI display ID: 0x");
+  Serial.println(dispId, HEX);
+  tft.setRotation(0);
+  tft.fillScreen(TFT_RED);
+  Serial.println("WOKWI display test: red screen (2s)");
+  delay(2000);
+  // Rotation-1 write test (same path LVGL's flush uses): a green
+  // rectangle in the top-left quarter, drawn straight through TFT_eSPI
+  // at rotation 1. If it appears, rotation-1 writes work and any
+  // remaining red screen is LVGL-side; if it does not, the part drops
+  // rotation-1 address windows (it only accepts portrait windows).
+  tft.setRotation(1);
+  tft.fillRect(0, 0, 160, 120, TFT_GREEN);
+  Serial.println("WOKWI rotation-1 test: green rect (2s)");
+  delay(2000);
+  // Rapid-write test: 10 small blue squares in a row, same rotation-1
+  // path, back to back. If all 10 appear, rapid successive writes work
+  // and any missing LVGL strip is LVGL-side; if only the first few
+  // appear, the part drops rapid successive writes.
+  for (int i = 0; i < 10; i++) tft.fillRect(i * 24, 130, 24, 24, TFT_BLUE);
+  Serial.println("WOKWI rapid-write test: 10 blue squares (2s)");
+  delay(2000);
+  lv_obj_invalidate(lv_scr_act());  // force LVGL to repaint everything
+#endif
 }
 void uiTick() {
+  // LVGL needs a tick source: with LV_TICK_CUSTOM 0 the tick only
+  // advances when the app calls lv_tick_inc(). Without it the display
+  // refresh timer never fires and the screen stays black after the
+  // initial fillScreen (found via the Wokwi simulator, 2026-11-27 —
+  // this bug was latent since v0.1.0, never run on hardware before).
+  static unsigned long last = 0;
+  unsigned long now = millis();
+  if (last == 0) last = now;
+  lv_tick_inc(now - last);
+  last = now;
+#ifdef DESKBUDDY_WOKWI
+  // Sim diagnostics (v0.3.3): log tick entry/exit so a hang inside
+  // lv_timer_handler (the refresh) is visible — entry without exit
+  // means the refresh never returned.
+  Serial.print("uiTick tick="); Serial.print(lv_tick_get());
+  Serial.print(" flush="); Serial.println(flushCount);
+#endif
   lv_timer_handler();
+#ifdef DESKBUDDY_WOKWI
+  Serial.println("uiTick done");
+#endif
   if (toast && millis() > toastUntil) { lv_obj_del(toast); toast = nullptr; }
   delay(5);
 }
 void uiBacklight(int pct) {
-#if ESP_ARDUINO_VERSION_MAJOR >= 3
+#ifdef DESKBUDDY_WOKWI
+  // Simulator: no LEDC, backlight is a plain on/off. Drive GPIO 21
+  // too — the sim's integrated CYD part is the resistive variant,
+  // whose backlight is on 21, not on PIN_BACKLIGHT (27).
+  digitalWrite(PIN_BACKLIGHT, pct >= 50 ? HIGH : LOW);
+  digitalWrite(21, pct >= 50 ? HIGH : LOW);
+#elif ESP_ARDUINO_VERSION_MAJOR >= 3
   ledcWrite(PIN_BACKLIGHT, map(constrain(pct, 5, 100), 0, 100, 0, 255));
 #else
   ledcWrite(1, map(constrain(pct, 5, 100), 0, 100, 0, 255));
@@ -230,37 +511,135 @@ void uiShowToast(const char* msg) {
 }
 
 // ---------------- Home tile ----------------
+// Warm weather-app style (docs/HOME_STYLE.md): cream bg, beige 24h card
+// with amber/green hour bars + °C/mm toggle, mint AQI card, 7-day strip.
+// Layout (320x240): header 4..22, temp 26..80, meta 96, 24h card
+// 112..176, day strip 180..222, footer note 226.
+static const char* dayIconWord(int c) {
+  if (c <= 2) return "Sunny";
+  if (c == 3) return "Cloudy";
+  if (c == 45 || c == 48) return "Fog";
+  if (c >= 51 && c <= 67) return "Rain";
+  if (c >= 71 && c <= 77) return "Snow";
+  if (c >= 80 && c <= 82) return "Rain";
+  if (c >= 85 && c <= 86) return "Snow";
+  if (c >= 95) return "Storm";
+  return "--";
+}
+static void refreshHourBars() {
+  // Pill states: selected = near-white, other = beige (blends into card)
+  lv_obj_set_style_bg_color(pillTemp, lv_color_hex(hourMode == 0 ? colWhite : colCard), 0);
+  lv_obj_set_style_bg_color(pillRain, lv_color_hex(hourMode == 1 ? colWhite : colCard), 0);
+  float mn = 99, mx = -99, mxMm = 0;
+  for (int i = 0; i < 8; i++) {
+    if (lastWx.hourlyTemp[i] < mn) mn = lastWx.hourlyTemp[i];
+    if (lastWx.hourlyTemp[i] > mx) mx = lastWx.hourlyTemp[i];
+    if (lastWx.hourlyPrecipMm[i] > mxMm) mxMm = lastWx.hourlyPrecipMm[i];
+  }
+  if (mx - mn < 1) mx = mn + 1;
+  char b[16];
+  for (int i = 0; i < 8; i++) {
+    int h; uint32_t c;
+    if (hourMode == 0) {
+      h = 6 + (int)((lastWx.hourlyTemp[i] - mn) / (mx - mn) * 22);
+      c = lastWx.hourlyTemp[i] >= 27 ? colAccent : colGreen;  // warm = amber, cool = green
+      snprintf(b, sizeof(b), "%.0f°", lastWx.hourlyTemp[i]);
+    } else {
+      h = mxMm < 0.05f ? 6 : 6 + (int)(lastWx.hourlyPrecipMm[i] / mxMm * 22);
+      c = colBlue;
+      if (lastWx.hourlyPrecipMm[i] < 0.05f) snprintf(b, sizeof(b), "0");
+      else snprintf(b, sizeof(b), "%.1f", lastWx.hourlyPrecipMm[i]);
+    }
+    lv_obj_set_size(barObj[i], 18, h);
+    lv_obj_set_pos(barObj[i], 17 + i * 36, 46 - h);
+    lv_obj_set_style_bg_color(barObj[i], lv_color_hex(c), 0);
+    lv_label_set_text(lblBarVal[i], b);
+    lv_obj_set_pos(lblBarVal[i], 8 + i * 36, 46 - h - 13);
+  }
+}
+static void evHourTemp(lv_event_t* e) { (void)e; hourMode = 0; refreshHourBars(); }
+static void evHourRain(lv_event_t* e) { (void)e; hourMode = 1; refreshHourBars(); }
 void buildHome() {
-  lblLoc = label(tileHome, "Tan Phu, Dong Nai", &lv_font_montserrat_14, colMuted, 8, 6);
-  lblWxUpdated = label(tileHome, "", &lv_font_montserrat_12, colMuted, 210, 8);
-  lblClock = label(tileHome, "--:--", &lv_font_montserrat_48, colText, 8, 26);
-  lblDate = label(tileHome, "Thursday", &lv_font_montserrat_16, colMuted, 10, 78);
-  lblSun = label(tileHome, "Sunrise --:--  Sunset --:--", &lv_font_montserrat_12, colMuted, 10, 100);
-  lblTemp = label(tileHome, "--°", &lv_font_montserrat_48, colText, 180, 26);
-  lblCond = label(tileHome, "--", &lv_font_montserrat_14, colText, 182, 80);
-  lblPrecip = label(tileHome, "Rain --%", &lv_font_montserrat_12, colBlue, 182, 100);
-  lblHum = label(tileHome, "Hum --%", &lv_font_montserrat_12, colMuted, 182, 116);
-  lblWind = label(tileHome, "Wind -- km/h", &lv_font_montserrat_12, colMuted, 250, 116);
-  // Hourly chart (yellow curve, like the screenshot)
-  chartHourly = lv_chart_create(tileHome);
-  lv_obj_set_pos(chartHourly, 8, 138); lv_obj_set_size(chartHourly, 304, 52);
-  lv_chart_set_type(chartHourly, LV_CHART_TYPE_LINE);
-  lv_chart_set_point_count(chartHourly, 8);
-  lv_chart_set_range(chartHourly, LV_CHART_AXIS_PRIMARY_Y, 15, 40);
-  lv_obj_set_style_bg_color(chartHourly, lv_color_hex(colCard), 0);
-  lv_obj_set_style_border_width(chartHourly, 0, 0);
-  serHourly = lv_chart_add_series(chartHourly, lv_color_hex(colAccent), LV_CHART_AXIS_PRIMARY_Y);
+  // Header: green dot + title (left), location+time pill (right)
+  auto* dot = lv_obj_create(tileHome);
+  lv_obj_set_pos(dot, 8, 10); lv_obj_set_size(dot, 8, 8);
+  lv_obj_set_style_bg_color(dot, lv_color_hex(colGreen), 0);
+  lv_obj_set_style_radius(dot, R(4), 0);
+  lv_obj_set_style_border_width(dot, 0, 0);
+  label(tileHome, "WEATHER & CLIMATE", &lv_font_montserrat_12, colText, 20, 6);
+  auto* pill = lv_obj_create(tileHome);
+  lv_obj_set_pos(pill, 206, 4); lv_obj_set_size(pill, 106, 18);
+  lv_obj_set_style_bg_color(pill, lv_color_hex(colWhite), 0);
+  lv_obj_set_style_radius(pill, R(9), 0);
+  lv_obj_set_style_border_width(pill, 0, 0);
+  lblWxUpdated = label(tileHome, "Tan Phu - --:--", &lv_font_montserrat_12, colMuted, 211, 7);
+  // Big temperature (left) + AQI card (right)
+#ifdef DESKBUDDY_WOKWI
+  // Sim (v0.3.12): show the big temperature label again. It was hidden
+  // since v0.3.4 because it blocked chunk 2, but v0.3.10 proved the
+  // real blocker was the ROUNDED CORNERS (radius 0 fixed the refresh),
+  // so the label may render fine now. Font 28 in the sim (board keeps
+  // font 48). If chunk 2 stalls again, the label has its own separate
+  // issue and stays hidden in the sim.
+  lblTemp = label(tileHome, "--", &lv_font_montserrat_28, colText, 8, 26);
+#else
+  lblTemp = label(tileHome, "--°", &lv_font_montserrat_48, colText, 8, 26);
+#endif
+  aqiCard = lv_obj_create(tileHome);
+  lv_obj_set_pos(aqiCard, 212, 26); lv_obj_set_size(aqiCard, 100, 54);
+  lv_obj_set_style_bg_color(aqiCard, lv_color_hex(colMint), 0);
+  lv_obj_set_style_radius(aqiCard, R(12), 0);
+  lv_obj_set_style_border_width(aqiCard, 0, 0);
+  // Sim (v0.3.10): AQI card is visible again (it was hidden in v0.3.9);
+  // its radius is 0 in the sim via R() above, so it draws as a square
+  // card. If it renders, rounded corners were the chunk-3 blocker.
+  lblAqi = label(aqiCard, "-- AQI", &lv_font_montserrat_16, colText, 8, 6);
+  lblAqiText = label(aqiCard, "No data", &lv_font_montserrat_12, colText, 8, 30);
+  // Sim (v0.3.12): AQI text is visible again too — v0.3.9 proved the
+  // chunk-3 blocker was the card's rounded corners, not this text.
+  // Condition + one-line meta (feels / rain / humidity / wind)
+  lblCond = label(tileHome, "--", &lv_font_montserrat_14, colText, 8, 78);
+  lblMeta = label(tileHome, "", &lv_font_montserrat_12, colMuted, 8, 96);
+  // 24h card: title + °C/mm toggle + hour bars
+  hourCard = card(tileHome, 8, 112, 304, 64);
+  label(hourCard, "24H FORECAST", &lv_font_montserrat_12, colMuted, 8, 5);
+  pillTemp = btn(hourCard, "Temp °C", 148, 4, 80, 18, evHourTemp);
+  pillRain = btn(hourCard, "Rain mm", 232, 4, 64, 18, evHourRain);
+  lv_obj_set_style_text_font(lv_obj_get_child(pillTemp, 0), &lv_font_montserrat_12, 0);
+  lv_obj_set_style_text_font(lv_obj_get_child(pillRain, 0), &lv_font_montserrat_12, 0);
   for (int i = 0; i < 8; i++) {
-    lblHour[i] = label(tileHome, "--", &lv_font_montserrat_12, colMuted, 12 + i * 38, 192);
+    barObj[i] = lv_obj_create(hourCard);
+    lv_obj_set_size(barObj[i], 18, 6);
+    lv_obj_set_pos(barObj[i], 17 + i * 36, 40);
+    lv_obj_set_style_bg_color(barObj[i], lv_color_hex(colAccent), 0);
+    lv_obj_set_style_radius(barObj[i], R(4), 0);
+    lv_obj_set_style_border_width(barObj[i], 0, 0);
+    lblBarVal[i] = label(hourCard, "--", &lv_font_montserrat_12, colText, 8 + i * 36, 27);
+    lv_obj_set_width(lblBarVal[i], 36);
+    lv_obj_set_style_text_align(lblBarVal[i], LV_TEXT_ALIGN_CENTER, 0);
+    lblBarHour[i] = label(hourCard, "--", &lv_font_montserrat_12, colMuted, 8 + i * 36, 48);
+    lv_obj_set_width(lblBarHour[i], 36);
+    lv_obj_set_style_text_align(lblBarHour[i], LV_TEXT_ALIGN_CENTER, 0);
   }
-  // Daily strip, 8 days
-  for (int i = 0; i < 8; i++) {
-    int x = 8 + i * 39;
-    lblDay[i] = label(tileHome, "--", &lv_font_montserrat_12, colMuted, x, 208);
-    lblDayCode[i] = label(tileHome, "", &lv_font_montserrat_12, colText, x, 220);
-    lv_obj_add_flag(lblDayCode[i], LV_OBJ_FLAG_HIDDEN);  // code folded into temp line
-    lblDayTemp[i] = label(tileHome, "--", &lv_font_montserrat_12, colText, x, 222);
+  // 7-day strip: today has a green border
+  for (int i = 0; i < 7; i++) {
+    auto* dc = lv_obj_create(tileHome);
+    lv_obj_set_pos(dc, 8 + i * 44, 180); lv_obj_set_size(dc, 40, 42);
+    lv_obj_set_style_bg_color(dc, lv_color_hex(colWhite), 0);
+    lv_obj_set_style_radius(dc, R(10), 0);
+    lv_obj_set_style_border_color(dc, lv_color_hex(i == 0 ? colGreen : colBorder), 0);
+    lv_obj_set_style_border_width(dc, i == 0 ? 2 : 1, 0);
+    dayCard[i] = dc;
+    lblDayName[i] = label(dc, "--", &lv_font_montserrat_12, colMuted, 0, 2);
+    lblDayIcon[i] = label(dc, "--", &lv_font_montserrat_12, colText, 0, 15);
+    lblDayMax[i] = label(dc, "--", &lv_font_montserrat_12, colText, 0, 28);
+    for (int k = 0; k < 3; k++) {
+      auto* l = k == 0 ? lblDayName[i] : k == 1 ? lblDayIcon[i] : lblDayMax[i];
+      lv_obj_set_width(l, 40);
+      lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    }
   }
+  label(tileHome, "24h & 7-day forecast - Swipe to change page", &lv_font_montserrat_12, colMuted, 8, 226);
 }
 // ---------------- Timer tile ----------------
 void buildTimer() {
@@ -291,7 +670,7 @@ void buildTimer() {
 }
 // ---------------- Lights tile ----------------
 void buildLights() {
-  label(tileLights, "Lights — Tuya LAN", &lv_font_montserrat_16, colText, 8, 4);
+  label(tileLights, "Lights - Tuya LAN", &lv_font_montserrat_16, colText, 8, 4);
   auto* c = card(tileLights, 8, 26, 304, 104);
   label(c, "Light Bedroom", &lv_font_montserrat_16, colText, 6, 4);
   lblBulbState = label(c, "off", &lv_font_montserrat_12, colMuted, 150, 8);
@@ -344,7 +723,9 @@ void buildPrinter() {
   lblPlugLine = label(tilePrinter, "Plug: -- W", &lv_font_montserrat_12, colMuted, 8, 138);
   btnPause = btn(tilePrinter, "Pause", 8, 168, 140, 40, evPause);
   btnCancel = btn(tilePrinter, "Cancel", 164, 168, 140, 40, evCancel);
-  label(tilePrinter, "Swipe: Home | Timer | Lights | Printer | Settings", &lv_font_montserrat_12, colMuted, 8, 218);
+  auto* lblHint = label(tilePrinter, "Swipe: Home | Timer | Lights | Printer | Settings | Work", &lv_font_montserrat_12, colMuted, 8, 218);
+  lv_label_set_long_mode(lblHint, LV_LABEL_LONG_SCROLL_CIRCULAR);
+  lv_obj_set_width(lblHint, 304);
 }
 // ---------------- Settings tile ----------------
 void buildSettings() {
@@ -361,6 +742,100 @@ void buildSettings() {
   btn(tileSettings, "Check OTA", 164, 140, 140, 36, evOta);
   btn(tileSettings, "Reboot", 8, 186, 140, 36, evReboot);
   label(tileSettings, "OTA: GitHub Releases + http://<ip>/update", &lv_font_montserrat_12, colMuted, 8, 226);
+}
+// ---------------- Work tile ----------------
+// Session (manual Start/Stop) + water / move / eye countdowns + medicine menu.
+// Intervals are research-based — see docs/WORK.md.
+void buildWork() {
+  label(tileWork, "Work", &lv_font_montserrat_20, colText, 8, 6);
+  lblWorkState = label(tileWork, "Off", &lv_font_montserrat_12, colMuted, 250, 10);
+  lblSitTime = label(tileWork, "00:00:00", &lv_font_montserrat_28, colText, 8, 30);
+  btnWorkStart = btn(tileWork, "Start", 148, 28, 80, 36, evWorkStart);
+  btnWorkPause = btn(tileWork, "Pause", 234, 28, 78, 36, evWorkPause);
+  // Water: 1 glass (250 ml) per hour of sitting, goal 8/day
+  lblWater = label(tileWork, "Water 0/8", &lv_font_montserrat_14, colText, 8, 74);
+  btn(tileWork, "+1 glass", 104, 70, 84, 28, evWaterPlus);
+  lblWaterNext = label(tileWork, "next --", &lv_font_montserrat_12, colMuted, 196, 76);
+  // Move: 5-min walk every 30 min sitting; Eye: 20-20-20 every 20 min
+  lblMoveNext = label(tileWork, "Move in --", &lv_font_montserrat_12, colMuted, 8, 104);
+  lblEyeNext = label(tileWork, "Eye in --", &lv_font_montserrat_12, colMuted, 168, 104);
+  // Medicine menu: pick doses per day (1-4) + time per dose
+  label(tileWork, "Medicine", &lv_font_montserrat_16, colText, 8, 126);
+  lblMedCount = label(tileWork, "2x/day", &lv_font_montserrat_12, colMuted, 110, 130);
+  btn(tileWork, "-", 160, 126, 34, 24, evMedCount, (void*)(intptr_t)-1);
+  btn(tileWork, "+", 200, 126, 34, 24, evMedCount, (void*)(intptr_t)1);
+  label(tileWork, "tap time +10m", &lv_font_montserrat_12, colMuted, 240, 130);
+  for (int i = 0; i < WORK_MED_MAX; i++) {
+    int y = 152 + i * 20;
+    char n[4]; snprintf(n, sizeof(n), "%d.", i + 1);
+    medNumLbl[i] = label(tileWork, n, &lv_font_montserrat_12, colMuted, 8, y);
+    medTimeBtn[i] = btn(tileWork, "--:--", 26, y, 64, 20, evMedTime, (void*)(intptr_t)i);
+    medTimeLbl[i] = lv_obj_get_child(medTimeBtn[i], 0);
+    medSw[i] = lv_switch_create(tileWork);
+    lv_obj_set_pos(medSw[i], 100, y); lv_obj_set_size(medSw[i], 36, 20);
+    lv_obj_add_event_cb(medSw[i], evMedToggle, LV_EVENT_VALUE_CHANGED, (void*)(intptr_t)i);
+    medDoneLbl[i] = label(tileWork, "done", &lv_font_montserrat_12, colGreen, 146, y);
+    lv_obj_add_flag(medDoneLbl[i], LV_OBJ_FLAG_HIDDEN);
+  }
+}
+// ---------------- Reminder overlay ----------------
+bool uiReminderShowing() { return remOverlay != nullptr; }
+void uiShowReminder(int kind, int slot, const char* title, const char* msg) {
+  if (remOverlay) return;  // one at a time; the next fires after dismiss
+  remKind = kind; remSlot = slot;
+  remOverlay = lv_obj_create(lv_scr_act());
+  lv_obj_set_size(remOverlay, 320, 240);
+  lv_obj_set_style_bg_color(remOverlay, lv_color_hex(colBg), 0);
+  lv_obj_set_style_bg_opa(remOverlay, LV_OPA_90, 0);
+  lv_obj_set_style_border_width(remOverlay, 0, 0);
+  lv_obj_set_style_pad_all(remOverlay, 0, 0);
+  auto* c = card(remOverlay, 20, 45, 280, 150);
+  label(c, title, &lv_font_montserrat_20, colAccent, 16, 10);
+  auto* m = label(c, msg, &lv_font_montserrat_14, colText, 16, 44);
+  lv_label_set_long_mode(m, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(m, 248);
+  const char* primary = kind == 1 ? "Drank it" : kind == 4 ? "Took it" : "Done";
+  btn(c, primary, 16, 104, 120, 32, evRemPrimary);
+  btn(c, "Snooze 10m", 148, 104, 116, 32, evRemSnooze);
+}
+static void fmtHMS(long sec, char* out, size_t n);
+void uiUpdateWork() {
+  char b[24];
+  fmtHMS(g_work.sitSec, b, sizeof(b));
+  lv_label_set_text(lblSitTime, b);
+  lv_label_set_text(lblWorkState, !g_work.running ? "Off" : g_work.paused ? "Paused" : "Working");
+  lv_label_set_text(lv_obj_get_child(btnWorkStart, 0), g_work.running ? "Stop" : "Start");
+  lv_label_set_text(lv_obj_get_child(btnWorkPause, 0), g_work.paused ? "Resume" : "Pause");
+  snprintf(b, sizeof(b), "Water %d/%d", g_work.waterGlasses, WORK_WATER_GOAL);
+  lv_label_set_text(lblWater, b);
+  auto fmtNext = [&](long since, long every, char* out, size_t n) {
+    if (!g_work.running || g_work.paused) { snprintf(out, n, "--"); return; }
+    long left = every - since; if (left < 0) left = 0;
+    snprintf(out, n, "%02ld:%02ld", left / 60, left % 60);
+  };
+  char t[16];
+  fmtNext(g_work.sinceWater, WORK_WATER_EVERY_SEC, t, sizeof(t));
+  snprintf(b, sizeof(b), "next %s", t); lv_label_set_text(lblWaterNext, b);
+  fmtNext(g_work.sinceMove, WORK_MOVE_EVERY_SEC, t, sizeof(t));
+  snprintf(b, sizeof(b), "Move in %s", t); lv_label_set_text(lblMoveNext, b);
+  fmtNext(g_work.sinceEye, WORK_EYE_EVERY_SEC, t, sizeof(t));
+  snprintf(b, sizeof(b), "Eye in %s", t); lv_label_set_text(lblEyeNext, b);
+  snprintf(b, sizeof(b), "%dx/day", g_work.medCount);
+  lv_label_set_text(lblMedCount, b);
+  for (int i = 0; i < WORK_MED_MAX; i++) {
+    bool vis = i < g_work.medCount;
+    for (auto* o : {medNumLbl[i], medTimeBtn[i], medSw[i], medDoneLbl[i]}) {
+      if (vis) lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
+      else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (!vis) continue;
+    snprintf(b, sizeof(b), "%02d:%02d", g_work.meds[i].hour, g_work.meds[i].minute);
+    lv_label_set_text(medTimeLbl[i], b);
+    if (g_work.meds[i].enabled) lv_obj_add_state(medSw[i], LV_STATE_CHECKED);
+    else lv_obj_clear_state(medSw[i], LV_STATE_CHECKED);
+    if (g_work.meds[i].taken) lv_obj_clear_flag(medDoneLbl[i], LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(medDoneLbl[i], LV_OBJ_FLAG_HIDDEN);
+  }
 }
 static void evOta(lv_event_t* e) {
   extern void otaCheckGithub();
@@ -380,41 +855,61 @@ static void fmtMS(long sec, char* out, size_t n) {
 void uiUpdateClock() {
   time_t now = time(nullptr);
   struct tm tmv; if (!localtime_r(&now, &tmv)) return;
-  char b[16]; snprintf(b, sizeof(b), "%02d:%02d", tmv.tm_hour, tmv.tm_min);
-  lv_label_set_text(lblClock, b);
-  static const char* DOW[7] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
-  static const char* MON[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-  char d[40]; snprintf(d, sizeof(d), "%s, %d %s %d", DOW[tmv.tm_wday], tmv.tm_mday, MON[tmv.tm_mon], tmv.tm_year + 1900);
-  lv_label_set_text(lblDate, d);
+  char b[32];
+  snprintf(b, sizeof(b), "Tan Phu - %02d:%02d", tmv.tm_hour, tmv.tm_min);
+  lv_label_set_text(lblWxUpdated, b);
 }
 void uiUpdateWeather(const WeatherData &w) {
+#ifdef DESKBUDDY_WOKWI
+  // Sim diagnostics (v0.3.7): also drop '°' here — if '°' is what stalls
+  // the refresh, the weather update would re-introduce it and hang the
+  // next refresh. Real board keeps '°'.
+  if (!w.ok) { lv_label_set_text(lblTemp, "--"); return; }
+  lastWx = w;
+  char b[64];
+  snprintf(b, sizeof(b), "%.0f", w.temp);
+  lv_label_set_text(lblTemp, b);
+  lv_label_set_text(lblCond, w.cond);
+  snprintf(b, sizeof(b), "Feels %.0f - Rain %.0f%% - Hum %.0f%% - Wind %.0f km/h",
+           w.feels, w.precipProb, w.humidity, w.wind);
+#else
   if (!w.ok) { lv_label_set_text(lblTemp, "--°"); return; }
-  char b[32];
+  lastWx = w;
+  char b[64];
   snprintf(b, sizeof(b), "%.0f°", w.temp);
   lv_label_set_text(lblTemp, b);
-  snprintf(b, sizeof(b), "%s  %s", w.cond, wmoIcon(w.code));
-  lv_label_set_text(lblCond, b);
-  snprintf(b, sizeof(b), "Rain %.0f%%", w.precipProb);
-  lv_label_set_text(lblPrecip, b);
-  snprintf(b, sizeof(b), "Hum %.0f%%", w.humidity);
-  lv_label_set_text(lblHum, b);
-  snprintf(b, sizeof(b), "Wind %.0f km/h", w.wind);
-  lv_label_set_text(lblWind, b);
-  snprintf(b, sizeof(b), "Sunrise %s  Sunset %s", w.sunrise, w.sunset);
-  lv_label_set_text(lblSun, b);
-  // Hourly chart + hour labels
-  for (int i = 0; i < 8; i++) {
-    lv_chart_set_value_by_id(chartHourly, serHourly, i, (lv_coord_t)w.hourlyTemp[i]);
-    snprintf(b, sizeof(b), "%02d", w.hourlyHour[i]);
-    lv_label_set_text(lblHour[i], b);
+  lv_label_set_text(lblCond, w.cond);
+  snprintf(b, sizeof(b), "Feels %.0f° - Rain %.0f%% - Hum %.0f%% - Wind %.0f km/h",
+           w.feels, w.precipProb, w.humidity, w.wind);
+#endif
+  lv_label_set_text(lblMeta, b);
+  // AQI card (mint when good, amber when moderate, pink when bad)
+  if (w.aqi >= 0) {
+    snprintf(b, sizeof(b), "%d AQI", w.aqi);
+    lv_label_set_text(lblAqi, b);
+    lv_label_set_text(lblAqiText, w.aqiText);
+    lv_obj_set_style_bg_color(aqiCard, lv_color_hex(
+      w.aqi <= 50 ? colMint : w.aqi <= 100 ? 0xFDEBC8 : 0xFADBD8), 0);
+  } else {
+    lv_label_set_text(lblAqi, "-- AQI");
+    lv_label_set_text(lblAqiText, "No data");
+    lv_obj_set_style_bg_color(aqiCard, lv_color_hex(colMint), 0);
   }
-  lv_chart_refresh(chartHourly);
-  // Daily strip: day / max-min (condition icon omitted here — the
-  // current condition is shown at the top; columns are only 39 px wide)
+  // Hourly bars + hour labels
   for (int i = 0; i < 8; i++) {
-    lv_label_set_text(lblDay[i], w.dailyDay[i]);
-    snprintf(b, sizeof(b), "%.0f°/%.0f°", w.dailyMax[i], w.dailyMin[i]);
-    lv_label_set_text(lblDayTemp[i], b);
+    snprintf(b, sizeof(b), "%02dh", w.hourlyHour[i]);
+    lv_label_set_text(lblBarHour[i], b);
+  }
+  refreshHourBars();
+  // 7-day strip: "Today" today (green border), then CN/T2..T7
+  time_t now = time(nullptr);
+  struct tm tmv; localtime_r(&now, &tmv);
+  static const char* VN[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+  for (int i = 0; i < 7; i++) {
+    lv_label_set_text(lblDayName[i], i == 0 ? "Today" : VN[(tmv.tm_wday + i) % 7]);
+    lv_label_set_text(lblDayIcon[i], dayIconWord(w.dailyCode[i]));
+    snprintf(b, sizeof(b), "%.0f°", w.dailyMax[i]);
+    lv_label_set_text(lblDayMax[i], b);
   }
 }
 void uiUpdateTimer() {
