@@ -14,7 +14,15 @@ void uiUpdateWeather(const WeatherData &w);
 void uiUpdatePrinter(const PrinterData &p, const PlugState &plug);
 void uiUpdateLights(const BulbState &b, const SwitchState sw[2], const PlugState &plug);
 void uiUpdateTimer();
+void uiUpdateWork();              // every second: session, water, meds
+void uiShowReminder(int kind, int slot, const char* title, const char* msg);
+// kind: 1 water, 2 move, 4 medication (3 eye is a quiet toast, no overlay)
+bool uiReminderShowing();        // true while a reminder overlay is up
 void uiSetWifi(const char* ssid, const char* ip);
 void uiSetStatus(const String& msg);  // small status line on Settings tile
 void uiShowToast(const char* msg);  // brief overlay, e.g. "Print paused"
 void uiBacklight(int pct);      // 10..100
+uint32_t uiFlushCount();        // LVGL flushes since boot (sim diagnostics)
+uint32_t uiFlushMaxY();         // lowest (largest y2) row LVGL ever flushed
+void uiForceRedraw();           // invalidate the whole screen (sim workaround)
+void uiTouchDebugLog();         // sim only: log raw XPT2046 x/y/z once per call
