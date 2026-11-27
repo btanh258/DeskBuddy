@@ -1,0 +1,4 @@
+[wokwi]
+version = 1
+firmware = '.pio/build/desk-buddy-wokwi/firmware.merged.bin'
+elf = '.pio/build/desk-buddy-wokwi/firmware.elf'
