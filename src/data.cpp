@@ -10,17 +10,17 @@
 
 TimerMgr g_timer;
 
-// ---------------- WMO weather codes ----------------
+// ---------------- WMO weather codes (Vietnamese, for the Home tile) ----------------
 const char* wmoText(int c) {
   if (c == 0) return "Clear sky";
-  if (c == 1) return "Mainly clear";
+  if (c == 1) return "Mostly clear";
   if (c == 2) return "Partly cloudy";
   if (c == 3) return "Overcast";
   if (c == 45 || c == 48) return "Fog";
   if (c >= 51 && c <= 57) return "Drizzle";
   if (c >= 61 && c <= 67) return "Rain";
   if (c >= 71 && c <= 77) return "Snow";
-  if (c >= 80 && c <= 82) return "Rain showers";
+  if (c >= 80 && c <= 82) return "Showers";
   if (c >= 85 && c <= 86) return "Snow showers";
   if (c == 95) return "Thunderstorm";
   if (c >= 96) return "Storm + hail";
@@ -46,7 +46,7 @@ bool fetchWeather(WeatherData &out) {
     String(WEATHER_LAT, 3) + "&longitude=" + String(WEATHER_LON, 3) +
     "&current=temperature_2m,relative_humidity_2m,apparent_temperature,"
     "precipitation_probability,weather_code,wind_speed_10m"
-    "&hourly=temperature_2m,weather_code,precipitation_probability"
+    "&hourly=temperature_2m,weather_code,precipitation_probability,precipitation"
     "&daily=weather_code,temperature_2m_max,temperature_2m_min,"
     "precipitation_probability_max,sunrise,sunset"
     "&timezone=Asia%2FHo_Chi_Minh&forecast_days=8";
@@ -66,6 +66,7 @@ bool fetchWeather(WeatherData &out) {
   filter["current"]["wind_speed_10m"] = true;
   filter["hourly"]["temperature_2m"] = true;
   filter["hourly"]["weather_code"] = true;
+  filter["hourly"]["precipitation"] = true;
   filter["daily"]["weather_code"] = true;
   filter["daily"]["temperature_2m_max"] = true;
   filter["daily"]["temperature_2m_min"] = true;
@@ -91,11 +92,13 @@ bool fetchWeather(WeatherData &out) {
   int h0 = tmv.tm_hour;
   auto hr = doc["hourly"]["temperature_2m"];
   auto hc = doc["hourly"]["weather_code"];
+  auto hp = doc["hourly"]["precipitation"];
   for (int i = 0; i < 8; i++) {
     int idx = h0 + i;
     out.hourlyHour[i] = (h0 + i) % 24;
     out.hourlyTemp[i] = hr[idx] | 0.0f;
     out.hourlyCode[i] = hc[idx] | 0;
+    out.hourlyPrecipMm[i] = hp[idx] | 0.0f;
   }
   // Daily: day names from today + offset
   static const char* DAYS[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
@@ -119,6 +122,34 @@ bool fetchWeather(WeatherData &out) {
   if (strlen(ss) >= 16) { out.sunset[0] = ss[11]; out.sunset[1] = ss[12]; out.sunset[2] = ':'; out.sunset[3] = ss[14]; out.sunset[4] = ss[15]; out.sunset[5] = 0; }
   out.ok = true;
   out.updatedMs = millis();
+  // Air quality (separate Open-Meteo API, no key). Failure is tolerated:
+  // the Home tile shows "--" instead of an AQI card value.
+  {
+    WiFiClientSecure aq;
+    aq.setInsecure();
+    HTTPClient h;
+    String aurl = String("https://air-quality-api.open-meteo.com/v1/air-quality?latitude=") +
+      String(WEATHER_LAT, 3) + "&longitude=" + String(WEATHER_LON, 3) +
+      "&current=us_aqi,pm2_5";
+    if (h.begin(aq, aurl)) {
+      h.setTimeout(8000);
+      if (h.GET() == 200) {
+        JsonDocument adoc;
+        if (!deserializeJson(adoc, h.getString())) {
+          out.aqi = adoc["current"]["us_aqi"] | -1;
+          out.pm25 = adoc["current"]["pm2_5"] | 0.0f;
+          const char* t = out.aqi < 0 ? "--"
+            : out.aqi <= 50 ? "Good"
+            : out.aqi <= 100 ? "Moderate"
+            : out.aqi <= 150 ? "Poor (sensitive)"
+            : out.aqi <= 200 ? "Unhealthy"
+            : out.aqi <= 300 ? "Very unhealthy" : "Hazardous";
+          strncpy(out.aqiText, t, sizeof(out.aqiText) - 1);
+        }
+      }
+      h.end();
+    }
+  }
   return true;
 }
 
@@ -310,6 +341,108 @@ bool alarmDueNow(int &slot) {
   return false;
 }
 
+WorkMgr g_work;
+
+static int todayYday() {
+  time_t now = time(nullptr);
+  struct tm tmv; if (!localtime_r(&now, &tmv)) return -1;
+  return tmv.tm_yday;
+}
+static void workResetSitTimers() {
+  g_work.sinceWater = g_work.sinceMove = g_work.sinceEye = 0;
+  g_work.snoozeWaterAt = g_work.snoozeMoveAt = -1;
+}
+void workStart() {
+  g_work.running = true; g_work.paused = false;
+  g_work.sitSec = 0; workResetSitTimers();
+}
+void workStop() {
+  g_work.running = false; g_work.paused = false;
+  g_work.sitSec = 0; workResetSitTimers();
+}
+void workPauseToggle() {
+  if (!g_work.running) return;
+  g_work.paused = !g_work.paused;
+}
+void workAddGlass() {
+  int yd = todayYday();
+  if (g_work.waterYday != yd) { g_work.waterYday = yd; g_work.waterGlasses = 0; }
+  if (g_work.waterGlasses < 99) g_work.waterGlasses++;
+}
+void workSnoozeWater() { g_work.snoozeWaterAt = g_work.sitSec + WORK_SNOOZE_SEC; }
+void workSnoozeMove() { g_work.snoozeMoveAt = g_work.sitSec + WORK_SNOOZE_SEC; }
+void workMedTaken(int slot) {
+  if (slot < 0 || slot >= WORK_MED_MAX) return;
+  g_work.meds[slot].taken = true;
+  g_work.snoozeMedUntil = 0; g_work.medEventSlot = -1;
+}
+void workMedSnooze(int slot) {
+  if (slot < 0 || slot >= WORK_MED_MAX) return;
+  g_work.snoozeMedUntil = time(nullptr) + WORK_SNOOZE_SEC;
+  g_work.medEventSlot = slot;
+}
+void workSetMedCount(int n) {
+  g_work.medCount = constrain(n, 1, WORK_MED_MAX);
+}
+void workBumpMedTime(int slot) {
+  if (slot < 0 || slot >= WORK_MED_MAX) return;
+  auto &m = g_work.meds[slot];
+  m.minute += 10;
+  if (m.minute >= 60) { m.minute -= 60; m.hour = (m.hour + 1) % 24; }
+  m.firedYday = -1; m.taken = false;  // re-arm if the time was moved
+}
+int workTick1s(bool overlayBusy) {
+  time_t now = time(nullptr);
+  struct tm tmv; bool clockOk = localtime_r(&now, &tmv);
+  int yd = clockOk ? tmv.tm_yday : -1;
+  // New day: reset water counter + med taken flags (firedYday compares by date)
+  if (yd >= 0 && g_work.waterYday != yd && g_work.waterYday != -1) {
+    g_work.waterYday = yd; g_work.waterGlasses = 0;
+  }
+  if (g_work.waterYday == -1 && yd >= 0) g_work.waterYday = yd;
+  for (int i = 0; i < WORK_MED_MAX; i++) {
+    if (g_work.meds[i].firedYday != yd) g_work.meds[i].taken = false;
+  }
+  // Sitting timers advance only while the session runs and is not paused.
+  if (g_work.running && !g_work.paused) {
+    g_work.sitSec++;
+    g_work.sinceWater++; g_work.sinceMove++; g_work.sinceEye++;
+  }
+  if (overlayBusy) return 0;
+  // Medication: daily, independent of the work session. Fire within a
+  // 30-min window after the dose time (catches up if an overlay was busy),
+  // once per day per dose; snooze re-fires 10 min later until taken.
+  if (clockOk && yd >= 0) {
+    for (int i = 0; i < g_work.medCount; i++) {
+      auto &m = g_work.meds[i];
+      if (!m.enabled || m.taken) continue;
+      int nowMin = tmv.tm_hour * 60 + tmv.tm_min;
+      int doseMin = m.hour * 60 + m.minute;
+      bool due = (m.firedYday != yd && nowMin >= doseMin && nowMin < doseMin + 30) ||
+                 (m.firedYday == yd && g_work.snoozeMedUntil > 0 && now >= g_work.snoozeMedUntil);
+      if (due) {
+        m.firedYday = yd; g_work.snoozeMedUntil = 0; g_work.medEventSlot = i;
+        return 4;
+      }
+    }
+  }
+  if (g_work.running && !g_work.paused) {
+    // Priority: move > water > eye (eye is a quiet toast, no overlay).
+    if (g_work.sinceMove >= WORK_MOVE_EVERY_SEC &&
+        (g_work.snoozeMoveAt < 0 || g_work.sitSec >= g_work.snoozeMoveAt)) {
+      g_work.sinceMove = 0; g_work.snoozeMoveAt = -1; return 2;
+    }
+    if (g_work.sinceWater >= WORK_WATER_EVERY_SEC &&
+        (g_work.snoozeWaterAt < 0 || g_work.sitSec >= g_work.snoozeWaterAt)) {
+      g_work.sinceWater = 0; g_work.snoozeWaterAt = -1; return 1;
+    }
+    if (g_work.sinceEye >= WORK_EYE_EVERY_SEC) {
+      g_work.sinceEye = 0; return 3;
+    }
+  }
+  return 0;
+}
+
 // ---------------- Sound ----------------
 // Arduino core 3.x removed ledcSetup/ledcAttachPin (channel API);
 // core 2.x used channels. Guard both so the code builds on either.
@@ -324,6 +457,21 @@ void soundBegin() {
 #endif
 }
 void beep(int freqHz, int ms) {
+#ifdef DESKBUDDY_WOKWI
+  // Sim (v0.3.15): bit-bang a square wave on the speaker pin. The
+  // Wokwi buzzer part responds to a plain GPIO square wave; the LEDC
+  // tone did not make it sound in the sim (no chirp heard in v0.3.14).
+  // Real board keeps the LEDC path below (unchanged).
+  pinMode(PIN_SPEAKER, OUTPUT);
+  long halfUs = 500000L / freqHz;
+  long end = millis() + ms;
+  while (millis() < end) {
+    digitalWrite(PIN_SPEAKER, HIGH);
+    delayMicroseconds(halfUs);
+    digitalWrite(PIN_SPEAKER, LOW);
+    delayMicroseconds(halfUs);
+  }
+#else
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
   ledcWriteTone(PIN_SPEAKER, freqHz);
   delay(ms);
@@ -333,8 +481,14 @@ void beep(int freqHz, int ms) {
   delay(ms);
   ledcWriteTone(0, 0);
 #endif
+#endif
 }
 void beepTouch() { beep(1800, 30); }
 void beepAlarm() {
   for (int i = 0; i < 3; i++) { beep(1320, 180); delay(120); beep(1760, 180); delay(120); }
+}
+void beepMed() {
+  // Distinct from the alarm: two low-high pairs, so medicine is
+  // recognisable without looking at the screen.
+  for (int i = 0; i < 2; i++) { beep(880, 200); delay(100); beep(1174, 200); delay(200); }
 }
