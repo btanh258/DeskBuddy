@@ -6,8 +6,14 @@
 # (chi can log + anh man hinh) nen so do CI bo loa; sim tren VS Code
 # cua Bach van dung diagram.json goc, khong doi.
 # Moi lan push (hoac bam Run workflow tay) la chay lai: build env wokwi,
-# roi wokwi-cli chay firmware 60 giay, ghi serial ra sim-serial.log,
-# chup man hinh part "esp" luc 25 giay ra screenshot.png.
+# roi wokwi-cli chay firmware 180 giay, ghi serial ra sim-serial.log,
+# chup man hinh part "esp" luc 90 giay ra screenshot.png.
+# Vi sao 180s / anh luc 90s (doi tu 60s / 25s o Sim test #19):
+# sim tren server Wokwi chay cham hon thoi gian that — anh chup luc
+# 25s van dang o bai test man hinh (do + xanh la + xanh duong, dang
+# test thu 3, tuc sim-time moi ~5s) nen toc do chi ~0.2x; 60s wall
+# chi duoc ~12s sim, firmware moi toi "Time: demo time" thi het
+# gio, chua kip ve UI (0 flush). 180s wall ~36s sim la du.
 # Ket qua (pass/fail + 2 file artifact) doc duoc ngay tren trang Actions,
 # khong can ai gui log tay nua.
 #
@@ -62,22 +68,23 @@ jobs:
         run: pio run -e desk-buddy-wokwi
       - name: Install wokwi-cli
         run: curl -L https://wokwi.com/ci/install.sh | sh
-      - name: Run sim 60s (headless)
+      - name: Run sim 180s (headless)
         env:
           WOKWI_CLI_TOKEN: ${{ secrets.WOKWI_CLI_TOKEN }}
         # Khong dung --expect-text: neu sim thoat som khi thay text
-        # thi screenshot o giay 25 se khong kip chup. Cu chay tron
-        # 60s (timeout exit code 42 la binh thuong) roi ket luan
-        # o buoc Check log. "Setup done" = firmware chay toi vong
-        # loop; "uiTick done" = LVGL ve xong 1 khung (flush #1..#10).
-        # Timeout 60s du qua bai test do 2s + xanh la 2s + dung UI.
+      # thi screenshot o giay 90 se khong kip chup. Cu chay tron
+      # 180s (timeout exit code 42 la binh thuong) roi ket luan
+      # o buoc Check log. "Setup done" = firmware chay toi vong
+      # loop; "uiTick done" = LVGL ve xong 1 khung (flush #1..#10).
+      # Sim tren server chay ~0.2x thoi gian that (xem header file)
+      # nen 60s cu khong du — 180s moi du cho boot + test do + UI.
         run: |
           wokwi-cli . \
             --diagram-file diagram-ci.json \
-            --timeout 60000 \
+            --timeout 180000 \
             --serial-log-file sim-serial.log \
             --screenshot-part esp \
-            --screenshot-time 25000 \
+            --screenshot-time 90000 \
             --screenshot-file screenshot.png || true
       - name: Check log
         if: always()
