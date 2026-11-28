@@ -24,7 +24,7 @@ Bản build cục bộ đọc `include/config.h` cho IP, khóa Tuya, máy in và
 
 Bản ZIP dùng cấu hình mẫu. Build lại trên máy cá nhân để sử dụng khóa riêng. Firmware được build từ cấu hình riêng cũng chứa các khóa ấy.
 
-Trong Wokwi, **Settings → Check update** chỉ hiện thông báo. Kiểm tra và cài bản GitHub thực hiện trên CYD để xác minh được kết nối TLS trong môi trường phần cứng.
+Trong Wokwi, **Settings → Update → Check update** chỉ hiện thông báo. Kiểm tra và cài bản GitHub thực hiện trên CYD để xác minh được kết nối TLS trong môi trường phần cứng.
 
 ## Kiểm tra tự động
 

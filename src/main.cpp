@@ -937,11 +937,7 @@ class NetworkService {
       case Action::EnableWebUpdate: web.open(); return;
       case Action::WifiSetup: return;
     }
-    if (printer && !success) {
-      notify("Printer did not accept the command");
-    } else {
-      notify(success ? "Command sent" : "Device did not accept the command");
-    }
+    if (!success) notify(printer ? "Printer did not accept the command" : "Device did not accept the command");
     if (light >= 0) lightReadbacks |= 1U << light;
     if (printer) printerReadback = true;
   }

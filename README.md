@@ -1,23 +1,23 @@
 # DeskBuddy
 
-DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL dùng tiếng Anh và hiển thị ngang ở độ phân giải 320 × 240. Phiên bản mã nguồn hiện tại là **1.5.2**.
+DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL dùng tiếng Anh và hiển thị ngang ở độ phân giải 320 × 240. Phiên bản mã nguồn hiện tại là **2.0.0**.
 
-![Sáu màn hình DeskBuddy với dữ liệu mẫu](docs/preview.png)
+![Sáu màn hình DeskBuddy 320 × 240 với dữ liệu mẫu](docs/preview.png)
 
 ## Sáu màn hình
 
-Vuốt ngang để chuyển trang theo thứ tự dưới đây.
+Vuốt ngang trên trang chính hoặc chọn **Menu** để chuyển thẳng tới một trong sáu trang. Dùng **Back** để rời trang chi tiết. Vuốt dọc trong các danh sách có thanh cuộn.
 
 | Màn hình | Chức năng |
 | --- | --- |
-| **Home** | Giờ NTP, thời tiết Open-Meteo, ô màu `AQI 44`, dự báo 24 giờ và 7 ngày. Chạm **Temp °C** hoặc **Rain mm** để đổi dữ liệu biểu đồ. |
-| **Lights** | Điều khiển đèn Bedroom, công tắc Terrarium và Fish Tank, cùng ổ cắm **Plug i7** qua LAN. Ổ cắm hiển thị công suất và điện năng ước tính trong ngày. |
-| **Printer** | Theo dõi trạng thái, tiến độ, lớp in, nhiệt độ, quạt, nhựa và giờ hoàn tất dự kiến qua Moonraker. **Pause** và **Cancel** cần chạm xác nhận trong 5 giây. |
-| **Work** | Theo dõi phiên làm việc, nhắc nghỉ mắt, vận động, uống nước và lịch thuốc từ 1 đến 4 lần mỗi ngày. |
-| **Timer** | Đếm ngược, bấm giờ và hai báo thức lưu trên thiết bị. Nếu đồng bộ giờ muộn, thiết bị báo các mốc đã lỡ trong ngày. |
-| **Settings** | Cấu hình Wi-Fi, độ sáng, xoay màn hình 180°, bật/tắt âm thanh và cập nhật firmware. |
+| **Home** | Giờ NTP, nhiệt độ, thời tiết và chỉ số kèm mức AQI, ví dụ `AQI 44 • Good`. **Conditions** mở vị trí, nhiệt độ cảm nhận, khả năng mưa, độ ẩm và gió. **Forecast** mở dự báo **24 hours** và **7 days**. Chạm **Temp °C** hoặc **Rain mm** để đổi dữ liệu biểu đồ theo giờ. |
+| **Lights** | Bốn ô bật/tắt thiết bị Tuya qua LAN. **Bulb options** có thanh trượt độ sáng, tông trắng và năm chế độ cài sẵn. **Plug details** hiển thị W, A và điện năng ước tính trong ngày. |
+| **Printer** | Trạng thái, tiến độ, lớp in, giờ hoàn tất và **Pause/Resume**. **Details** hiện ngay nhiệt độ đầu in và bàn in, quạt, trục Z và nhựa. Vuốt dọc để xem tên file, thời gian in, công suất và điện năng. **Pause** và **Cancel print** cần chạm xác nhận trong 5 giây. |
+| **Work** | Điều khiển phiên làm việc, theo dõi nhắc vận động và uống nước, ghi thêm cốc nước. **Reminders** có hướng dẫn nghỉ mắt 20-20-20. **Medicine** có lịch từ một đến bốn liều mỗi ngày. |
+| **Timer** | Các chế độ **Timer**, **Stopwatch** và **Alarms**. Chọn **+ Time** để cộng 1, 5, 10 hoặc 15 phút. Hai báo thức lưu trên thiết bị và có thể báo các mốc đã lỡ khi đồng bộ giờ muộn. |
+| **Settings** | **Display & sound** có độ sáng, xoay 180°, âm thanh và thời gian tắt đèn nền. **Wi-Fi** có tên mạng, IP và nút cấu hình. **Update** có phiên bản hiện tại, GitHub OTA và Web OTA. |
 
-Trong **Settings**, nút **Awake** chuyển giữa **5s**, **10s**, **15s**, **30s** và **Always**. Khi hết thời gian chờ, đèn nền tắt còn bộ đếm và lời nhắc tiếp tục chạy. Chạm một lần để bật lại đèn nền. Lựa chọn được lưu trên thiết bị.
+Trong **Settings → Display & sound**, nút **Awake** chuyển giữa **5s**, **10s**, **15s**, **30s** và **Always**. Khi hết thời gian chờ, đèn nền tắt còn bộ đếm và lời nhắc tiếp tục chạy. Chạm một lần để bật lại đèn nền. Lựa chọn được lưu trên thiết bị.
 
 ## Build và nạp lên CYD
 
@@ -40,9 +40,9 @@ Sao chép `include/config.h.example` thành `include/config.h` khi cần cấu h
 | **Thời tiết** | Điều chỉnh `WEATHER_LAT`, `WEATHER_LON`, `WEATHER_LOCATION` và `WEATHER_TZ`. Giá trị mặc định dùng vị trí Tân Phú, Đồng Nai. |
 | **Tuya LAN** | Đặt địa chỉ IP và khóa cục bộ của từng thiết bị. [Hướng dẫn Tuya](docs/TUYA.md) |
 | **Moonraker** | Đặt `PRINTER_HOST` và `PRINTER_PORT`. DeskBuddy cần truy cập được API máy in qua LAN. [Hướng dẫn máy in](docs/PRINTER.md) |
-| **GitHub OTA** | **Settings → Check update** mặc định kiểm tra bản phát hành mới nhất tại `btanh258/DeskBuddy`. Thiết bị cần truy cập được kho và bản phát hành công khai có tệp `firmware-config-v1-cyd.bin` cho CYD. [GitHub Releases](https://github.com/btanh258/DeskBuddy/releases) |
+| **GitHub OTA** | **Settings → Update → Check update** mặc định kiểm tra bản phát hành mới nhất tại `btanh258/DeskBuddy`. Thiết bị cần truy cập được kho và bản phát hành công khai có tệp `firmware-config-v1-cyd.bin` cho CYD. [GitHub Releases](https://github.com/btanh258/DeskBuddy/releases) |
 
-Nếu thiết bị đang chạy 1.5.0, hãy nâng cấp lần đầu qua USB hoặc Web OTA. Thiết bị có cấu hình riêng cần nạp bản 1.5.2 build với `include/config.h` của chính thiết bị. [Hướng dẫn nâng cấp](docs/SETUP.md)
+Nếu thiết bị đang chạy 1.5.0, hãy nâng cấp lần đầu qua USB hoặc Web OTA. Thiết bị 1.5.0 có cấu hình riêng cần nạp bản mới build với `include/config.h` của chính thiết bị để lưu cấu hình. [Hướng dẫn nâng cấp](docs/SETUP.md)
 
 ## Chạy trên Wokwi
 
@@ -56,7 +56,7 @@ Trong VS Code, chạy **Wokwi: Start Simulator**. Có thể bấm chạm hoặc 
 
 - Đưa lên mã nguồn, `include/config.h.example`, `.gitignore`, tài liệu, ảnh xem trước, sơ đồ Wokwi và workflow trong `.github/workflows/`. Kiểm tra danh sách file đã stage trước khi commit. Giữ `include/config.h`, `.pio/`, binary build cục bộ và dữ liệu thiết bị riêng ngoài Git.
 - Workflow **Build** biên dịch cả CYD và Wokwi khi push hoặc mở pull request. Workflow **Sim test** tự chạy khi push lên `main` hoặc mở pull request và cần `WOKWI_CLI_TOKEN` trong **GitHub Actions Secrets**.
-- Để phát hành bản mới, dùng tag `vX.Y.Z` khớp với `include/version.h` (ví dụ `v1.5.2`). Workflow **Release** build từ cấu hình mẫu và đính kèm `firmware-config-v1-cyd.bin` cho GitHub OTA và Web OTA.
+- Để phát hành bản mới, dùng tag `vX.Y.Z` khớp với `include/version.h` (ví dụ `v2.0.0`). Workflow **Release** build từ cấu hình mẫu và đính kèm `firmware-config-v1-cyd.bin` cho GitHub OTA và Web OTA.
 
 [Chi tiết GitHub Actions](docs/RUNNER.md)
 

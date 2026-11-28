@@ -32,7 +32,7 @@ constexpr Note eyeNotes[] = {{1440, 90}, {0, 50}, {1920, 110}};
 constexpr Note tapNotes[] = {{1800, 15, 184}};
 constexpr Pattern tapPattern{tapNotes, sizeof(tapNotes) / sizeof(Note), 1};
 constexpr Note printCompleteNotes[] = {
-    {1320, 300}, {0, 1050}, {1520, 300}, {0, 1050}, {1760, 300},
+    {2000, 80}, {0, 55}, {2000, 80}, {0, 55}, {2000, 80}, {0, 55}, {2000, 80},
 };
 constexpr Pattern printCompletePattern{printCompleteNotes, sizeof(printCompleteNotes) / sizeof(Note), 2};
 constexpr Pattern eyePattern{eyeNotes, sizeof(eyeNotes) / sizeof(Note), 2};

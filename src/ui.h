@@ -12,7 +12,7 @@ void uiSimReminderSnooze();
 void uiSimReminderAction();  // sim only: tap the dialog's primary button
 
 #endif
-void uiBegin();                 // init TFT + LVGL + build all tiles
+void uiBegin();                 // initialize the display and build Home
 void uiCancelSwipe();
 bool uiTrackSwipe(lv_indev_t* input, lv_indev_data_t& sample);
 void uiTick();                  // lv_timer_handler + touch, call in loop()
@@ -29,7 +29,7 @@ bool uiReminderShowing();        // true while a reminder overlay is up
 bool uiModalBusy();              // reminder or time editor is up
 void uiSetWifi(const char* ssid, const char* ip);
 void uiSetUpdateAvailable(bool available);
-void uiSetStatus(const String& msg);  // small status line on Settings tile
+void uiSetStatus(const String& msg);  // status text in Wi-Fi and Update
 void uiShowToast(const char* msg);  // brief overlay, e.g. "Print paused"
 void uiBacklight(int pct);      // 10..100
 int uiAwakeSeconds();          // zero keeps the backlight on

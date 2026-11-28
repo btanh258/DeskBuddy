@@ -169,10 +169,10 @@ bool soundEnabled();
 void soundSetEnabled(bool enabled);
 void soundTick();  // advance the nonblocking tone sequence from the UI task
 void beepTouch();
-void beepAlarm();   // 3-note pattern for countdown / alarm / print-done
+void beepAlarm();   // countdown / alarm pattern
 void alarmLoopStart();  // repeat the alarm pattern until alarmLoopStop()
 void alarmLoopStop();   // stop a looping alarm (no-op if none is looping)
 
 void beepEye();     // brief eye-break chime
-void beepPrintComplete();
+void beepPrintComplete();  // four quick beeps
 void beepMed();     // distinct 2-tone pattern for medication
