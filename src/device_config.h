@@ -28,6 +28,17 @@ struct DeviceConfig {
 
 static_assert(sizeof(DeviceConfig) == 1288, "Keep the v1 storage layout");
 
+struct PurifierConfig {
+  uint32_t deviceId;
+  char name[32];
+  char address[16];
+  char token[33];
+  char model[24];
+  uint8_t reserved[3];
+};
+static_assert(sizeof(PurifierConfig) == 112, "Keep the purifier-v1 storage layout");
+
 void deviceConfigBegin();
 const DeviceConfig& deviceConfig();
+const PurifierConfig& purifierConfig();
 bool deviceConfigAllowsGithubOta();

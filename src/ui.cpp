@@ -16,7 +16,7 @@ constexpr int contentTop = 60, touchHeight = 44, actionHeight = 48, footerY = 18
 constexpr int finishTextWidth = 114;
 
 enum Page { Home, Lights, Printer, Work, Timer, Settings, PageCount };
-enum class View { Main, Menu, Conditions, Hourly, Daily, Bulb, Plug, PrintDetails,
+enum class View { Main, Menu, Conditions, Purifier, Hourly, Daily, Bulb, Plug, PrintDetails,
                   WorkReminders, Medicine, Stopwatch, Alarms, Presets, Display, Wifi, Update };
 const char* const pageNames[] = {"Home", "Lights", "Printer", "Work", "Timer", "Settings"};
 static_assert(sizeof(pageNames) / sizeof(pageNames[0]) == PageCount);
@@ -40,11 +40,12 @@ constexpr char TempCelsius[] = "Temp \xC2\xB0" "C";
 struct Fields {
   lv_obj_t *clock, *date, *temp, *weather, *weatherArt, *location, *air, *airPill, *forecastTitle;
   lv_obj_t *weatherValue[4];
+  lv_obj_t *purifierPm, *purifierStatus, *purifierTemp, *purifierHumidity, *purifierFilter;
   lv_obj_t *hour[8], *hourValue[8], *bar[8], *day[7], *dayRange[7], *dayGlyph[7];
   lv_obj_t *countdown, *cdButton, *stopwatch, *swButton, *alarm[2], *alarmToggle[2];
   lv_obj_t *device[4], *lightStatus[4], *bright, *tempSlider, *power, *energy, *lightPreset[5];
   lv_obj_t *printerState, *file, *printProgress, *progressBar, *layer, *head, *bed;
-  lv_obj_t *fan, *z, *printTime, *printPower, *printFinish, *printFinishIcon, *printFilament, *printMessage;
+  lv_obj_t *fan, *z, *printTime, *printLeft, *printPower, *printFinish, *printFinishIcon, *printFilament, *printMessage;
   lv_obj_t *pauseButton, *resumeButton, *cancelButton;
   lv_obj_t *wifi, *ip, *status, *brightnessValue, *otaUrl, *githubUpdateButton;
   lv_obj_t *workTime, *workState, *workButton, *workPause;
@@ -68,6 +69,7 @@ uint32_t plugArmedAt = 0, toastAt = 0, tickAt = 0;
 bool printerRenderedFresh = false, weatherRenderedFresh = false, aqiRenderedFresh = false;
 long stopwatchRenderedSeconds = -1;
 WeatherData weatherData;
+PurifierData purifierData;
 PrinterData printerData;
 BulbState bulbData;
 SwitchState switchData[2];
@@ -501,17 +503,37 @@ void buildMenu() {
 }
 
 void buildHome() {
-  if (view == View::Conditions) {
+  if (view == View::Conditions || view == View::Purifier) {
     header("Conditions", true);
-    auto* rows = list(body, contentTop, height - contentTop - margin);
-    fields.location = wrappedLabel(rows, "", 0, 0, 286, &lv_font_montserrat_16, muted);
-    fields.weather = wrappedLabel(rows, "", 0, 0, 286);
+    const bool indoor = view == View::Purifier;
+    viewButton("Weather", margin, contentTop, 148, touchHeight, View::Conditions, indoor ? surface : green);
+    viewButton(purifierData.name, 164, contentTop, 148, touchHeight, View::Purifier, indoor ? green : surface);
+    if (indoor) {
+      auto* pm = box(body, margin, 111, contentWidth, 66, 0xDCECE0, 8);
+      label(pm, "Indoor PM2.5", 10, 5, 135, &lv_font_montserrat_14, muted);
+      fields.purifierPm = label(pm, "--", 10, 25, 74, &lv_font_montserrat_28);
+      label(pm, "ug/m3", 75, 39, 55, &lv_font_montserrat_14);
+      fields.purifierStatus = label(pm, "", 151, 25, 142, &lv_font_montserrat_16, green, LV_TEXT_ALIGN_RIGHT);
+      lv_obj_t** values[] = {&fields.purifierTemp, &fields.purifierHumidity, &fields.purifierFilter};
+      const char* names[] = {"Room temp", "Humidity", "Filter left"};
+      for (int i = 0; i < 3; ++i) {
+        auto* metric = box(body, margin + i * 104, 183, 96, 49, surface, 8);
+        label(metric, names[i], 8, 5, 82, &lv_font_montserrat_12, muted);
+        *values[i] = label(metric, "--", 8, 23, 82, &lv_font_montserrat_20);
+      }
+      uiUpdatePurifier(purifierData);
+      return;
+    }
+    auto* rows = list(body, 111, 121);
+    auto* place = box(rows, 0, 0, 292, 36, canvas);
+    fields.location = wrappedLabel(place, "", 0, 0, 171, &lv_font_montserrat_14, muted);
+    fields.weather = wrappedLabel(place, "", 178, 0, 114, &lv_font_montserrat_14);
+    auto* metrics = box(rows, 0, 0, 292, 77, canvas);
     const char* names[] = {"Feels like", "Rain chance", "Humidity", "Wind"};
     for (int i = 0; i < 4; ++i) {
-      auto* row = box(rows, 0, 0, 292, 26, surface, 5);
-      label(row, names[i], 8, 3, 146);
-      fields.weatherValue[i] = label(row, "--", 152, 3, 130, &lv_font_montserrat_16,
-                                     text, LV_TEXT_ALIGN_RIGHT);
+      auto* row = box(metrics, 148 * (i % 2), 39 * (i / 2), 144, 36, surface, 6);
+      label(row, names[i], 6, 2, 132, &lv_font_montserrat_14, muted);
+      fields.weatherValue[i] = label(row, "--", 6, 17, 132, &lv_font_montserrat_16);
     }
     return;
   }
@@ -554,8 +576,8 @@ void buildHome() {
   fields.weatherArt = box(body, 267, 143, 44, 34, canvas);
   lv_obj_add_event_cb(fields.weatherArt, drawWeatherGlyph, LV_EVENT_DRAW_MAIN, &homeGlyph);
   fields.date = label(body, "Syncing time", 10, 117, 138, &lv_font_montserrat_16, muted);
-  fields.airPill = box(body, margin, 151, 226, 27, surface, 10);
-  fields.air = label(fields.airPill, "AQI --", 0, 0, 218, &lv_font_montserrat_16,
+  fields.airPill = box(body, margin, 151, 148, 27, surface, 10);
+  fields.air = label(fields.airPill, "AQI --", 0, 0, 140, &lv_font_montserrat_16,
                      text, LV_TEXT_ALIGN_CENTER);
   lv_obj_center(fields.air);
   viewButton(LV_SYMBOL_GPS " Conditions", margin, footerY, 148, actionHeight, View::Conditions);
@@ -663,11 +685,11 @@ void buildPrinter() {
     auto* rows = list(body, contentTop, 116);
     auto* metrics = box(rows, 0, 0, 292, 82, surface, 10);
     fields.head = label(metrics, "", 8, 8, 132, &lv_font_montserrat_14);
-    fields.bed = label(metrics, "", 150, 8, 134, &lv_font_montserrat_14);
+    fields.bed = label(metrics, "", 162, 8, 122, &lv_font_montserrat_14);
     fields.fan = label(metrics, "", 8, 33, 132, &lv_font_montserrat_14);
-    fields.z = label(metrics, "", 150, 33, 134, &lv_font_montserrat_14);
+    fields.z = label(metrics, "", 162, 33, 122, &lv_font_montserrat_14);
     fields.printFilament = label(metrics, "", 8, 58, 132, &lv_font_montserrat_14);
-    fields.layer = label(metrics, "", 150, 58, 134, &lv_font_montserrat_14);
+    fields.printLeft = label(metrics, "", 162, 58, 122, &lv_font_montserrat_14);
     fields.printerState = wrappedLabel(rows, "", 0, 0, 286, &lv_font_montserrat_20);
     fields.file = wrappedLabel(rows, "--", 0, 0, 286);
     fields.printMessage = wrappedLabel(rows, "", 0, 0, 286, &lv_font_montserrat_16, muted);
@@ -1455,9 +1477,16 @@ void updateAirQuality(int aqi, const char* description) {
   }
   color(fields.airPill, background);
   lv_obj_set_style_text_color(fields.air, lv_color_hex(foreground), 0);
+  char value[48];
+  if (strcmp(description, "Very unhealthy") == 0) description = "Very bad";
   if (*description && strcmp(description, "--") != 0)
-    format(fields.air, "AQI %d " LV_SYMBOL_BULLET " %s", aqi, description);
-  else format(fields.air, "AQI %d", aqi);
+    snprintf(value, sizeof(value), "AQI %d " LV_SYMBOL_BULLET " %s", aqi, description);
+  else snprintf(value, sizeof(value), "AQI %d", aqi);
+  const auto* font = lv_txt_get_width(value, strlen(value), &lv_font_montserrat_16, 0, LV_TEXT_FLAG_NONE) <= 140
+                         ? &lv_font_montserrat_16 : &lv_font_montserrat_14;
+  if (lv_obj_get_style_text_font(fields.air, LV_PART_MAIN) != font)
+    lv_obj_set_style_text_font(fields.air, font, 0);
+  put(fields.air, value);
 }
 
 void updateHourlyForecast(const WeatherData& current) {
@@ -1549,6 +1578,32 @@ void uiUpdateWeather(const WeatherData& current) {
   if (fields.air) updateAirQuality(current.aqi, current.aqiText);
   if (fields.forecastTitle) updateHourlyForecast(current);
   if (fields.day[0]) updateDailyForecast(current);
+}
+
+void uiUpdatePurifier(const PurifierData& data) {
+  purifierData = data;
+  if (!fields.purifierPm) return;
+  lv_obj_set_style_text_color(fields.purifierStatus, lv_color_hex(data.online ? green : muted), 0);
+  if (!data.online) {
+    put(fields.purifierStatus, !data.configured ? "Not configured" : data.sampled ? "Offline" : "Connecting...");
+    put(fields.purifierPm, "--");
+    put(fields.purifierTemp, "--");
+    put(fields.purifierHumidity, "--");
+    put(fields.purifierFilter, "--");
+    return;
+  }
+  const char* modes[] = {"Auto", "Sleep", "Favorite", "Manual"};
+  if (data.on == 1 && data.mode >= 0 && data.mode < 4)
+    format(fields.purifierStatus, "On " LV_SYMBOL_BULLET " %s", modes[data.mode]);
+  else put(fields.purifierStatus, data.on == 1 ? "On" : data.on == 0 ? "Off" : "Online");
+  if (data.pm25 >= 0) format(fields.purifierPm, "%d", data.pm25);
+  else put(fields.purifierPm, "--");
+  if (isfinite(data.temperature)) format(fields.purifierTemp, "%.0f%s", data.temperature, Celsius);
+  else put(fields.purifierTemp, "--");
+  if (data.humidity >= 0) format(fields.purifierHumidity, "%d%%", data.humidity);
+  else put(fields.purifierHumidity, "--");
+  if (data.filter >= 0) format(fields.purifierFilter, "%d%%", data.filter);
+  else put(fields.purifierFilter, "--");
 }
 void uiUpdateTimer() {
   if (active != Timer) return;
@@ -1679,12 +1734,12 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug) {
   }
   if (validElapsed) {
     const auto minutes = static_cast<long>(elapsed / 60);
-    if (validRemaining) {
-      const auto minutesLeft = static_cast<long>(ceilf(remaining / 60));
-      format(fields.printTime, "Time %ld:%02ld | -%ld:%02ld",
-             minutes / 60, minutes % 60, minutesLeft / 60, minutesLeft % 60);
-    } else format(fields.printTime, "Time %ld:%02ld", minutes / 60, minutes % 60);
+    format(fields.printTime, "Time %ld:%02ld", minutes / 60, minutes % 60);
   } else put(fields.printTime, "Time --");
+  if (validRemaining) {
+    const auto minutesLeft = static_cast<long>(ceilf(remaining / 60));
+    format(fields.printLeft, "Left %ld:%02ld", minutesLeft / 60, minutesLeft % 60);
+  } else put(fields.printLeft, "Left --");
 
   char finishLabel[36] = "Finish --";
   const time_t now = time(nullptr);

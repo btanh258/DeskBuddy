@@ -10,9 +10,9 @@ Vuốt ngang trên trang chính hoặc chọn **Menu** để chuyển thẳng t�
 
 | Màn hình | Chức năng |
 | --- | --- |
-| **Home** | Giờ NTP, nhiệt độ, thời tiết và chỉ số kèm mức AQI, ví dụ `AQI 44 • Good`. **Conditions** mở vị trí, nhiệt độ cảm nhận, khả năng mưa, độ ẩm và gió. **Forecast** mở dự báo **24 hours** và **7 days**. Chạm **Temp °C** hoặc **Rain mm** để đổi dữ liệu biểu đồ theo giờ. |
+| **Home** | Giờ NTP, nhiệt độ, thời tiết và chỉ số kèm mức AQI, ví dụ `AQI 44 • Good`. **Conditions → Weather** mở vị trí, nhiệt độ cảm nhận, khả năng mưa, độ ẩm và gió. **Conditions → Purifier 4** đọc PM2.5 trong nhà, chế độ, nhiệt độ, độ ẩm và tuổi thọ lõi lọc khi đã cấu hình máy lọc. **Forecast** mở dự báo **24 hours** và **7 days**. Chọn **Temp °C** hoặc **Rain mm** để đổi biểu đồ theo giờ. |
 | **Lights** | Bốn ô bật/tắt thiết bị Tuya qua LAN. **Bulb options** có thanh trượt độ sáng, tông trắng và năm chế độ cài sẵn. **Plug details** hiển thị W, A và điện năng ước tính trong ngày. |
-| **Printer** | Trạng thái, tiến độ, lớp in, giờ hoàn tất và **Pause/Resume**. **Details** hiện ngay nhiệt độ đầu in và bàn in, quạt, trục Z và nhựa. Vuốt dọc để xem tên file, thời gian in, công suất và điện năng. **Pause** và **Cancel print** cần chạm xác nhận trong 5 giây. |
+| **Printer** | Trạng thái, tiến độ, lớp in, giờ hoàn tất và **Pause/Resume**. **Details** hiện ngay nhiệt độ đầu in và bàn in, quạt, trục Z, nhựa và thời gian còn lại. Vuốt dọc để xem tên file, thời gian đã in, công suất và điện năng. **Pause** và **Cancel print** cần chạm xác nhận trong 5 giây. |
 | **Work** | Điều khiển phiên làm việc, theo dõi nhắc vận động và uống nước, ghi thêm cốc nước. **Reminders** có hướng dẫn nghỉ mắt 20-20-20. **Medicine** có lịch từ một đến bốn liều mỗi ngày. |
 | **Timer** | Các chế độ **Timer**, **Stopwatch** và **Alarms**. Chọn **+ Time** để cộng 1, 5, 10 hoặc 15 phút. Hai báo thức lưu trên thiết bị và có thể báo các mốc đã lỡ khi đồng bộ giờ muộn. |
 | **Settings** | **Display & sound** có độ sáng, xoay 180°, âm thanh và thời gian tắt đèn nền. **Wi-Fi** có tên mạng, IP và nút cấu hình. **Update** có phiên bản hiện tại, GitHub OTA và Web OTA. |
@@ -39,6 +39,7 @@ Sao chép `include/config.h.example` thành `include/config.h` khi cần cấu h
 | --- | --- |
 | **Thời tiết** | Điều chỉnh `WEATHER_LAT`, `WEATHER_LON`, `WEATHER_LOCATION` và `WEATHER_TZ`. Giá trị mặc định dùng vị trí Tân Phú, Đồng Nai. |
 | **Tuya LAN** | Đặt địa chỉ IP và khóa cục bộ của từng thiết bị. [Hướng dẫn Tuya](docs/TUYA.md) |
+| **Xiaomi Purifier 4** | Đặt `PURIFIER_IP` và `PURIFIER_TOKEN` trong `include/config.h`. Thiết bị đọc qua LAN và lưu cấu hình máy lọc riêng để giữ sau OTA. [Thiết lập máy lọc](docs/SETUP.md#máy-lọc-không-khí-xiaomi) |
 | **Moonraker** | Đặt `PRINTER_HOST` và `PRINTER_PORT`. DeskBuddy cần truy cập được API máy in qua LAN. [Hướng dẫn máy in](docs/PRINTER.md) |
 | **GitHub OTA** | **Settings → Update → Check update** mặc định kiểm tra bản phát hành mới nhất tại `btanh258/DeskBuddy`. Thiết bị cần truy cập được kho và bản phát hành công khai có tệp `firmware-config-v1-cyd.bin` cho CYD. [GitHub Releases](https://github.com/btanh258/DeskBuddy/releases) |
 

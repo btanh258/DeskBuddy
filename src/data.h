@@ -36,6 +36,15 @@ const char* wmoIcon(int code);  // short ASCII glyph, LVGL-safe (no emoji font)
 bool fetchWeather(WeatherData &out);
 bool fetchAirQuality(WeatherData &out);
 
+struct PurifierData {
+  bool configured = false, sampled = false, online = false;
+  char name[32] = "Purifier 4";
+  int on = -1, mode = -1, pm25 = -1, humidity = -1, filter = -1;
+  float temperature = NAN;
+};
+bool purifierConfigured();
+bool fetchPurifier(PurifierData& out);
+
 // ---------- Printer (Moonraker, LAN) ----------
 constexpr uint32_t PrinterFreshMs = 15000;
 struct PrinterData {

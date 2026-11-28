@@ -9,6 +9,7 @@ namespace {
 
 constexpr char storageNamespace[] = "desk-config";
 constexpr char storageKey[] = "v1";
+constexpr char purifierKey[] = "purifier-v1";
 
 constexpr DeviceConfig buildConfig{
     WEATHER_LAT, WEATHER_LON, PRINTER_PORT, PIN_BACKLIGHT, PIN_SPEAKER,
@@ -22,6 +23,10 @@ constexpr DeviceConfig buildConfig{
 };
 
 DeviceConfig current = buildConfig;
+constexpr PurifierConfig buildPurifier{
+    PURIFIER_DEVICE_ID, PURIFIER_NAME, PURIFIER_IP, PURIFIER_TOKEN, PURIFIER_MODEL, {}
+};
+PurifierConfig purifier = buildPurifier;
 bool storageReady = false;
 
 }  // namespace
@@ -40,11 +45,34 @@ void deviceConfigBegin() {
   if (loaded) current = saved;
   storageReady = loaded || !storage.isKey(storageKey);
 #endif
+  PurifierConfig savedPurifier{};
+  const bool loadedPurifier = storage.getBytesLength(purifierKey) == sizeof(savedPurifier) &&
+                              storage.getBytes(purifierKey, &savedPurifier, sizeof(savedPurifier)) ==
+                                  sizeof(savedPurifier) &&
+                              savedPurifier.name[sizeof(savedPurifier.name) - 1] == '\0' &&
+                              savedPurifier.address[sizeof(savedPurifier.address) - 1] == '\0' &&
+                              savedPurifier.token[sizeof(savedPurifier.token) - 1] == '\0' &&
+                              savedPurifier.model[sizeof(savedPurifier.model) - 1] == '\0';
+  if (*buildPurifier.address && *buildPurifier.token) {
+    const bool saved = (loadedPurifier && std::memcmp(&savedPurifier, &buildPurifier,
+                                                       sizeof(savedPurifier)) == 0) ||
+                       storage.putBytes(purifierKey, &buildPurifier, sizeof(buildPurifier)) ==
+                           sizeof(buildPurifier);
+    storageReady = storageReady && saved;
+  } else if (loadedPurifier) {
+    purifier = savedPurifier;
+  } else if (storage.isKey(purifierKey)) {
+    storageReady = false;
+  }
   storage.end();
 }
 
 const DeviceConfig& deviceConfig() {
   return current;
+}
+
+const PurifierConfig& purifierConfig() {
+  return purifier;
 }
 
 bool deviceConfigAllowsGithubOta() {

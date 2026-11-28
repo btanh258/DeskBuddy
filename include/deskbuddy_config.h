@@ -15,3 +15,19 @@
 #ifndef GITHUB_REPO
 #define GITHUB_REPO "DeskBuddy"
 #endif
+
+#ifndef PURIFIER_NAME
+#define PURIFIER_NAME "Purifier 4"
+#endif
+#ifndef PURIFIER_IP
+#define PURIFIER_IP ""
+#endif
+#ifndef PURIFIER_TOKEN
+#define PURIFIER_TOKEN ""
+#endif
+#ifndef PURIFIER_DEVICE_ID
+#define PURIFIER_DEVICE_ID 0
+#endif
+#ifndef PURIFIER_MODEL
+#define PURIFIER_MODEL "zhimi.airp.mb5"
+#endif

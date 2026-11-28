@@ -53,6 +53,13 @@
 #define TUYA_PLUG_IP "192.168.1.20"
 #define TUYA_PLUG_KEY "YOUR_PLUG_LOCAL_KEY_16"
 
+// ---- Xiaomi Smart Air Purifier 4 (optional, LAN read only) ----
+#define PURIFIER_NAME "Purifier 4"
+#define PURIFIER_IP ""
+#define PURIFIER_TOKEN ""  // 32 hex digits. Keep this in config.h, outside Git.
+#define PURIFIER_DEVICE_ID 0  // optional: verify the device ID from the handshake
+#define PURIFIER_MODEL "zhimi.airp.mb5"
+
 // ---- Hardware: JC2432W328C (capacitive touch, default) ----
 // Display ST7789 240x320, touch CST816/CST820 I2C (SDA 33 / SCL 32 /
 // RST 25, addr 0x15 — probed at boot, XPT2046 resistive is the fallback),

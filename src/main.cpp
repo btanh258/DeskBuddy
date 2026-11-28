@@ -35,6 +35,7 @@ constexpr uint32_t AirInterval = 30 * 60 * Second;
 constexpr uint32_t InternetRetry = 30 * Second;
 constexpr uint32_t PrinterInterval = 5 * Second;
 constexpr uint32_t TuyaInterval = 3 * Second;
+constexpr uint32_t PurifierInterval = 15 * Second, PurifierRetry = 60 * Second;
 constexpr time_t ValidTime = 1700000000;
 constexpr char GithubFirmwareAsset[] = "firmware-config-v1-cyd.bin";
 
@@ -56,6 +57,7 @@ enum Change : uint32_t {
   PrintCompleted = 1 << 6,
   PrinterAlert = 1 << 7,
   PrinterNotice = 1 << 8,
+  PurifierChanged = 1 << 10,
 };
 
 struct Snapshot {
@@ -65,6 +67,7 @@ struct Snapshot {
   BulbState bulb;
   SwitchState switches[2];
   PlugState plug;
+  PurifierData purifier;
   char ssid[33] = "Offline";
   char ip[16] = "--";
   bool updateAvailable = false;
@@ -135,6 +138,7 @@ void paintNetwork() {
   }
   xSemaphoreGive(snapshotLock);
   if (changes & WeatherChanged) uiUpdateWeather(view.weather);
+  if (changes & PurifierChanged) uiUpdatePurifier(view.purifier);
   if (changes & (PrinterChanged | LightsChanged)) {
     g_printerCache = view.printer;
     uiUpdatePrinter(g_printerCache, view.plug);
@@ -523,7 +527,7 @@ class NetworkService {
   bool lastPrinterError = false;
   char lastPrinterMessage[sizeof(network.printer.message)] = "";
   bool timeStarted = false, clockWasValid = false, mdns = false;
-  uint32_t polls[4] = {};
+  uint32_t polls[5] = {};
   uint32_t lastEnergyRefresh = 0;
   unsigned nextPoll = 0, nextTuya = 0;
   bool internetBusy = false, printerReadback = false;
@@ -591,7 +595,9 @@ class NetworkService {
     dailyEnergySample(network.plug);
     strlcpy(network.ssid, "Offline", sizeof(network.ssid));
     strlcpy(network.ip, "--", sizeof(network.ip));
-    publish(WifiChanged | PrinterChanged | LightsChanged);
+    network.purifier.online = false;
+    network.purifier.sampled = network.purifier.configured;
+    publish(WifiChanged | PrinterChanged | LightsChanged | PurifierChanged);
     status("WiFi disconnected");
   }
 
@@ -845,9 +851,10 @@ class NetworkService {
     const bool clockValid = time(nullptr) >= ValidTime;
     if (clockValid && !clockWasValid) polls[0] = polls[1] = now;
     clockWasValid = clockValid;
-    const uint32_t intervals[] = {WeatherInterval, AirInterval, PrinterInterval, TuyaInterval};
-    for (unsigned offset = 0; offset < 4; ++offset) {
-      const unsigned index = (nextPoll + offset) % 4;
+    constexpr uint32_t intervals[] = {WeatherInterval, AirInterval, PrinterInterval, TuyaInterval, PurifierInterval};
+    constexpr unsigned count = sizeof(intervals) / sizeof(intervals[0]);
+    for (unsigned offset = 0; offset < count; ++offset) {
+      const unsigned index = (nextPoll + offset) % count;
       if (!due(now, polls[index])) continue;
 #ifndef DESKBUDDY_WOKWI
       if (index < 2 && !clockValid) continue;
@@ -859,12 +866,20 @@ class NetworkService {
         internetBusy = true;
       } else if (index == 2) {
         pollPrinter();
-      } else {
+      } else if (index == 3) {
         pollLight(nextTuya);
         nextTuya = (nextTuya + 1) % 4;
+      } else {
+        if (!network.purifier.configured) continue;
+        PurifierData sample;
+        sample.configured = sample.sampled = true;
+        strlcpy(sample.name, network.purifier.name, sizeof(sample.name));
+        sample.online = fetchPurifier(sample);
+        network.purifier = sample;
+        publish(PurifierChanged);
       }
-      nextPoll = (index + 1) % 4;
-      polls[index] = millis() + intervals[index];
+      nextPoll = (index + 1) % count;
+      polls[index] = millis() + (index == 4 && !network.purifier.online ? PurifierRetry : intervals[index]);
       return true;
     }
     return false;
@@ -1115,11 +1130,15 @@ void setup() {
   Serial.printf("DeskBuddy " DESKBUDDY_VERSION " reset=%d watchdog=%s\n",
                 static_cast<int>(resetReason), watchdogReset ? "yes" : "no");
   deviceConfigBegin();
+  network.purifier.configured = purifierConfigured();
+  if (*purifierConfig().name)
+    strlcpy(network.purifier.name, purifierConfig().name, sizeof(network.purifier.name));
   setenv("TZ", deviceConfig().timeZone, 1);
   tzset();
   preferences.load();
   soundBegin();
   uiBegin();
+  uiUpdatePurifier(network.purifier);
 #ifdef DESKBUDDY_WOKWI
   simButtonsBegin();
 #endif
