@@ -1,5 +1,5 @@
 #include "data.h"
-#include "deskbuddy_config.h"
+#include "device_config.h"
 #include <Preferences.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
@@ -52,7 +52,7 @@ int64_t tapStopUs = 0;
 void finishTap(void*) {
   xSemaphoreTake(tapMutex, portMAX_DELAY);
   if (tapStopUs && esp_timer_get_time() >= tapStopUs) {
-    ledcWrite(PIN_SPEAKER, 0);
+    ledcWrite(deviceConfig().speakerPin, 0);
     tapStopUs = 0;
   }
   xSemaphoreGive(tapMutex);
@@ -87,8 +87,8 @@ bool tapTimerArmed() {
 
 void applyNote() {
   const auto& note = active.notes[noteIndex];
-  ledcWriteTone(PIN_SPEAKER, note.frequency);
-  if (note.duty) ledcWrite(PIN_SPEAKER, note.duty);
+  ledcWriteTone(deviceConfig().speakerPin, note.frequency);
+  if (note.duty) ledcWrite(deviceConfig().speakerPin, note.duty);
   noteStartedMs = millis();
 }
 
@@ -120,9 +120,9 @@ void soundBegin() {
     soundOn = settings.getBool("enabled", true);
     settings.end();
   }
-  outputReady = ledcAttach(PIN_SPEAKER, 2000, 8);
+  outputReady = ledcAttach(deviceConfig().speakerPin, 2000, 8);
   if (!outputReady) return;
-  ledcWriteTone(PIN_SPEAKER, 0);
+  ledcWriteTone(deviceConfig().speakerPin, 0);
   if (!tapTimer) {
     if (!tapMutex) tapMutex = xSemaphoreCreateMutex();
     if (tapMutex) {
@@ -144,7 +144,7 @@ void soundSetEnabled(bool enabled) {
     cancelTapTimer();
     active = {};
     pending = {};
-    if (outputReady) ledcWriteTone(PIN_SPEAKER, 0);
+    if (outputReady) ledcWriteTone(deviceConfig().speakerPin, 0);
   }
   Preferences settings;
   if (settings.begin("desk-audio", false)) {
@@ -174,7 +174,7 @@ void soundTick() {
     return;
   }
   active = {};
-  ledcWriteTone(PIN_SPEAKER, 0);
+  ledcWriteTone(deviceConfig().speakerPin, 0);
 }
 
 void beepAlarm() { requestPattern(alarmPattern); }
@@ -191,7 +191,7 @@ void alarmLoopStop() {
   cancelTapTimer();
   active = {};
   pending = {};
-  if (outputReady) ledcWriteTone(PIN_SPEAKER, 0);
+  if (outputReady) ledcWriteTone(deviceConfig().speakerPin, 0);
 }
 
 void beepPrintComplete() { requestPattern(printCompletePattern); }

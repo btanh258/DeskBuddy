@@ -1,7 +1,7 @@
 #include "panel.h"
 #include "profile.h"
 #include "ui.h"
-#include "deskbuddy_config.h"
+#include "device_config.h"
 #include <Preferences.h>
 #include <SPI.h>
 #include <TFT_eSPI.h>
@@ -26,7 +26,7 @@ TFT_eSPI tft;
 SPIClass touchSpi(VSPI);
 XPT2046_Touchscreen resistive(33, 36);
 bool capacitive = false;
-int backlightPin = PIN_BACKLIGHT;
+int backlightPin;
 #endif
 lv_color_t pixels[width * 12];
 lv_disp_draw_buf_t drawBuffer;
@@ -205,6 +205,8 @@ void panelBegin() {
   }
 #ifdef ILI9341_2_DRIVER
   backlightPin = 21;
+#else
+  backlightPin = deviceConfig().backlightPin;
 #endif
   ledcAttach(backlightPin, 5000, 8);
   panelBacklight(90);

@@ -13,7 +13,8 @@ enum class NetworkAction {
   PrinterPause,
   PrinterResume,
   PrinterCancel,
-  GithubUpdate,
+  GithubCheckUpdate,
+  GithubInstallUpdate,
   EnableWebUpdate,
   WifiSetup
 };

@@ -44,7 +44,7 @@ struct Fields {
   lv_obj_t *printerState, *file, *printProgress, *progressBar, *layer, *head, *bed;
   lv_obj_t *fanZ, *printTime, *printPower, *printFinish, *printFilament, *printMessage;
   lv_obj_t *pauseButton, *resumeButton, *cancelButton;
-  lv_obj_t *wifi, *ip, *status, *brightnessValue, *otaUrl;
+  lv_obj_t *wifi, *ip, *status, *brightnessValue, *otaUrl, *githubUpdateButton;
   lv_obj_t *workTime, *workState, *workButton, *workPause;
   lv_obj_t *water, *move, *eyes, *medCount, *medRow[WORK_MED_MAX];
   lv_obj_t *medTime[WORK_MED_MAX], *medToggle[WORK_MED_MAX];
@@ -53,6 +53,7 @@ struct Fields {
 Page active = Home;
 int pendingPage = -1;
 bool rain = false, lightDetails = false, rebuild = false;
+bool githubUpdateAvailable = false;
 int backlight = 90, reminderKind = 0, reminderSlot = -1;
 int awakeMode = AwakeModeCount - 1;
 bool backlightSleeping = false, touchDown = false, wakingTouch = false;
@@ -494,7 +495,8 @@ void buildSettings() {
   button(card, "Wi-Fi setup", 184, 10, 108, 28, NetAction, 10, green);
   label(card, "Backlight", 12, 64, 86, &lv_font_montserrat_14);
   slider(card, 100, 68, 190, 10, backlight, Backlight, LV_EVENT_VALUE_CHANGED);
-  button(card, "Check update", 12, 94, 120, 32, NetAction, 12);
+  fields.githubUpdateButton = button(card, githubUpdateAvailable ? "Install update" : "Check update",
+                                     12, 94, 120, 32, NetAction, 12);
   updateAwakeCaption(button(card, "", 140, 94, 152, 32, AwakeMode, 0, green));
   fields.status = label(card, "", 12, 130, 280, &lv_font_montserrat_12, muted);
   fields.otaUrl = label(card, "", 12, 150, 280, &lv_font_montserrat_12, muted);
@@ -758,7 +760,10 @@ void interact(lv_event_t* event) {
       break;
     case StopwatchClear: g_timer.swRunning = false; g_timer.swAccumMs = 0; break;
     case AlarmTime: showTimeEditor(1, argument); break;
-    case AlarmToggle: g_timer.alarms[argument].enabled = !g_timer.alarms[argument].enabled; break;
+    case AlarmToggle:
+      g_timer.alarms[argument].enabled = !g_timer.alarms[argument].enabled;
+      alarmScheduleChanged(argument);
+      break;
     case NetAction:
       switch (argument) {
         case 0: request(NetworkAction::BulbPower, !bulbData.on); break;
@@ -778,7 +783,9 @@ void interact(lv_event_t* event) {
           break;
         case 10: request(NetworkAction::WifiSetup); break;
         case 11: request(NetworkAction::EnableWebUpdate); break;
-        case 12: request(NetworkAction::GithubUpdate); break;
+        case 12:
+          request(githubUpdateAvailable ? NetworkAction::GithubInstallUpdate : NetworkAction::GithubCheckUpdate);
+          break;
       }
       break;
     case LightDetails: lightDetails = !lightDetails; rebuild = true; break;
@@ -791,9 +798,11 @@ void interact(lv_event_t* event) {
     case PrinterToggle: {
       if (!printerFresh() || !printerData.klippyReady || !printerData.jobActive) break;
       const bool paused = strcmp(printerData.state, "paused") == 0;
-      if (argument == 1 && paused) {
+      if (argument == 1 && paused && printerData.cancelReady) {
         clearPrinterConfirmation();
-        request(NetworkAction::PrinterResume);
+        if (!networkRequestForPrint(NetworkAction::PrinterResume, printerData.session)) {
+          uiShowToast("Command queue busy");
+        }
       } else if (argument == 0 && !paused && printerData.session) {
         confirmPrinterAction(PrintConfirm::Pause);
       }
@@ -857,7 +866,10 @@ void interact(lv_event_t* event) {
       refreshEditTime();
       break;
     }
-    case TimeEditDone: closeTimeEditor(); break;
+    case TimeEditDone:
+      if (editKind == 1) alarmScheduleChanged(editSlot);
+      closeTimeEditor();
+      break;
     case ReminderDone:
       reminderActionTap();
       break;
@@ -1374,7 +1386,7 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug) {
     format(fields.printPower, "%.3f kWh", plug.todayKwh);
   else put(fields.printPower, "");
   enabled(fields.pauseButton, canPause);
-  enabled(fields.resumeButton, paused);
+  enabled(fields.resumeButton, paused && canCancel);
   enabled(fields.cancelButton, canCancel);
   if (printConfirm != PrintConfirm::Cancel) {
     caption(fields.cancelButton, hasJob && !printer.cancelReady ? "No job ID" : "Cancel");
@@ -1420,6 +1432,11 @@ void uiSetWifi(const char* wifiName, const char* address) {
     if (strcmp(ip, "--") == 0) put(fields.otaUrl, "Web OTA: connect to Wi-Fi");
     else format(fields.otaUrl, "Web OTA: http://%s/update", ip);
   }
+}
+
+void uiSetUpdateAvailable(bool available) {
+  githubUpdateAvailable = available;
+  if (active == Settings) caption(fields.githubUpdateButton, available ? "Install update" : "Check update");
 }
 
 void uiSetStatus(const String& message) {

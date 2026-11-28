@@ -28,6 +28,7 @@ bool uiShowReminder(int kind, int slot, const char* title, const char* msg);  //
 bool uiReminderShowing();        // true while a reminder overlay is up
 bool uiModalBusy();              // reminder or time editor is up
 void uiSetWifi(const char* ssid, const char* ip);
+void uiSetUpdateAvailable(bool available);
 void uiSetStatus(const String& msg);  // small status line on Settings tile
 void uiShowToast(const char* msg);  // brief overlay, e.g. "Print paused"
 void uiBacklight(int pct);      // 10..100

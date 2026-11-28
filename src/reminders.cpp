@@ -140,23 +140,32 @@ long TimerMgr::swElapsedMs(unsigned long nowMs) const {
   return elapsed > LONG_MAX ? LONG_MAX : static_cast<long>(elapsed);
 }
 
-bool alarmDueNow(int& slot) {
+int dueAlarm(bool& missed, int& day) {
   struct tm calendar{};
   time_t now;
-  if (!readClock(calendar, now)) return false;
+  if (!readClock(calendar, now)) return -1;
 
-  static int lastDay[2] = {-1, -1};
-  const int today = dayKey(calendar);
+  day = dayKey(calendar);
+  const int minute = calendar.tm_hour * 60 + calendar.tm_min;
   for (int i = 0; i < 2; ++i) {
     const auto& alarm = g_timer.alarms[i];
-    if (alarm.enabled && alarm.hour == calendar.tm_hour &&
-        alarm.minute == calendar.tm_min && lastDay[i] != today) {
-      lastDay[i] = today;
-      slot = i;
-      return true;
+    const int scheduled = alarm.hour * 60 + alarm.minute;
+    if (alarm.enabled && alarm.firedDay < day && scheduled <= minute) {
+      missed = scheduled < minute;
+      return i;
     }
   }
-  return false;
+  return -1;
+}
+
+void alarmScheduleChanged(int slot) {
+  auto& alarm = g_timer.alarms[slot];
+  struct tm calendar{};
+  time_t now;
+  if (alarm.enabled && readClock(calendar, now) &&
+      alarm.hour * 60 + alarm.minute < calendar.tm_hour * 60 + calendar.tm_min) {
+    alarm.firedDay = max(alarm.firedDay, dayKey(calendar));
+  }
 }
 
 int workTick1s(bool overlayBusy) {

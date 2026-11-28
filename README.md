@@ -1,8 +1,8 @@
 # DeskBuddy
 
-DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL dùng tiếng Anh và hiển thị ngang ở độ phân giải 320 × 240. Phiên bản mã nguồn hiện tại là **1.5.0**.
+DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL dùng tiếng Anh và hiển thị ngang ở độ phân giải 320 × 240. Phiên bản mã nguồn hiện tại là **1.5.1**.
 
-![Sáu màn hình DeskBuddy 1.5.0 với dữ liệu mẫu](docs/preview.png)
+![Sáu màn hình DeskBuddy 1.5.1 với dữ liệu mẫu](docs/preview.png)
 
 ## Sáu màn hình
 
@@ -14,7 +14,7 @@ Vuốt ngang để chuyển trang theo thứ tự dưới đây.
 | **Lights** | Điều khiển đèn Bedroom, công tắc Terrarium và Fish Tank, cùng ổ cắm **Plug i7** qua LAN. Ổ cắm hiển thị công suất và điện năng ước tính trong ngày. |
 | **Printer** | Theo dõi trạng thái, tiến độ, lớp in, nhiệt độ, quạt, nhựa và giờ hoàn tất dự kiến qua Moonraker. **Pause** và **Cancel** cần chạm xác nhận trong 5 giây. |
 | **Work** | Theo dõi phiên làm việc, nhắc nghỉ mắt, vận động, uống nước và lịch thuốc từ 1 đến 4 lần mỗi ngày. |
-| **Timer** | Đếm ngược, bấm giờ và hai báo thức lưu trên thiết bị. |
+| **Timer** | Đếm ngược, bấm giờ và hai báo thức lưu trên thiết bị. Nếu đồng bộ giờ muộn, thiết bị báo các mốc đã lỡ trong ngày. |
 | **Settings** | Cấu hình Wi-Fi, độ sáng, xoay màn hình 180°, bật/tắt âm thanh và cập nhật firmware. |
 
 Trong **Settings**, nút **Awake** chuyển giữa **5s**, **10s**, **15s**, **30s** và **Always**. Khi hết thời gian chờ, đèn nền tắt còn bộ đếm và lời nhắc tiếp tục chạy. Chạm một lần để bật lại đèn nền. Lựa chọn được lưu trên thiết bị.
@@ -33,14 +33,14 @@ Nạp lần đầu qua USB để PlatformIO ghi bootloader và bảng phân vùn
 
 ## Cấu hình thiết bị và dịch vụ
 
-Sao chép `include/config.h.example` thành `include/config.h` khi cần cấu hình riêng. Khi file riêng vắng mặt, bản build dùng cấu hình mẫu. Giữ `include/config.h` và firmware tạo từ file đó trên máy cá nhân vì binary có thể chứa thông tin đăng nhập. [Cấu hình mẫu](include/config.h.example)
+Sao chép `include/config.h.example` thành `include/config.h` khi cần cấu hình riêng. Bản build có file riêng lưu các thiết lập lên ESP32 khi khởi động. Bản GitHub tương thích đọc cấu hình đã lưu và dùng cấu hình mẫu khi thiết bị chưa có bản lưu. Giữ `include/config.h` và firmware tạo từ file đó trên máy cá nhân vì binary có thể chứa thông tin đăng nhập. [Cấu hình mẫu](include/config.h.example)
 
 | Tích hợp | Cấu hình |
 | --- | --- |
 | **Thời tiết** | Điều chỉnh `WEATHER_LAT`, `WEATHER_LON`, `WEATHER_LOCATION` và `WEATHER_TZ`. Giá trị mặc định dùng vị trí Tân Phú, Đồng Nai. |
 | **Tuya LAN** | Đặt địa chỉ IP và khóa cục bộ của từng thiết bị. [Hướng dẫn Tuya](docs/TUYA.md) |
 | **Moonraker** | Đặt `PRINTER_HOST` và `PRINTER_PORT`. DeskBuddy cần truy cập được API máy in qua LAN. [Hướng dẫn máy in](docs/PRINTER.md) |
-| **GitHub OTA** | **Settings → Check update** mặc định kiểm tra bản phát hành mới nhất tại `btanh258/DeskBuddy`. Thiết bị cần truy cập được kho và bản phát hành công khai có tệp `firmware.bin` cho CYD. [GitHub Releases](https://github.com/btanh258/DeskBuddy/releases) |
+| **GitHub OTA** | **Settings → Check update** mặc định kiểm tra bản phát hành mới nhất tại `btanh258/DeskBuddy`. Thiết bị cần truy cập được kho và bản phát hành công khai có tệp `firmware-config-v1-cyd.bin` cho CYD. [GitHub Releases](https://github.com/btanh258/DeskBuddy/releases) |
 
 ## Chạy trên Wokwi
 
@@ -54,7 +54,7 @@ Trong VS Code, chạy **Wokwi: Start Simulator**. Có thể bấm chạm hoặc 
 
 - Đưa lên mã nguồn, `include/config.h.example`, `.gitignore`, tài liệu, ảnh xem trước, sơ đồ Wokwi và workflow trong `.github/workflows/`. Kiểm tra danh sách file đã stage trước khi commit. Giữ `include/config.h`, `.pio/`, binary build cục bộ và dữ liệu thiết bị riêng ngoài Git.
 - Workflow **Build** biên dịch cả CYD và Wokwi khi push hoặc mở pull request. Workflow **Sim test** tự chạy khi push lên `main` hoặc mở pull request và cần `WOKWI_CLI_TOKEN` trong **GitHub Actions Secrets**.
-- Để phát hành bản **1.5.0**, dùng tag `v1.5.0` khớp với `include/version.h`. Workflow **Release** build từ cấu hình mẫu và đính kèm `firmware.bin` cho CYD.
+- Để phát hành bản **1.5.1**, dùng tag `v1.5.1` khớp với `include/version.h`. Workflow **Release** build từ cấu hình mẫu và đính kèm hai tệp CYD cho Web OTA và GitHub OTA.
 
 [Chi tiết GitHub Actions](docs/RUNNER.md)
 

@@ -1,5 +1,5 @@
 #include "data.h"
-#include "deskbuddy_config.h"
+#include "device_config.h"
 
 #include <ArduinoJson.h>
 #include <WiFiClient.h>
@@ -12,18 +12,6 @@ namespace {
 
 enum DeviceIndex { Bulb, Terrarium, FishTank, PowerPlug, DeviceCount };
 using Device = LynkTuyaDevice<TUYA_V35>;
-
-struct DeviceConfig {
-  const char* address;
-  const char* key;
-};
-
-constexpr DeviceConfig configs[] = {
-    {TUYA_BULB_IP, TUYA_BULB_KEY},
-    {TUYA_TERRARIUM_IP, TUYA_TERRARIUM_KEY},
-    {TUYA_FISHTANK_IP, TUYA_FISHTANK_KEY},
-    {TUYA_PLUG_IP, TUYA_PLUG_KEY},
-};
 
 WiFiClient clients[DeviceCount];
 std::unique_ptr<Device> devices[DeviceCount];
@@ -58,9 +46,9 @@ bool setBulbMode(Device& device, const char* mode) {
 
 void tuyaBegin() {
   for (int i = 0; i < DeviceCount; ++i) {
-    const auto& config = configs[i];
+    const auto& config = deviceConfig().tuya[i];
     IPAddress address;
-    if (devices[i] || !config.key || strlen(config.key) != 16 ||
+    if (devices[i] || strlen(config.key) != 16 ||
         strncmp(config.key, "YOUR_", 5) == 0 || !address.fromString(config.address)) {
       continue;
     }

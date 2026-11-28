@@ -113,7 +113,7 @@ struct TimerMgr {
   bool swRunning = false;
   unsigned long swStartMs = 0, swAccumMs = 0;
   // alarms (2 slots, stored in NVS by main.cpp)
-  struct Alarm { int hour=7, minute=0; bool enabled=false; char label[12]="Alarm"; };
+  struct Alarm { int hour=7, minute=0; bool enabled=false; char label[12]="Alarm"; int firedDay=-1; };
   Alarm alarms[2];
   void tick(unsigned long nowMs);  // call every loop; sets cdDone on expiry
   void cdStart(long sec);
@@ -121,7 +121,8 @@ struct TimerMgr {
   long swElapsedMs(unsigned long nowMs) const;
 };
 extern TimerMgr g_timer;
-bool alarmDueNow(int &slot);  // true once when an enabled alarm hits its minute
+int dueAlarm(bool& missed, int& day);
+void alarmScheduleChanged(int slot);
 
 // ---------- Work session + medication ----------
 #define WORK_MOVE_EVERY_SEC 1800   // 30 min sitting -> 5-min walk break

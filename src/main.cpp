@@ -16,7 +16,7 @@
 #include <sys/time.h>
 #include <time.h>
 #include <utility>
-#include "deskbuddy_config.h"
+#include "device_config.h"
 #include "data.h"
 #include "runtime.h"
 #include "profile.h"
@@ -36,6 +36,7 @@ constexpr uint32_t InternetRetry = 30 * Second;
 constexpr uint32_t PrinterInterval = 5 * Second;
 constexpr uint32_t TuyaInterval = 3 * Second;
 constexpr time_t ValidTime = 1700000000;
+constexpr char GithubFirmwareAsset[] = "firmware-config-v1-cyd.bin";
 
 struct Command {
   NetworkAction action;
@@ -51,6 +52,7 @@ enum Change : uint32_t {
   WifiChanged = 1 << 3,
   StatusChanged = 1 << 4,
   ToastChanged = 1 << 5,
+  UpdateAvailableChanged = 1 << 9,
   PrintCompleted = 1 << 6,
   PrinterAlert = 1 << 7,
   PrinterNotice = 1 << 8,
@@ -65,6 +67,7 @@ struct Snapshot {
   PlugState plug;
   char ssid[33] = "Offline";
   char ip[16] = "--";
+  bool updateAvailable = false;
   char status[80] = "";
   char toast[80] = "";
   char printerAlert[96] = "";
@@ -139,6 +142,7 @@ void paintNetwork() {
   if (changes & LightsChanged) uiUpdateLights(view.bulb, view.switches, view.plug);
   if (changes & WifiChanged) uiSetWifi(view.ssid, view.ip);
   if (changes & StatusChanged) uiSetStatus(view.status);
+  if (changes & UpdateAvailableChanged) uiSetUpdateAvailable(view.updateAvailable);
   if (changes & ToastChanged) uiShowToast(view.toast);
   if (changes & PrinterAlert) strlcpy(pendingError, view.printerAlert, sizeof(pendingError));
   if (changes & PrintCompleted) strlcpy(pendingCompletion, view.completedFilename, sizeof(pendingCompletion));
@@ -337,11 +341,12 @@ int githubGet(WiFiClientSecure& client, HTTPClient& http, const String& url) {
   return http.begin(client, url) ? http.GET() : 0;
 }
 
-String githubAsset() {
+String githubAsset(String& version) {
   WiFiClientSecure client;
   HTTPClient http;
-  String api = String("https://api.github.com/repos/") + GITHUB_OWNER + "/" +
-               GITHUB_REPO + "/releases/latest";
+  const auto& config = deviceConfig();
+  String api = String("https://api.github.com/repos/") + config.githubOwner + "/" +
+               config.githubRepo + "/releases/latest";
   const int responseCode = githubGet(client, http, api);
   if (responseCode != HTTP_CODE_OK) {
     status(responseCode == HTTP_CODE_NOT_FOUND ? "No public GitHub release" : "GitHub release unavailable");
@@ -366,27 +371,41 @@ String githubAsset() {
     return {};
   }
   for (JsonObjectConst asset : response["assets"].as<JsonArrayConst>()) {
-    if (strcmp(asset["name"] | "", "firmware.bin") == 0) {
+    if (strcmp(asset["name"] | "", GithubFirmwareAsset) == 0) {
+      version = response["tag_name"] | "";
       return String(asset["browser_download_url"] | "");
     }
   }
-  status("Release has no firmware.bin");
+  status("No compatible firmware in this release");
   return {};
 }
 
-void githubUpdate() {
-  if (!*GITHUB_OWNER || !*GITHUB_REPO) {
+String checkGithubUpdate() {
+  const auto& config = deviceConfig();
+  if (!*config.githubOwner || !*config.githubRepo) {
     status("GitHub updates are not configured");
-    return;
+    return {};
   }
   if (time(nullptr) < ValidTime) {
     status("Wait for network time to sync");
-    return;
+    return {};
   }
   status("Checking GitHub releases...");
-  const String asset = githubAsset();
-  if (!asset.length()) return;
+  String version;
+  String asset = githubAsset(version);
+  if (!asset.length()) return {};
 
+  char message[80];
+  if (!deviceConfigAllowsGithubOta()) {
+    status("GitHub install unavailable. Use your own build.");
+    return {};
+  }
+  snprintf(message, sizeof(message), "%s available", version.c_str());
+  status(message);
+  return asset;
+}
+
+void installGithubUpdate(const String& asset) {
   status("Downloading firmware...");
   WiFiClientSecure client;
   HTTPClient http;
@@ -446,8 +465,9 @@ class NetworkService {
     manager.setSaveConnectTimeout(8);
     manager.setEnableConfigPortal(false);
     if (!manager.autoConnect("DeskBuddy-Setup")) {
-      if (*WIFI_SSID && strcmp(WIFI_SSID, "YOUR_WIFI_SSID") != 0) {
-        WiFi.begin(WIFI_SSID, WIFI_PASS);
+      const auto& config = deviceConfig();
+      if (*config.wifiSsid && strcmp(config.wifiSsid, "YOUR_WIFI_SSID") != 0) {
+        WiFi.begin(config.wifiSsid, config.wifiPassword);
         fallbackPending = true;
         fallbackDeadline = millis() + 8 * Second;
       } else {
@@ -474,9 +494,16 @@ class NetworkService {
         profileCommand(waited, profileClock() - started);
 #endif
       } else if (online && !portalActive()) {
-        if (githubPending && !internetBusy) {
-          githubPending = false;
-          githubUpdate();
+        if (githubCheckPending && !internetBusy) {
+          githubCheckPending = false;
+          githubCandidate = checkGithubUpdate();
+          setUpdateAvailable(githubCandidate.length() != 0);
+        } else if (githubInstallPending && !internetBusy) {
+          githubInstallPending = false;
+          String asset = std::move(githubCandidate);
+          githubCandidate.remove(0);
+          setUpdateAvailable(false);
+          installGithubUpdate(asset);
         } else {
           web.process();
           if (!uxQueueMessagesWaiting(commands) && !pollOne() &&
@@ -499,7 +526,14 @@ class NetworkService {
   uint32_t polls[4] = {};
   uint32_t lastEnergyRefresh = 0;
   unsigned nextPoll = 0, nextTuya = 0;
-  bool internetBusy = false, githubPending = false, printerReadback = false;
+  bool internetBusy = false, printerReadback = false;
+  bool githubCheckPending = false, githubInstallPending = false;
+  String githubCandidate;
+
+  void setUpdateAvailable(bool available) {
+    network.updateAvailable = available;
+    publish(UpdateAvailableChanged);
+  }
   uint8_t lightReadbacks = 0;
   PrinterFile printerFile;
   PrinterJobId printerJob;
@@ -543,7 +577,9 @@ class NetworkService {
   void disconnect() {
     if (!online) return;
     online = false;
-    githubPending = printerReadback = false;
+    githubCheckPending = githubInstallPending = printerReadback = false;
+    githubCandidate.remove(0);
+    setUpdateAvailable(false);
     lightReadbacks = 0;
     web.stop();
     if (mdns) {
@@ -570,7 +606,8 @@ class NetworkService {
     mdns = MDNS.begin("deskbuddy");
     if (mdns) MDNS.addService("http", "tcp", 80);
     if (!timeStarted) {
-      configTzTime(TZ_INFO, NTP_SERVER);
+      const auto& config = deviceConfig();
+      configTzTime(config.timeZone, config.ntpServer);
       timeStarted = true;
     }
     status("Connected");
@@ -717,7 +754,7 @@ class NetworkService {
            strcmp(network.printer.state, "paused") != 0 && millis() - command.queuedAt < 5000;
   }
 
-  bool validateCancel(const Command& command) {
+  bool validatePrinterJob(const Command& command) {
     if (millis() - command.queuedAt >= 5000 || !sessionCurrent(command.printerSession) ||
         !network.printer.cancelReady) return false;
     if (!pollPrinter() || !sessionCurrent(command.printerSession) || !network.printer.cancelReady) return false;
@@ -816,7 +853,7 @@ class NetworkService {
       if (index < 2 && !clockValid) continue;
 #endif
       if (index < 2) {
-        if (internetBusy || githubPending || !internetRequests) continue;
+        if (internetBusy || githubCheckPending || githubInstallPending || !internetRequests) continue;
         const auto request = index == 0 ? InternetPoll::Weather : InternetPoll::AirQuality;
         if (xQueueSend(internetRequests, &request, 0) != pdTRUE) continue;
         internetBusy = true;
@@ -867,16 +904,30 @@ class NetworkService {
         success = printerPost("/printer/print/pause");
         printer = true;
         break;
-      case Action::PrinterResume: success = printerPost("/printer/print/resume"); printer = true; break;
+      case Action::PrinterResume:
+        if (!validatePrinterJob(command) || strcmp(network.printer.state, "paused") != 0) {
+          notify("Resume expired or paused job changed");
+          return;
+        }
+        success = printerPost("/printer/print/resume");
+        printer = true;
+        break;
       case Action::PrinterCancel:
-        if (!validateCancel(command)) {
+        if (!validatePrinterJob(command)) {
           notify("Cancel expired or print job changed");
           return;
         }
         success = printerPost("/printer/print/cancel");
         printer = true;
         break;
-      case Action::GithubUpdate: githubPending = true; return;
+      case Action::GithubCheckUpdate:
+        if (!githubInstallPending) githubCheckPending = true;
+        return;
+      case Action::GithubInstallUpdate:
+        if (deviceConfigAllowsGithubOta() && !githubCheckPending && githubCandidate.length()) {
+          githubInstallPending = true;
+        }
+        return;
       case Action::EnableWebUpdate: web.open(); return;
       case Action::WifiSetup: return;
     }
@@ -897,12 +948,14 @@ void networkLoop(void*) {
 }  // namespace
 
 bool networkRequest(NetworkAction action, int a, int b, int c) {
-  if (action == NetworkAction::PrinterPause || action == NetworkAction::PrinterCancel) return false;
+  if (action == NetworkAction::PrinterPause || action == NetworkAction::PrinterCancel ||
+      action == NetworkAction::PrinterResume) return false;
   const Command command{action, a, b, c, millis()};
   return commands && xQueueSend(commands, &command, 0) == pdTRUE;
 }
 bool networkRequestForPrint(NetworkAction action, uint32_t session) {
-  if (action != NetworkAction::PrinterPause && action != NetworkAction::PrinterCancel) return false;
+  if (action != NetworkAction::PrinterPause && action != NetworkAction::PrinterCancel &&
+      action != NetworkAction::PrinterResume) return false;
   const Command command{action, 0, 0, 0, millis(), session};
   return session && commands && xQueueSend(commands, &command, 0) == pdTRUE;
 }
@@ -921,6 +974,7 @@ class LocalPreferences {
       alarm.hour = constrain(state.getInt(key("al", i, "h"), i == 0 ? 7 : 22), 0, 23);
       alarm.minute = constrain(state.getInt(key("al", i, "m"), 0), 0, 59);
       alarm.enabled = state.getBool(key("al", i, "en"), false);
+      alarm.firedDay = state.getInt(key("al", i, "day"), -1);
       snprintf(alarm.label, sizeof(alarm.label), "Alarm %d", i + 1);
       alarms[i] = alarm;
     }
@@ -955,6 +1009,7 @@ class LocalPreferences {
       saveInt(key("al", i, "h"), alarm.hour, saved.hour);
       saveInt(key("al", i, "m"), alarm.minute, saved.minute);
       saveBool(key("al", i, "en"), alarm.enabled, saved.enabled);
+      saveInt(key("al", i, "day"), alarm.firedDay, saved.firedDay);
     }
 
     const bool sessionChanged = work.running != g_work.running || work.paused != g_work.paused;
@@ -1014,18 +1069,18 @@ class LocalPreferences {
 
 LocalPreferences preferences;
 uint32_t lastSecond = 0;
-uint8_t pendingAlarms = 0;
-
 void updateReminders() {
-  int slot;
-  while (alarmDueNow(slot)) pendingAlarms |= 1 << slot;
-  if (pendingAlarms && !uiModalBusy()) {
-    const int alarm = pendingAlarms & 1 ? 0 : 1;
-    char label[24], timeStr[8];
-    snprintf(label, sizeof(label), "Alarm %d", alarm + 1);
-    snprintf(timeStr, sizeof(timeStr), "%02d:%02d",
-             g_timer.alarms[alarm].hour, g_timer.alarms[alarm].minute);
-    if (uiShowReminder(6, alarm, label, timeStr)) pendingAlarms &= ~(1 << alarm);
+  if (!uiModalBusy()) {
+    bool missed = false;
+    int day = -1;
+    const int slot = dueAlarm(missed, day);
+    if (slot >= 0) {
+      auto& alarm = g_timer.alarms[slot];
+      char label[24], timeStr[8];
+      snprintf(label, sizeof(label), missed ? "Missed alarm %d" : "Alarm %d", slot + 1);
+      snprintf(timeStr, sizeof(timeStr), "%02d:%02d", alarm.hour, alarm.minute);
+      if (uiShowReminder(6, slot, label, timeStr)) alarm.firedDay = day;
+    }
   }
   switch (workTick1s(uiModalBusy())) {
     case 1:
@@ -1052,8 +1107,13 @@ void updateReminders() {
 
 void setup() {
   Serial.begin(115200);
-  Serial.println("DeskBuddy " DESKBUDDY_VERSION);
-  setenv("TZ", TZ_INFO, 1);
+  const auto resetReason = esp_reset_reason();
+  const bool watchdogReset = resetReason == ESP_RST_TASK_WDT ||
+                             resetReason == ESP_RST_INT_WDT || resetReason == ESP_RST_WDT;
+  Serial.printf("DeskBuddy " DESKBUDDY_VERSION " reset=%d watchdog=%s\n",
+                static_cast<int>(resetReason), watchdogReset ? "yes" : "no");
+  deviceConfigBegin();
+  setenv("TZ", deviceConfig().timeZone, 1);
   tzset();
   preferences.load();
   soundBegin();

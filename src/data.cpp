@@ -1,9 +1,11 @@
 #include "data.h"
-#include "deskbuddy_config.h"
+#include "device_config.h"
 
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 namespace {
 
@@ -38,8 +40,9 @@ const Condition& conditionFor(int code) {
 }
 
 String weatherCoordinates() {
-  return String("latitude=") + String(WEATHER_LAT, 3) +
-         "&longitude=" + String(WEATHER_LON, 3);
+  const auto& config = deviceConfig();
+  return String("latitude=") + String(config.weatherLat, 3) +
+         "&longitude=" + String(config.weatherLon, 3);
 }
 
 // Open-Meteo returns some numbers without a decimal point (e.g. 25, 0).
@@ -48,9 +51,21 @@ String weatherCoordinates() {
 // "Weather offline". Accept either representation everywhere below.
 bool isNumber(JsonVariantConst value) { return value.is<float>() || value.is<int>(); }
 
+class WeatherClient : public WiFiClientSecure {
+ public:
+  using WiFiClientSecure::read;
+
+  int read() override {
+    const int value = WiFiClientSecure::read();
+    // Arduino Stream retries immediately when a byte has not arrived.
+    if (value < 0) vTaskDelay(1);
+    return value;
+  }
+};
+
 bool getWeatherJson(const String& url, JsonDocument& doc,
                     const JsonDocument& filter) {
-  WiFiClientSecure client;
+  WeatherClient client;
 #ifdef DESKBUDDY_WOKWI
   // In the simulator the clock is unreliable (NTP is blocked, the time
   // is only seeded from the printer), so a live certificate can look
@@ -211,7 +226,7 @@ bool fetchWeather(WeatherData& out) {
   result.pm25 = out.pm25;
   strlcpy(result.aqiText, out.aqiText, sizeof(result.aqiText));
   strlcpy(result.cond, wmoText(result.code), sizeof(result.cond));
-  strlcpy(result.location, WEATHER_LOCATION, sizeof(result.location));
+  strlcpy(result.location, deviceConfig().weatherLocation, sizeof(result.location));
   result.updatedMs = millis();
   result.ok = true;
   out = result;

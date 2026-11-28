@@ -1,5 +1,5 @@
 #include "data.h"
-#include "deskbuddy_config.h"
+#include "device_config.h"
 
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
@@ -16,7 +16,8 @@ bool openPrinter(HTTPClient& http, WiFiClient& client, const String& path) {
   http.useHTTP10(true);
   http.setConnectTimeout(1800);
   http.setTimeout(2500);
-  return http.begin(client, String("http://") + PRINTER_HOST + ":" + String(PRINTER_PORT) + path);
+  const auto& config = deviceConfig();
+  return http.begin(client, String("http://") + config.printerHost + ":" + String(config.printerPort) + path);
 }
 
 float positive(JsonVariantConst value) {
