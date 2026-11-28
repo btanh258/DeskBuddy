@@ -217,6 +217,9 @@ void panelBegin() {
   display.hor_res = width;
   display.ver_res = height;
   display.draw_buf = &drawBuffer;
+#ifdef DESKBUDDY_PROFILE
+  display.monitor_cb = [](lv_disp_drv_t*, uint32_t ms, uint32_t pixels) { profileFrame(ms, pixels); };
+#endif
   display.flush_cb = flush;
   lv_disp_t* disp = lv_disp_drv_register(&display);
   lv_disp_set_theme(disp, nullptr);

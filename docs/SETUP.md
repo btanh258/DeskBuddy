@@ -31,6 +31,8 @@ Bản phát hành đi kèm binary CYD dùng cấu hình mẫu. Dùng PlatformIO 
 
 ## Máy lọc không khí Xiaomi
 
-**Conditions → Purifier 4** đọc dữ liệu qua LAN từ Xiaomi Smart Air Purifier 4 (model `zhimi.airp.mb5`). Điền `PURIFIER_IP` và `PURIFIER_TOKEN` vào `include/config.h` riêng. Có thể đặt `PURIFIER_NAME` cho tên tab và `PURIFIER_DEVICE_ID` để xác minh ID thiết bị. Để ID bằng 0 nếu chưa biết. PM2.5 của cảm biến trong nhà được hiển thị riêng với AQI ngoài trời.
+**Conditions → Purifier 4** đọc dữ liệu qua LAN từ Xiaomi Smart Air Purifier 4 (model `zhimi.airp.mb5`). **On · Auto** nghĩa là máy đang bật ở chế độ tự động. Chạm ô trạng thái để bật hoặc tắt nguồn. DeskBuddy đọc lại cả trạng thái nguồn lẫn chế độ sau khi gửi lệnh.
+
+Điền `PURIFIER_IP` và `PURIFIER_TOKEN` vào `include/config.h` riêng. Có thể đặt `PURIFIER_NAME` cho tên tab và `PURIFIER_DEVICE_ID` để xác minh ID thiết bị. Để ID bằng 0 nếu chưa biết. PM2.5 của cảm biến trong nhà được hiển thị riêng với AQI ngoài trời.
 
 Build một bản cục bộ có cấu hình riêng, nạp qua USB hoặc Web OTA rồi khởi động một lần. Firmware ghi cấu hình máy lọc thành một mục NVS riêng và giữ định dạng cấu hình Wi-Fi, máy in, Tuya hiện tại. Các bản GitHub OTA sau đọc lại dữ liệu đã lưu. Bản tải công khai dùng cấu hình mẫu với thông tin máy lọc để trống.

@@ -19,6 +19,7 @@ void uiTick();                  // lv_timer_handler + touch, call in loop()
 void uiUpdateClock();           // every second
 void uiUpdateWeather(const WeatherData &w);
 void uiUpdatePurifier(const PurifierData& data);
+void uiPurifierPowerDone();
 void uiUpdatePrinter(const PrinterData &p, const PlugState &plug);
 void uiUpdateLights(const BulbState &b, const SwitchState sw[2], const PlugState &plug);
 void uiUpdateTimer();

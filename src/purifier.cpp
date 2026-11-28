@@ -146,7 +146,8 @@ bool purifierConfigured() {
          address.fromString(config.address) && decodeToken(config.token, token);
 }
 
-bool fetchPurifier(PurifierData& out) {
+namespace {
+bool exchange(const char* method, JsonDocument& request, JsonDocument& response) {
   const auto& config = purifierConfig();
   IPAddress address;
   uint8_t token[blockSize];
@@ -168,16 +169,8 @@ bool fetchPurifier(PurifierData& out) {
 
   static unsigned sequence = esp_random() % 9000;
   sequence = sequence % 9998 + 1;
-  JsonDocument request;
   request["id"] = sequence;
-  request["method"] = "get_properties";
-  auto params = request["params"].to<JsonArray>();
-  for (const auto& prop : properties) {
-    auto object = params.add<JsonObject>();
-    object["did"] = prop.key;
-    object["siid"] = prop.service;
-    object["piid"] = prop.property;
-  }
+  request["method"] = method;
   auto* payload = packet + headerSize;
   const size_t textSize = measureJson(request) + 1;  // miIO JSON ends with a NUL before padding.
   const size_t padding = blockSize - textSize % blockSize;
@@ -210,8 +203,32 @@ bool fetchPurifier(PurifierData& out) {
   for (size_t i = 0; i < removePadding; ++i) {
     if (payload[encryptedSize - 1 - i] != removePadding) return false;
   }
-  JsonDocument response;
-  if (deserializeJson(response, payload, encryptedSize - removePadding) ||
-      (response["id"] | 0U) != sequence) return false;
+  return !deserializeJson(response, payload, encryptedSize - removePadding) &&
+         (response["id"] | 0U) == sequence;
+}
+}  // namespace
+
+bool fetchPurifier(PurifierData& out) {
+  JsonDocument request, response;
+  auto params = request["params"].to<JsonArray>();
+  for (const auto& prop : properties) {
+    auto object = params.add<JsonObject>();
+    object["did"] = prop.key;
+    object["siid"] = prop.service;
+    object["piid"] = prop.property;
+  }
+  if (!exchange("get_properties", request, response)) return false;
   return parseReading(response.as<JsonObjectConst>(), out);
+}
+
+bool setPurifierPower(bool on) {
+  JsonDocument request, response;
+  auto power = request["params"].to<JsonArray>().add<JsonObject>();
+  const auto& prop = properties[0];
+  power["did"] = prop.key;
+  power["siid"] = prop.service;
+  power["piid"] = prop.property;
+  power["value"] = on;
+  return exchange("set_properties", request, response) &&
+         (response["result"][0]["code"] | -1) == 0;
 }

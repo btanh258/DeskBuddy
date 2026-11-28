@@ -12,6 +12,7 @@ constexpr uint32_t text = 0x2E2620, muted = 0x625449, green = 0x2E7D5B;
 constexpr uint32_t amber = 0x8F510D, blue = 0x1F6FB2, danger = 0xB23A2E, white = 0xFFFFFF;
 constexpr int width = 320, height = 240;
 constexpr int margin = 8, contentWidth = width - 2 * margin;
+constexpr int bodyTop = 48;
 constexpr int contentTop = 60, touchHeight = 44, actionHeight = 48, footerY = 184;
 constexpr int finishTextWidth = 114;
 
@@ -55,6 +56,7 @@ struct Fields {
 
 Page active = Home;
 View view = View::Main;
+View menuReturn = View::Main;
 int pendingPage = -1;
 bool rain = false, rebuild = false;
 bool githubUpdateAvailable = false;
@@ -75,7 +77,9 @@ BulbState bulbData;
 SwitchState switchData[2];
 PlugState plugData;
 char ssid[36] = "Offline", ip[20] = "--", status[96] = "";
-lv_obj_t *body = nullptr, *reminder = nullptr, *toast = nullptr;
+lv_obj_t *body = nullptr, *headerPanel = nullptr, *reminder = nullptr, *toast = nullptr;
+lv_obj_t* forecastHeaderButton = nullptr;
+bool purifierPowerPending = false;
 // Break countdown inside the reminder dialog (eye 20 s, move 5 min).
 lv_obj_t* reminderAction = nullptr;  // the dialog's primary button
 bool breakCounting = false;          // a break countdown is running
@@ -94,15 +98,31 @@ WeatherGlyph homeGlyph = WeatherGlyph::None;
 enum class Artwork { House, Lamp, Plant, Fish, Plug, Printer, Layers, Work, Timer, Water };
 
 void color(lv_obj_t* object, uint32_t rgb, lv_style_selector_t selector = 0) {
-  lv_obj_set_style_bg_color(object, lv_color_hex(rgb), selector);
-  lv_obj_set_style_bg_opa(object, LV_OPA_COVER, selector);
+  lv_style_value_t previous{};
+  const lv_color_t value = lv_color_hex(rgb);
+  if (lv_obj_get_local_style_prop(object, LV_STYLE_BG_COLOR, &previous, selector) != LV_STYLE_RES_FOUND ||
+      previous.color.full != value.full)
+    lv_obj_set_style_bg_color(object, value, selector);
+  if (lv_obj_get_local_style_prop(object, LV_STYLE_BG_OPA, &previous, selector) != LV_STYLE_RES_FOUND ||
+      previous.num != LV_OPA_COVER)
+    lv_obj_set_style_bg_opa(object, LV_OPA_COVER, selector);
+}
+
+void textColor(lv_obj_t* object, uint32_t rgb) {
+  const lv_color_t value = lv_color_hex(rgb);
+  if (lv_obj_get_style_text_color(object, LV_PART_MAIN).full != value.full)
+    lv_obj_set_style_text_color(object, value, 0);
+}
+
+void position(lv_obj_t* object, lv_obj_t* parent, int x, int y) {
+  lv_obj_set_pos(object, x, parent == body ? y - bodyTop : y);
 }
 
 lv_obj_t* box(lv_obj_t* parent, int x, int y, int w, int h, uint32_t rgb, int radius = 0) {
   auto* object = lv_obj_create(parent);
   lv_obj_remove_style_all(object);
   lv_obj_clear_flag(object, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_set_pos(object, x, y);
+  position(object, parent, x, y);
   lv_obj_set_size(object, w, h);
   color(object, rgb);
   lv_obj_set_style_radius(object, radius, 0);
@@ -113,7 +133,7 @@ lv_obj_t* label(lv_obj_t* parent, const char* value, int x, int y, int w,
                 const lv_font_t* font = &lv_font_montserrat_16, uint32_t rgb = text,
                 lv_text_align_t align = LV_TEXT_ALIGN_LEFT) {
   auto* object = lv_label_create(parent);
-  lv_obj_set_pos(object, x, y);
+  position(object, parent, x, y);
   lv_obj_set_width(object, w);
   lv_obj_set_style_text_font(object, font, 0);
   lv_obj_set_style_text_color(object, lv_color_hex(rgb), 0);
@@ -176,7 +196,7 @@ lv_obj_t* button(lv_obj_t* parent, const char* value, int x, int y, int w, int h
                  Control control, int argument = 0, uint32_t rgb = amber) {
   auto* object = lv_btn_create(parent);
   lv_obj_remove_style_all(object);
-  lv_obj_set_pos(object, x, y);
+  position(object, parent, x, y);
   lv_obj_set_size(object, w, h);
   color(object, rgb);
   color(object, rgb == surface ? raised : 0x70410C, LV_STATE_PRESSED);
@@ -194,7 +214,7 @@ void caption(lv_obj_t* object, const char* value) {
 }
 
 void enabled(lv_obj_t* object, bool on) {
-  if (!object) return;
+  if (!object || lv_obj_has_state(object, LV_STATE_DISABLED) == !on) return;
   if (on) lv_obj_clear_state(object, LV_STATE_DISABLED);
   else lv_obj_add_state(object, LV_STATE_DISABLED);
   auto* caption = lv_obj_get_child(object, 0);
@@ -218,14 +238,14 @@ void toggleState(lv_obj_t* object, bool on) {
   caption(object, on ? "On" : "Off");
   color(object, on ? green : surface);
   color(object, on ? 0x256B4C : raised, LV_STATE_PRESSED);
-  lv_obj_set_style_text_color(lv_obj_get_child(object, 0), lv_color_hex(on ? white : text), 0);
+  textColor(lv_obj_get_child(object, 0), on ? white : text);
 }
 
 lv_obj_t* slider(lv_obj_t* parent, int x, int y, int w, int lo, int value,
                  Control control, lv_event_code_t event = LV_EVENT_RELEASED) {
   auto* object = lv_slider_create(parent);
   lv_obj_remove_style_all(object);
-  lv_obj_set_pos(object, x, y);
+  position(object, parent, x, y);
   lv_obj_set_size(object, w, 12);
   color(object, raised);
   color(object, amber, LV_PART_INDICATOR);
@@ -478,16 +498,35 @@ lv_obj_t* viewButton(const char* title, int x, int y, int w, int h, View target,
 }
 
 void header(const char* title, bool back = false, int controlX = 232, int controlWidth = 80) {
+  static const char* lastTitle = nullptr;
+  static int lastX = 0, lastWidth = 0;
+  static Page lastPage = PageCount;
+  static View lastTarget = View::Main, lastIcon = View::Main;
+  const View target = !back ? View::Menu : view == View::Menu ? menuReturn : View::Main;
+  const View icon = view == View::Menu || view == View::Plug ? view : View::Main;
+  if (lastTitle && strcmp(lastTitle, title) == 0 && lastX == controlX && lastWidth == controlWidth &&
+      lastPage == active && lastTarget == target && lastIcon == icon) return;
+  lastTitle = title;
+  lastX = controlX;
+  lastWidth = controlWidth;
+  lastPage = active;
+  lastTarget = target;
+  lastIcon = icon;
+  lv_obj_clean(headerPanel);
+  forecastHeaderButton = nullptr;
   int titleX = margin;
   if (controlX == 232) {
-    if (view == View::Menu) label(body, LV_SYMBOL_LIST, 10, 17, 28, &lv_font_montserrat_20, green);
-    else if (view == View::Plug) illustrate(body, margin, 15, Artwork::Plug);
-    else pageIcon(body, active, margin, 15);
+    if (icon == View::Menu) label(headerPanel, LV_SYMBOL_LIST, 10, 17, 28, &lv_font_montserrat_20, green);
+    else if (icon == View::Plug) illustrate(headerPanel, margin, 15, Artwork::Plug);
+    else pageIcon(headerPanel, active, margin, 15);
     titleX = 42;
   }
-  label(body, title, titleX, 17, controlX - titleX - margin, &lv_font_montserrat_20);
-  viewButton(back ? LV_SYMBOL_LEFT " Back" : LV_SYMBOL_LIST " Menu", controlX, margin, controlWidth, touchHeight,
-             back ? View::Main : View::Menu);
+  label(headerPanel, title, titleX, 17, controlX - titleX - margin, &lv_font_montserrat_20);
+  button(headerPanel, back ? LV_SYMBOL_LEFT " Back" : LV_SYMBOL_LIST " Menu",
+         controlX, margin, controlWidth, touchHeight, OpenView, static_cast<int>(target), surface);
+  if (view == View::Hourly)
+    forecastHeaderButton = button(headerPanel, TempCelsius, 204, margin, 108, touchHeight,
+                                  ForecastMode, 0, amber);
 }
 
 void buildMenu() {
@@ -513,7 +552,7 @@ void buildHome() {
       label(pm, "Indoor PM2.5", 10, 5, 135, &lv_font_montserrat_14, muted);
       fields.purifierPm = label(pm, "--", 10, 25, 74, &lv_font_montserrat_28);
       label(pm, "ug/m3", 75, 39, 55, &lv_font_montserrat_14);
-      fields.purifierStatus = label(pm, "", 151, 25, 142, &lv_font_montserrat_16, green, LV_TEXT_ALIGN_RIGHT);
+      fields.purifierStatus = button(pm, "", 148, 11, 146, touchHeight, NetAction, 4, surface);
       lv_obj_t** values[] = {&fields.purifierTemp, &fields.purifierHumidity, &fields.purifierFilter};
       const char* names[] = {"Room temp", "Humidity", "Filter left"};
       for (int i = 0; i < 3; ++i) {
@@ -524,16 +563,21 @@ void buildHome() {
       uiUpdatePurifier(purifierData);
       return;
     }
-    auto* rows = list(body, 111, 121);
-    auto* place = box(rows, 0, 0, 292, 36, canvas);
-    fields.location = wrappedLabel(place, "", 0, 0, 171, &lv_font_montserrat_14, muted);
-    fields.weather = wrappedLabel(place, "", 178, 0, 114, &lv_font_montserrat_14);
-    auto* metrics = box(rows, 0, 0, 292, 77, canvas);
+    auto* rows = list(body, 106, 126);
+    auto* place = box(rows, 0, 0, 292, 32, canvas);
+    fields.location = wrappedLabel(place, "", 0, 0, 144, &lv_font_montserrat_14);
+    fields.weather = wrappedLabel(place, "", 148, 0, 144, &lv_font_montserrat_14);
+    lv_obj_align(fields.location, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_align(fields.weather, LV_ALIGN_LEFT_MID, 148, 0);
+    lv_obj_set_style_text_align(fields.location, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_align(fields.weather, LV_TEXT_ALIGN_CENTER, 0);
+    constexpr int cardHeight = 42, cardGap = 4;
+    auto* metrics = box(rows, 0, 0, 292, 2 * cardHeight + cardGap, canvas);
     const char* names[] = {"Feels like", "Rain chance", "Humidity", "Wind"};
     for (int i = 0; i < 4; ++i) {
-      auto* row = box(metrics, 148 * (i % 2), 39 * (i / 2), 144, 36, surface, 6);
-      label(row, names[i], 6, 2, 132, &lv_font_montserrat_14, muted);
-      fields.weatherValue[i] = label(row, "--", 6, 17, 132, &lv_font_montserrat_16);
+      auto* row = box(metrics, 148 * (i % 2), (cardHeight + cardGap) * (i / 2), 144, cardHeight, surface, 6);
+      label(row, names[i], 8, 4, 128, &lv_font_montserrat_14, muted);
+      fields.weatherValue[i] = label(row, "--", 8, 21, 128, &lv_font_montserrat_16);
     }
     return;
   }
@@ -552,8 +596,7 @@ void buildHome() {
         fields.bar[i] = box(hours, x + 11, HourBarBottom - 2, 16, 2, amber, 3);
         fields.hour[i] = label(hours, "--", x, HourBarBottom + 3, 38, &lv_font_montserrat_14, muted, LV_TEXT_ALIGN_CENTER);
       }
-      fields.forecastTitle = button(body, TempCelsius, 204, 8, 108, touchHeight,
-                                    ForecastMode, 0, amber);
+      fields.forecastTitle = forecastHeaderButton;
     } else {
       auto* days = box(body, margin, 116, contentWidth, 100, surface, 10);
       for (int i = 0; i < 7; ++i) {
@@ -605,7 +648,7 @@ void buildTimer() {
     }
     return;
   }
-  header("Timer", view != View::Main);
+  header("Timer");
   constexpr View modes[] = {View::Main, View::Stopwatch, View::Alarms};
   const char* names[] = {"Timer", "Stopwatch", "Alarms"};
   for (int i = 0; i < 3; ++i) {
@@ -713,7 +756,7 @@ void buildPrinter() {
   fields.progressBar = lv_bar_create(body);
   auto* bar = fields.progressBar;
   lv_obj_remove_style_all(bar);
-  lv_obj_set_pos(bar, margin, 146);
+  position(bar, body, margin, 146);
   lv_obj_set_size(bar, contentWidth, 12);
   color(bar, raised);
   color(bar, green, LV_PART_INDICATOR);
@@ -1029,6 +1072,7 @@ void interact(lv_event_t* event) {
     case OpenView: {
       const auto target = static_cast<View>(argument);
       if (view != target) {
+        if (target == View::Menu) menuReturn = view;
         view = target;
         rebuild = true;
       }
@@ -1078,6 +1122,13 @@ void interact(lv_event_t* event) {
             plugArmed = false;
             request(NetworkAction::PlugPower, !plugData.on);
           }
+          break;
+        case 4:
+          if (purifierPowerPending || !purifierData.online || purifierData.on < 0) break;
+          if (networkRequest(NetworkAction::PurifierPower, purifierData.on == 0)) {
+            purifierPowerPending = true;
+            uiUpdatePurifier(purifierData);
+          } else uiShowToast("Network busy. Try again.");
           break;
         case 10: request(NetworkAction::WifiSetup); break;
         case 11: request(NetworkAction::EnableWebUpdate); break;
@@ -1207,7 +1258,9 @@ void uiBegin() {
   lv_obj_remove_style_all(screen);
   color(screen, canvas);
   lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
-  body = box(screen, 0, 0, width, height, canvas);
+  body = box(screen, 0, bodyTop, width, height - bodyTop, canvas);
+  headerPanel = box(screen, 0, 0, width, margin + touchHeight, canvas);
+  lv_obj_set_style_bg_opa(headerPanel, LV_OPA_TRANSP, 0);
   rebuildPage();
   lastTouchAt = tickAt = millis();
 }
@@ -1454,7 +1507,7 @@ namespace {
 void updateAirQuality(int aqi, const char* description) {
   if (!aqiRenderedFresh) {
     color(fields.airPill, surface);
-    lv_obj_set_style_text_color(fields.air, lv_color_hex(text), 0);
+    textColor(fields.air, text);
     put(fields.air, "AQI --");
     return;
   }
@@ -1476,7 +1529,7 @@ void updateAirQuality(int aqi, const char* description) {
     background = 0x792F49;
   }
   color(fields.airPill, background);
-  lv_obj_set_style_text_color(fields.air, lv_color_hex(foreground), 0);
+  textColor(fields.air, foreground);
   char value[48];
   if (strcmp(description, "Very unhealthy") == 0) description = "Very bad";
   if (*description && strcmp(description, "--") != 0)
@@ -1530,8 +1583,11 @@ void updateHourlyForecast(const WeatherData& current) {
 void updateDailyForecast(const WeatherData& current) {
   for (int i = 0; i < 7; ++i) {
     const bool available = weatherRenderedFresh && current.dailyDay[i][0];
-    dayGlyphs[i] = available ? glyphForCode(current.dailyCode[i]) : WeatherGlyph::None;
-    lv_obj_invalidate(fields.dayGlyph[i]);
+    const auto glyph = available ? glyphForCode(current.dailyCode[i]) : WeatherGlyph::None;
+    if (dayGlyphs[i] != glyph) {
+      dayGlyphs[i] = glyph;
+      lv_obj_invalidate(fields.dayGlyph[i]);
+    }
     if (available) {
       put(fields.day[i], i == 0 ? "Today" : current.dailyDay[i]);
       format(fields.dayRange[i], "%.0f\xC2\xB0", current.dailyMax[i]);
@@ -1583,9 +1639,16 @@ void uiUpdateWeather(const WeatherData& current) {
 void uiUpdatePurifier(const PurifierData& data) {
   purifierData = data;
   if (!fields.purifierPm) return;
-  lv_obj_set_style_text_color(fields.purifierStatus, lv_color_hex(data.online ? green : muted), 0);
+  auto* power = fields.purifierStatus;
+  auto* powerLabel = lv_obj_get_child(power, 0);
+  const bool canSwitch = data.online && data.on >= 0 && !purifierPowerPending;
+  enabled(power, canSwitch);
+  color(power, canSwitch && data.on == 1 ? green : surface);
+  color(power, data.on == 1 ? 0x256B4C : raised, LV_STATE_PRESSED);
+  color(power, surface, LV_STATE_DISABLED);
+  textColor(powerLabel, canSwitch && data.on == 1 ? white : canSwitch ? text : muted);
   if (!data.online) {
-    put(fields.purifierStatus, !data.configured ? "Not configured" : data.sampled ? "Offline" : "Connecting...");
+    caption(power, !data.configured ? "Not configured" : data.sampled ? "Offline" : "Connecting...");
     put(fields.purifierPm, "--");
     put(fields.purifierTemp, "--");
     put(fields.purifierHumidity, "--");
@@ -1593,9 +1656,10 @@ void uiUpdatePurifier(const PurifierData& data) {
     return;
   }
   const char* modes[] = {"Auto", "Sleep", "Favorite", "Manual"};
-  if (data.on == 1 && data.mode >= 0 && data.mode < 4)
-    format(fields.purifierStatus, "On " LV_SYMBOL_BULLET " %s", modes[data.mode]);
-  else put(fields.purifierStatus, data.on == 1 ? "On" : data.on == 0 ? "Off" : "Online");
+  if (purifierPowerPending) caption(power, "Switching...");
+  else if (data.on == 1 && data.mode >= 0 && data.mode < 4)
+    format(powerLabel, LV_SYMBOL_POWER " On " LV_SYMBOL_BULLET " %s", modes[data.mode]);
+  else caption(power, data.on == 1 ? LV_SYMBOL_POWER " On" : data.on == 0 ? LV_SYMBOL_POWER " Off" : "Online");
   if (data.pm25 >= 0) format(fields.purifierPm, "%d", data.pm25);
   else put(fields.purifierPm, "--");
   if (isfinite(data.temperature)) format(fields.purifierTemp, "%.0f%s", data.temperature, Celsius);
@@ -1604,6 +1668,11 @@ void uiUpdatePurifier(const PurifierData& data) {
   else put(fields.purifierHumidity, "--");
   if (data.filter >= 0) format(fields.purifierFilter, "%d%%", data.filter);
   else put(fields.purifierFilter, "--");
+}
+
+void uiPurifierPowerDone() {
+  purifierPowerPending = false;
+  uiUpdatePurifier(purifierData);
 }
 void uiUpdateTimer() {
   if (active != Timer) return;
@@ -1631,7 +1700,7 @@ void updateDeviceState(int index, bool online, bool on) {
   color(device, surface, LV_STATE_DISABLED);
   auto* state = fields.lightStatus[index];
   put(state, online ? on ? "On" : "Off" : "Offline");
-  lv_obj_set_style_text_color(state, lv_color_hex(online && on ? tile ? 0x256B4C : white : muted), 0);
+  textColor(state, online && on ? tile ? 0x256B4C : white : muted);
 }
 
 }  // namespace
@@ -1697,12 +1766,10 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug) {
   snprintf(state, sizeof(state), "%s", *printer.phase ? printer.phase : printer.state);
   if (state[0] >= 'a' && state[0] <= 'z') state[0] -= 'a' - 'A';
   put(fields.printerState, fresh ? state : "Printer offline");
-  lv_obj_set_style_text_color(fields.printerState,
-                              lv_color_hex(fresh && printer.error ? danger : text), 0);
+  textColor(fields.printerState, fresh && printer.error ? danger : text);
   put(fields.file, hasJob ? printer.filename : "--");
   put(fields.printMessage, fresh ? printer.message : "");
-  lv_obj_set_style_text_color(fields.printMessage,
-                              lv_color_hex(fresh && printer.error ? danger : muted), 0);
+  textColor(fields.printMessage, fresh && printer.error ? danger : muted);
   const float progress = printer.progress >= 0 ? printer.progress : printer.fileProgress;
   const bool hasProgress = hasJob && progress >= 0 && isfinite(progress);
   if (hasProgress) format(fields.printProgress, "%.0f%%", constrain(progress, 0.0f, 1.0f) * 100);
@@ -1800,7 +1867,7 @@ void uiUpdateWork() {
       hidden(fields.medRow[i], i >= g_work.medCount);
       const auto& med = g_work.meds[i];
       format(fields.medTime[i], "%02d:%02d", med.hour, med.minute);
-      lv_obj_set_style_text_color(fields.medTime[i], lv_color_hex(med.taken ? 0x256B4C : text), 0);
+      textColor(fields.medTime[i], med.taken ? 0x256B4C : text);
       toggleState(fields.medToggle[i], med.enabled);
     }
   }

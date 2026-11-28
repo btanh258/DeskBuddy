@@ -10,6 +10,7 @@ enum class NetworkAction {
   BulbColour,
   SwitchPower,
   PlugPower,
+  PurifierPower,
   PrinterPause,
   PrinterResume,
   PrinterCancel,

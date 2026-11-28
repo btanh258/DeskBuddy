@@ -40,7 +40,8 @@ class Latency {
   uint32_t samples = 0, peak = 0, buckets[limitCount + 1] = {};
 };
 
-Latency uiTickTime, inputToFlush, commandWait, commandRun;
+Latency uiTickTime, inputToFlush, frameTime, commandWait, commandRun;
+uint32_t frames = 0, framePixelsTotal = 0, framePixelsMax = 0;
 uint64_t inputAt = 0;
 uint32_t uiReportAt = 0, netReportAt = 0;
 }  // namespace
@@ -54,6 +55,13 @@ void profileFlush() {
   const uint64_t elapsed = profileClock() - inputAt;
   if (elapsed <= 500000) inputToFlush.add(elapsed);
   inputAt = 0;
+}
+
+void profileFrame(uint32_t elapsedMs, uint32_t pixels) {
+  frameTime.add(elapsedMs * 1000);
+  ++frames;
+  framePixelsTotal += pixels;
+  if (pixels > framePixelsMax) framePixelsMax = pixels;
 }
 
 void profileCommand(uint32_t waitedMs, uint32_t elapsedUs) {
@@ -72,6 +80,13 @@ void profileUiReport() {
   uiReportAt = now;
   uiTickTime.print("ui_tick");
   inputToFlush.print("ui_event_to_flush");
+  frameTime.print("display_frame");
+  if (frames) {
+    Serial.printf("[perf] frame_pixels_avg=%lu frame_pixels_max=%lu\n",
+                  static_cast<unsigned long>(framePixelsTotal / frames),
+                  static_cast<unsigned long>(framePixelsMax));
+    frames = framePixelsTotal = framePixelsMax = 0;
+  }
   Serial.printf("[perf] heap_free=%u heap_min=%u heap_largest=%u ui_stack_free=%u\n",
                 static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_8BIT)),
                 static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT)),

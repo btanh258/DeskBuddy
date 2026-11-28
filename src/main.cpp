@@ -36,6 +36,8 @@ constexpr uint32_t InternetRetry = 30 * Second;
 constexpr uint32_t PrinterInterval = 5 * Second;
 constexpr uint32_t TuyaInterval = 3 * Second;
 constexpr uint32_t PurifierInterval = 15 * Second, PurifierRetry = 60 * Second;
+constexpr uint32_t PurifierConfirmDelay = 350;
+constexpr unsigned PurifierConfirmAttempts = 3;
 constexpr time_t ValidTime = 1700000000;
 constexpr char GithubFirmwareAsset[] = "firmware-config-v1-cyd.bin";
 
@@ -58,6 +60,7 @@ enum Change : uint32_t {
   PrinterAlert = 1 << 7,
   PrinterNotice = 1 << 8,
   PurifierChanged = 1 << 10,
+  PurifierCommandDone = 1 << 11,
 };
 
 struct Snapshot {
@@ -139,6 +142,7 @@ void paintNetwork() {
   xSemaphoreGive(snapshotLock);
   if (changes & WeatherChanged) uiUpdateWeather(view.weather);
   if (changes & PurifierChanged) uiUpdatePurifier(view.purifier);
+  if (changes & PurifierCommandDone) uiPurifierPowerDone();
   if (changes & (PrinterChanged | LightsChanged)) {
     g_printerCache = view.printer;
     uiUpdatePrinter(g_printerCache, view.plug);
@@ -530,6 +534,9 @@ class NetworkService {
   uint32_t polls[5] = {};
   uint32_t lastEnergyRefresh = 0;
   unsigned nextPoll = 0, nextTuya = 0;
+  uint32_t purifierConfirmAt = 0;
+  unsigned purifierConfirmLeft = 0;
+  bool purifierTargetOn = false;
   bool internetBusy = false, printerReadback = false;
   bool githubCheckPending = false, githubInstallPending = false;
   String githubCandidate;
@@ -597,7 +604,12 @@ class NetworkService {
     strlcpy(network.ip, "--", sizeof(network.ip));
     network.purifier.online = false;
     network.purifier.sampled = network.purifier.configured;
-    publish(WifiChanged | PrinterChanged | LightsChanged | PurifierChanged);
+    uint32_t changes = WifiChanged | PrinterChanged | LightsChanged | PurifierChanged;
+    if (purifierConfirmLeft) {
+      purifierConfirmLeft = 0;
+      changes |= PurifierCommandDone;
+    }
+    publish(changes);
     status("WiFi disconnected");
   }
 
@@ -832,6 +844,14 @@ class NetworkService {
     }
   }
 
+  PurifierData readPurifier() {
+    PurifierData sample;
+    sample.configured = sample.sampled = true;
+    strlcpy(sample.name, network.purifier.name, sizeof(sample.name));
+    sample.online = fetchPurifier(sample);
+    return sample;
+  }
+
   bool pollOne() {
     if (printerReadback) {
       printerReadback = false;
@@ -848,6 +868,19 @@ class NetworkService {
       }
     }
     const uint32_t now = millis();
+    if (purifierConfirmLeft && due(now, purifierConfirmAt)) {
+      const auto sample = readPurifier();
+      --purifierConfirmLeft;
+      const bool confirmed = sample.online && sample.on == static_cast<int>(purifierTargetOn);
+      if (confirmed || !purifierConfirmLeft) {
+        purifierConfirmLeft = 0;
+        network.purifier = sample;
+        polls[4] = millis() + (network.purifier.online ? PurifierInterval : PurifierRetry);
+        publish(PurifierChanged | PurifierCommandDone);
+        if (!confirmed) notify("Purifier power not confirmed");
+      } else purifierConfirmAt = millis() + PurifierConfirmDelay;
+      return true;
+    }
     const bool clockValid = time(nullptr) >= ValidTime;
     if (clockValid && !clockWasValid) polls[0] = polls[1] = now;
     clockWasValid = clockValid;
@@ -870,12 +903,8 @@ class NetworkService {
         pollLight(nextTuya);
         nextTuya = (nextTuya + 1) % 4;
       } else {
-        if (!network.purifier.configured) continue;
-        PurifierData sample;
-        sample.configured = sample.sampled = true;
-        strlcpy(sample.name, network.purifier.name, sizeof(sample.name));
-        sample.online = fetchPurifier(sample);
-        network.purifier = sample;
+        if (!network.purifier.configured || purifierConfirmLeft) continue;
+        network.purifier = readPurifier();
         publish(PurifierChanged);
       }
       nextPoll = (index + 1) % count;
@@ -898,6 +927,7 @@ class NetworkService {
     }
 #endif
     if (!online) {
+      if (command.action == Action::PurifierPower) publish(PurifierCommandDone);
       notify("WiFi offline");
       return;
     }
@@ -917,6 +947,22 @@ class NetworkService {
         light = command.a + 1;
         break;
       case Action::PlugPower: success = tuyaSetPlug(command.a != 0); light = 3; break;
+      case Action::PurifierPower:
+        if (!network.purifier.configured) {
+          publish(PurifierCommandDone);
+          notify("Purifier not configured");
+          return;
+        }
+        if (setPurifierPower(command.a != 0)) {
+          purifierTargetOn = command.a != 0;
+          purifierConfirmLeft = PurifierConfirmAttempts;
+          purifierConfirmAt = millis() + PurifierConfirmDelay;
+        } else {
+          polls[4] = millis() + PurifierConfirmDelay;
+          publish(PurifierCommandDone);
+          notify("Purifier did not accept the command");
+        }
+        return;
       case Action::PrinterPause:
         if (!validatePause(command)) {
           notify("Pause expired or print job changed");

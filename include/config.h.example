@@ -53,7 +53,7 @@
 #define TUYA_PLUG_IP "192.168.1.20"
 #define TUYA_PLUG_KEY "YOUR_PLUG_LOCAL_KEY_16"
 
-// ---- Xiaomi Smart Air Purifier 4 (optional, LAN read only) ----
+// ---- Xiaomi Smart Air Purifier 4 (optional, LAN status and power) ----
 #define PURIFIER_NAME "Purifier 4"
 #define PURIFIER_IP ""
 #define PURIFIER_TOKEN ""  // 32 hex digits. Keep this in config.h, outside Git.

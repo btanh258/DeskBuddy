@@ -44,6 +44,7 @@ struct PurifierData {
 };
 bool purifierConfigured();
 bool fetchPurifier(PurifierData& out);
+bool setPurifierPower(bool on);
 
 // ---------- Printer (Moonraker, LAN) ----------
 constexpr uint32_t PrinterFreshMs = 15000;
