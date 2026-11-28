@@ -1,54 +1,9 @@
-# Sim test — chay Wokwi headless tren cloud, lay log + anh man hinh tu dong.
-# Dung diagram-ci.json (ban sao cua diagram.json nhung KHONG co day loa):
-# wokwi-cli kiem tra so do chat hon VS Code — part board-esp32-2432s028r
-# khong co chan GPIO 26 nen day "esp:26" cua coi bi bao invalid-pin va
-# sim khong chay duoc (Sim test #17). Loa khong can cho test headless
-# (chi can log + anh man hinh) nen so do CI bo loa; sim tren VS Code
-# cua Bach van dung diagram.json goc, khong doi.
-# Moi lan push (hoac bam Run workflow tay) la chay lai: build env wokwi,
-# roi wokwi-cli chay firmware 180 giay, ghi serial ra sim-serial.log,
-# chup man hinh part "esp" luc 90 giay ra screenshot.png.
-# Vi sao 180s / anh luc 90s (doi tu 60s / 25s o Sim test #19):
-# sim tren server Wokwi chay cham hon thoi gian that — anh chup luc
-# 25s van dang o bai test man hinh (do + xanh la + xanh duong, dang
-# test thu 3, tuc sim-time moi ~5s) nen toc do chi ~0.2x; 60s wall
-# chi duoc ~12s sim, firmware moi toi "Time: demo time" thi het
-# gio, chua kip ve UI (0 flush). 180s wall ~36s sim la du.
-# Ket qua (pass/fail + 2 file artifact) doc duoc ngay tren trang Actions,
-# khong can ai gui log tay nua.
-#
-# Can 1 secret truoc khi chay lan dau (xem docs/RUNNER.md):
-#   WOKWI_CLI_TOKEN — token lay o https://wokwi.com/dashboard/ci
-#   Repo > Settings > Secrets and variables > Actions > New repository secret.
-#
-# Chay tren ubuntu-latest (cloud), KHONG can may Windows cua Bach bat:
-# Wokwi mo phong chay tren server cua Wokwi, khong phai tren may chay
-# workflow — may self-hosted chi can khi test tool Windows that
-# (Taskbar Widget, AutoClickTool...) can phan cung/driver that.
 name: Sim test
 on:
   push:
     branches: [main]
-    paths:
-      - "src/**"
-      - "include/**"
-      - "platformio.ini"
-      - "partitions.csv"
-      - "diagram.json"
-      - "wokwi.toml"
-      - "tools/**"
-      - ".github/workflows/sim-test.yml"
   pull_request:
-    paths:
-      - "src/**"
-      - "include/**"
-      - "platformio.ini"
-      - "partitions.csv"
-      - "diagram.json"
-      - "wokwi.toml"
-      - "tools/**"
   workflow_dispatch:
-
 jobs:
   sim:
     runs-on: ubuntu-latest
@@ -62,49 +17,34 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install platformio
-      # config.h la private; CI build bang template (placeholder).
-      - run: cp include/config.h.example include/config.h
-      - name: Build env wokwi
-        run: pio run -e desk-buddy-wokwi
-      - name: Install wokwi-cli
-        run: curl -L https://wokwi.com/ci/install.sh | sh
-      - name: Run sim 180s (headless)
+      - run: pio run -e desk-buddy-wokwi
+      - run: curl -fsSL https://wokwi.com/ci/install.sh | sh
+      - name: Render first frame
         env:
           WOKWI_CLI_TOKEN: ${{ secrets.WOKWI_CLI_TOKEN }}
-        # Khong dung --expect-text: neu sim thoat som khi thay text
-      # thi screenshot o giay 90 se khong kip chup. Cu chay tron
-      # 180s (timeout exit code 42 la binh thuong) roi ket luan
-      # o buoc Check log. "Setup done" = firmware chay toi vong
-      # loop; du >=10 dong "flush #" = LVGL ve xong 1 khung hinh.
-      # Sim tren server chay ~0.2x thoi gian that (xem header file)
-      # nen 60s cu khong du — 180s moi du cho boot + test do + UI.
         run: |
+          result=0
           wokwi-cli . \
             --diagram-file diagram-ci.json \
             --timeout 180000 \
             --serial-log-file sim-serial.log \
-            --screenshot-part esp \
+            --screenshot-part lcd \
             --screenshot-time 90000 \
-            --screenshot-file screenshot.png || true
-      - name: Check log
+            --screenshot-file screenshot.png || result=$?
+          [ "$result" -eq 0 ] || [ "$result" -eq 42 ] || exit "$result"
+          grep -Eq 'loop ms=[0-9]+ flush=[0-9]+ maxY=239' sim-serial.log
+          test "$(grep -c 'flush #' sim-serial.log)" -ge 20
+          test -s screenshot.png
+      - name: Exercise reminder dialogs
+        env:
+          WOKWI_CLI_TOKEN: ${{ secrets.WOKWI_CLI_TOKEN }}
+        run: wokwi-cli . --diagram-file diagram-ci.json --scenario tools/buttons.test.yaml --timeout 180000 --serial-log-file sim-dialog.log
+      - uses: actions/upload-artifact@v4
         if: always()
-        run: |
-          echo "--- last 80 lines of sim-serial.log ---"
-          tail -n 80 sim-serial.log || echo "(no sim-serial.log)"
-          echo "--- flush summary ---"
-          FLUSHES=$(grep -c "flush #" sim-serial.log 2>/dev/null || echo 0)
-          echo "flush count: $FLUSHES"
-          grep "flush #" sim-serial.log | tail -n 15 || true
-          # UI ve du 1 khung = >=10 flush (bo dem 24 dong: 10 flush;
-          # bo dem 12 dong tu v0.3.18: 20 flush). "uiTick done" khong
-          # con dung lam tin hieu nua vi v0.3.19 da bo dong log do.
-          if [ "$FLUSHES" -ge 10 ]; then echo "RESULT: UI drew OK ($FLUSHES flushes)"; else echo "RESULT: UI did not draw enough frames ($FLUSHES flushes, need >=10) — FAIL"; exit 1; fi
-      - name: Upload sim log + screenshot
-        if: always()
-        uses: actions/upload-artifact@v4
         with:
           name: sim-${{ github.sha }}
           path: |
             sim-serial.log
+            sim-dialog.log
             screenshot.png
           if-no-files-found: warn
