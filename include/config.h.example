@@ -40,7 +40,8 @@
 // The local key is the secret. NEVER put the real key in a public file.
 // DPS map (from the user's TinyTuya dump — names, not keys):
 //   Light Bedroom (bulb E27): DPS 20 switch, 21 mode white/colour,
-//     22 brightness 10-1000, 23 temp 0-1000, 24 colour HSV JSON, 26 countdown
+//     22 brightness 10-1000, 23 temp 0-1000, 24 colour hex hhhhssssvvvv
+//     (12 chars, NOT JSON), 26 countdown
 //   Switch Terrarium / Switch Fish Tank: DPS 1 switch, 9 countdown
 //   Plug Sparkx i7: DPS 1 switch, 17 kWh x1000, 18 mA, 19 W x10, 20 V x10
 #define TUYA_BULB_IP "192.168.1.11"

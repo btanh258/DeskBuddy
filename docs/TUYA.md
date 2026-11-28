@@ -29,7 +29,7 @@ protocol v3.4 / v3.5, AES-GCM với v3.5). Tất cả thiết bị của bạn �
 | Light Bedroom | Bóng E27 Smart-Bulb | 192.168.1.11 | 20 switch, 21 mode `white`/`colour`, 22 brightness 10–1000, 23 temp 0–1000, 24 colour hex `hhhhssssvvvv` (vd `000003e803e8` = h 0, s 1000, v 1000), 26 countdown |
 | Switch Terrarium | Công tắc s63 | 192.168.1.15 | 1 switch, 9 countdown |
 | Switch Fish Tank | Công tắc s63 | 192.168.1.17 | 1 switch, 9 countdown |
-| Plug Sparkx i7 | Ổ cắm UP203, có đo điện | 192.168.1.20 | 1 switch, 17 add_ele b?o ph?n ?i?n n?ng t?ng th?m, 18 cur_current = mA, 19 cur_power /10 = W, 20 cur_voltage /10 = V |
+| Plug Sparkx i7 | Ổ cắm UP203, có đo điện | 192.168.1.20 | 1 switch, 17 add_ele = phần điện năng tăng thêm, 18 cur_current = mA, 19 cur_power /10 = W, 20 cur_voltage /10 = V |
 
 Ghi chú từ snapshot thực tế: bóng đang ở mode `white`, brightness DPS 22 = 10
 (tức 1%); ổ cắm lúc đo: 96.5 W, 230.9 V, 1.023 A — khớp với máy in đang
