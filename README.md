@@ -1,8 +1,8 @@
 # DeskBuddy
 
-DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL dùng tiếng Anh và hiển thị ngang ở độ phân giải 320 × 240. Phiên bản mã nguồn hiện tại là **1.5.1**.
+DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL dùng tiếng Anh và hiển thị ngang ở độ phân giải 320 × 240. Phiên bản mã nguồn hiện tại là **1.5.2**.
 
-![Sáu màn hình DeskBuddy 1.5.1 với dữ liệu mẫu](docs/preview.png)
+![Sáu màn hình DeskBuddy 1.5.0 với dữ liệu mẫu](docs/preview.png)
 
 ## Sáu màn hình
 
@@ -54,7 +54,7 @@ Trong VS Code, chạy **Wokwi: Start Simulator**. Có thể bấm chạm hoặc 
 
 - Đưa lên mã nguồn, `include/config.h.example`, `.gitignore`, tài liệu, ảnh xem trước, sơ đồ Wokwi và workflow trong `.github/workflows/`. Kiểm tra danh sách file đã stage trước khi commit. Giữ `include/config.h`, `.pio/`, binary build cục bộ và dữ liệu thiết bị riêng ngoài Git.
 - Workflow **Build** biên dịch cả CYD và Wokwi khi push hoặc mở pull request. Workflow **Sim test** tự chạy khi push lên `main` hoặc mở pull request và cần `WOKWI_CLI_TOKEN` trong **GitHub Actions Secrets**.
-- Để phát hành bản **1.5.1**, dùng tag `v1.5.1` khớp với `include/version.h`. Workflow **Release** build từ cấu hình mẫu và đính kèm hai tệp CYD cho Web OTA và GitHub OTA.
+- Để phát hành bản **1.5.2**, dùng tag `v1.5.2` khớp với `include/version.h`. Workflow **Release** build từ cấu hình mẫu và đính kèm `firmware-config-v1-cyd.bin` cho GitHub OTA và Web OTA.
 
 [Chi tiết GitHub Actions](docs/RUNNER.md)
 

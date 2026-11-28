@@ -24,6 +24,8 @@ Bản build cục bộ đọc `include/config.h` cho IP, khóa Tuya, máy in và
 
 Bản ZIP dùng cấu hình mẫu. Build lại trên máy cá nhân để sử dụng khóa riêng. Firmware được build từ cấu hình riêng cũng chứa các khóa ấy.
 
+Trong Wokwi, **Settings → Check update** chỉ hiện thông báo. Kiểm tra và cài bản GitHub thực hiện trên CYD để xác minh được kết nối TLS trong môi trường phần cứng.
+
 ## Kiểm tra tự động
 
 Với Wokwi CLI đã thiết lập `WOKWI_CLI_TOKEN`, chạy `wokwi-cli . --scenario tools/buttons.test.yaml --timeout 180000`. Kịch bản kiểm tra đổi trang, trạng thái mở và đóng của từng hộp thoại, thời điểm bắt đầu và hoàn tất nhắc nghỉ mắt, cùng hành vi Snooze khi đang đếm giờ vận động. Tín hiệu đọc từ log do UI phát sau khi thực hiện thao tác. [Tài liệu kịch bản Wokwi](https://docs.wokwi.com/wokwi-ci/automation-scenarios)

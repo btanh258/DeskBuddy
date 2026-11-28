@@ -876,6 +876,12 @@ class NetworkService {
       openPortal();
       return;
     }
+#ifdef DESKBUDDY_WOKWI
+    if (command.action == Action::GithubCheckUpdate || command.action == Action::GithubInstallUpdate) {
+      status("GitHub OTA is available on CYD");
+      return;
+    }
+#endif
     if (!online) {
       notify("WiFi offline");
       return;
