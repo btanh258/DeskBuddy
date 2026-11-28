@@ -20,11 +20,8 @@ jobs:
       - run: pio run -e desk-buddy-cyd
       - name: Prepare release assets
         run: |
-          cp .pio/build/desk-buddy-cyd/firmware.bin firmware.bin
-          cp firmware.bin firmware-config-v1-cyd.bin
+          cp .pio/build/desk-buddy-cyd/firmware.bin firmware-config-v1-cyd.bin
       - uses: softprops/action-gh-release@v2
         with:
-          files: |
-            firmware.bin
-            firmware-config-v1-cyd.bin
+          files: firmware-config-v1-cyd.bin
           generate_release_notes: true
