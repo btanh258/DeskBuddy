@@ -12,6 +12,4 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install platformio
-      # config.h is private; CI builds with the template (placeholders).
-      - run: cp include/config.h.example include/config.h
-      - run: pio run
+      - run: pio run -e desk-buddy-cyd -e desk-buddy-wokwi
