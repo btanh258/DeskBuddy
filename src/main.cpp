@@ -1,341 +1,1133 @@
-// Desk Buddy v0.3.21 — main: WiFi, NTP, polling schedule, local + GitHub OTA.
-// Hardware: JC2432W328C, ESP32-WROOM-32, 2.8" 240x320 ST7789, CST816 touch.
-#if !__has_include("config.h")
-#error "Copy include/config.h.example to include/config.h and fill in your values (see README)."
-#endif
 #include <Arduino.h>
-#include <WiFi.h>
-#include <WiFiManager.h>
-#include <WebServer.h>
-#include <Update.h>
-#include <HTTPClient.h>
-#include <WiFiClientSecure.h>
-#include <ESPmDNS.h>
-#include <Preferences.h>
 #include <ArduinoJson.h>
+#include <ESPmDNS.h>
+#include <HTTPClient.h>
+#include <Preferences.h>
+#include <Update.h>
+#include <WebServer.h>
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <WiFiManager.h>
+#include <esp_system.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
+#include <sys/time.h>
 #include <time.h>
-#include "config.h"
+#include <utility>
+#include "deskbuddy_config.h"
 #include "data.h"
+#include "runtime.h"
+#include "profile.h"
+#ifdef DESKBUDDY_WOKWI
+#include "sim_buttons.h"
+#endif
 #include "ui.h"
+#include "version.h"
 
 PrinterData g_printerCache;
-static WeatherData g_weather;
-static BulbState g_bulb;
-static SwitchState g_sw[2];
-static PlugState g_plug;
-static WebServer server(80);
-static Preferences prefs;
-static String g_prevPrintState = "";
-static unsigned long lastClock = 0, lastWeather = 0, lastPrinter = 0,
-                     lastTuya = 0, lastAlarmSave = 0;
-static int tuyaPollIdx = 0;
 
-// ---------- Local web OTA: http://<ip>/  and  http://<ip>/update ----------
-static void webSetup() {
-  server.on("/", HTTP_GET, []() {
-    String h = "<h1>DeskBuddy " + String(FW_VERSION) + "</h1><p>IP " +
-      WiFi.localIP().toString() + "</p><p><a href='/update'>Firmware update</a></p>";
-    server.send(200, "text/html", h);
-  });
-  server.on("/update", HTTP_GET, []() {
-    server.send(200, "text/html",
-      "<form method='POST' action='/update' enctype='multipart/form-data'>"
-      "<input type='file' name='firmware'><input type='submit' value='Update'></form>");
-  });
-  server.on("/update", HTTP_POST, []() {
-    server.send(200, "text/plain", Update.hasError() ? "Update FAILED" : "Update OK - rebooting");
-    delay(500); ESP.restart();
-  }, []() {
-    HTTPUpload& up = server.upload();
-    if (up.status == UPLOAD_FILE_START) Update.begin(UPDATE_SIZE_UNKNOWN);
-    else if (up.status == UPLOAD_FILE_WRITE) Update.write(up.buf, up.currentSize);
-    else if (up.status == UPLOAD_FILE_END) Update.end(true);
-  });
-  server.begin();
+namespace {
+constexpr uint32_t Second = 1000;
+constexpr uint32_t WeatherInterval = 15 * 60 * Second;
+constexpr uint32_t AirInterval = 30 * 60 * Second;
+constexpr uint32_t InternetRetry = 30 * Second;
+constexpr uint32_t PrinterInterval = 5 * Second;
+constexpr uint32_t TuyaInterval = 3 * Second;
+constexpr time_t ValidTime = 1700000000;
+
+struct Command {
+  NetworkAction action;
+  int a, b, c;
+  uint32_t queuedAt;
+  uint32_t printerSession = 0;
+};
+
+enum Change : uint32_t {
+  WeatherChanged = 1 << 0,
+  PrinterChanged = 1 << 1,
+  LightsChanged = 1 << 2,
+  WifiChanged = 1 << 3,
+  StatusChanged = 1 << 4,
+  ToastChanged = 1 << 5,
+  PrintCompleted = 1 << 6,
+  PrinterAlert = 1 << 7,
+  PrinterNotice = 1 << 8,
+};
+
+struct Snapshot {
+  uint32_t changes = 0;
+  WeatherData weather;
+  PrinterData printer;
+  BulbState bulb;
+  SwitchState switches[2];
+  PlugState plug;
+  char ssid[33] = "Offline";
+  char ip[16] = "--";
+  char status[80] = "";
+  char toast[80] = "";
+  char printerAlert[96] = "";
+  char printerNotice[96] = "";
+  char completedFilename[72] = "";
+};
+
+QueueHandle_t commands = nullptr;
+QueueHandle_t internetRequests = nullptr, internetResults = nullptr;
+enum class InternetPoll : uint8_t { Weather, AirQuality };
+struct InternetResult {
+  InternetPoll kind;
+  bool success;
+  WeatherData data;
+};
+
+void internetLoop(void*) {
+  InternetPoll kind;
+  for (;;) {
+    xQueueReceive(internetRequests, &kind, portMAX_DELAY);
+    InternetResult result{kind, false, {}};
+#ifdef DESKBUDDY_PROFILE
+    const auto started = profileClock();
+#endif
+    result.success = kind == InternetPoll::Weather ? fetchWeather(result.data) : fetchAirQuality(result.data);
+#ifdef DESKBUDDY_PROFILE
+    profileNetworkPoll(kind == InternetPoll::Weather ? "weather" : "aqi", profileClock() - started);
+    profileInternetReport();
+#endif
+    xQueueSend(internetResults, &result, portMAX_DELAY);
+  }
+}
+SemaphoreHandle_t snapshotLock = nullptr;
+// Only the network task mutates network; only the UI loop reads mailbox copies.
+Snapshot network;
+Snapshot mailbox;
+
+void publish(uint32_t changes) {
+  xSemaphoreTake(snapshotLock, portMAX_DELAY);
+  const uint32_t pending = mailbox.changes;
+  mailbox = network;
+  mailbox.changes = pending | changes;
+  xSemaphoreGive(snapshotLock);
 }
 
-// ---------- GitHub OTA ----------
-// Checks api.github.com for the latest release tag; if newer than
-// FW_VERSION, downloads firmware.bin from that release and flashes it.
-// Release workflow (.github/workflows/release.yml) uploads firmware.bin.
-void otaCheckGithub() {
-  if (String(GITHUB_OWNER).isEmpty() || String(GITHUB_REPO).isEmpty()) {
-    uiSetStatus("GitHub OTA: set GITHUB_OWNER/REPO in config.h"); return;
+void status(const char* message) {
+  strlcpy(network.status, message, sizeof(network.status));
+  publish(StatusChanged);
+}
+
+void notify(const char* message) {
+  strlcpy(network.toast, message, sizeof(network.toast));
+  publish(ToastChanged);
+}
+
+void paintNetwork() {
+  static Snapshot view;
+  static char pendingError[96], pendingCompletion[72], pendingNotice[96];
+
+  if (xSemaphoreTake(snapshotLock, 0) != pdTRUE) return;
+  const uint32_t changes = mailbox.changes;
+  if (changes) {
+    view = mailbox;
+    mailbox.changes = 0;
   }
-  uiSetStatus("GitHub OTA: checking...");
-  WiFiClientSecure client; client.setInsecure();
+  xSemaphoreGive(snapshotLock);
+  if (changes & WeatherChanged) uiUpdateWeather(view.weather);
+  if (changes & (PrinterChanged | LightsChanged)) {
+    g_printerCache = view.printer;
+    uiUpdatePrinter(g_printerCache, view.plug);
+  }
+  if (changes & LightsChanged) uiUpdateLights(view.bulb, view.switches, view.plug);
+  if (changes & WifiChanged) uiSetWifi(view.ssid, view.ip);
+  if (changes & StatusChanged) uiSetStatus(view.status);
+  if (changes & ToastChanged) uiShowToast(view.toast);
+  if (changes & PrinterAlert) strlcpy(pendingError, view.printerAlert, sizeof(pendingError));
+  if (changes & PrintCompleted) strlcpy(pendingCompletion, view.completedFilename, sizeof(pendingCompletion));
+  if (changes & PrinterNotice) strlcpy(pendingNotice, view.printerNotice, sizeof(pendingNotice));
+
+  if (*pendingError && uiShowReminder(7, -1, "Printer error", pendingError)) {
+    pendingError[0] = 0;
+  } else if (!*pendingError && *pendingCompletion &&
+             uiShowReminder(PrintCompleteReminder, -1, "Print complete", pendingCompletion)) {
+    pendingCompletion[0] = 0;
+  }
+  if (!uiModalBusy() && *pendingNotice) {
+    uiShowToast(pendingNotice);
+    pendingNotice[0] = 0;
+  }
+}
+
+bool due(uint32_t now, uint32_t deadline) {
+  return static_cast<int32_t>(now - deadline) >= 0;
+}
+
+class WebUpdate {
+ public:
+  void begin() {
+    server.on("/", HTTP_GET, [this] {
+      server.send(200, "text/html",
+          "<!doctype html><meta charset=utf-8><h1>DeskBuddy " DESKBUDDY_VERSION "</h1>"
+          "<p><a href=/update>Firmware update</a></p>");
+    });
+    server.on("/update", HTTP_GET, [this] {
+      if (!unlocked()) {
+        server.send(403, "text/plain", "Enable Web update from the DeskBuddy Settings screen.");
+        return;
+      }
+      if (!authorized()) {
+        server.requestAuthentication(BASIC_AUTH, "DeskBuddy update");
+        return;
+      }
+      server.sendHeader("Cache-Control", "no-store");
+      server.sendHeader("X-Frame-Options", "DENY");
+      server.sendHeader("Referrer-Policy", "no-referrer");
+      server.send(200, "text/html",
+          String("<!doctype html><meta charset=utf-8><h1>DeskBuddy firmware update</h1>"
+            "<form method=post action='/update?token=") + token +
+          "' enctype=multipart/form-data><input type=file name=firmware accept=.bin required>"
+          "<button>Install firmware</button></form>");
+    });
+    server.on("/update", HTTP_POST, [this] { finish(); }, [this] { receive(); });
+  }
+
+  void listen() {
+    server.begin();
+  }
+
+  void stop() {
+    windowOpen = false;
+    server.stop();
+  }
+
+  void open() {
+    snprintf(code, sizeof(code), "%08lu", static_cast<unsigned long>(esp_random() % 100000000));
+    snprintf(token, sizeof(token), "%08lx%08lx",
+             static_cast<unsigned long>(esp_random()), static_cast<unsigned long>(esp_random()));
+    deadline = millis() + 5 * 60 * Second;
+    windowOpen = true;
+    char message[80];
+    snprintf(message, sizeof(message), "Web update code: %s (5 min)", code);
+    // Status line only: the code already shows on the Settings page,
+    // so no toast popup for it.
+    status(message);
+  }
+
+  void process() {
+    server.handleClient();
+    // The web server parses a multipart request synchronously. If parsing
+    // exited without invoking its POST handler, discard the incomplete image.
+    if (writing) {
+      Update.abort();
+      writing = false;
+      status("Web update interrupted");
+    }
+    sawFile = false;
+    complete = false;
+    if (windowOpen && !unlocked()) {
+      windowOpen = false;
+      status("Web update window expired");
+    }
+  }
+
+ private:
+  WebServer server{80};
+  uint32_t deadline = 0;
+  bool windowOpen = false;
+  bool sawFile = false, writing = false, complete = false;
+  char code[9] = "";
+  char token[17] = "";
+
+  bool unlocked() const {
+    return windowOpen && !due(millis(), deadline);
+  }
+
+  bool authorized() {
+    return unlocked() && server.authenticate("deskbuddy", code);
+  }
+
+  bool validPost() {
+    return authorized() && server.arg("token") == token;
+  }
+
+  void receive() {
+    HTTPUpload& upload = server.upload();
+    switch (upload.status) {
+      case UPLOAD_FILE_START:
+        if (sawFile || upload.name != "firmware" || !validPost()) {
+          if (writing) Update.abort();
+          writing = complete = false;
+          return;
+        }
+        sawFile = true;
+        writing = Update.begin(UPDATE_SIZE_UNKNOWN);
+        if (writing) status("Receiving firmware...");
+        break;
+      case UPLOAD_FILE_WRITE:
+        if (writing && Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
+          Update.abort();
+          writing = false;
+        }
+        break;
+      case UPLOAD_FILE_END:
+        if (writing && upload.totalSize > 0) complete = true;
+        break;
+      case UPLOAD_FILE_ABORTED:
+        if (writing) Update.abort();
+        writing = complete = false;
+        break;
+    }
+  }
+
+  void finish() {
+    if (!validPost()) {
+      server.send(403, "text/plain", "Open the update page and enter the current authorization code.");
+      return;
+    }
+    const bool installed = complete && writing && Update.end(true);
+    if (!installed && writing) Update.abort();
+    writing = false;
+    if (!installed) {
+      status("Web update failed");
+      server.send(400, "text/plain", "Firmware rejected. DeskBuddy is still running.");
+      return;
+    }
+    windowOpen = false;
+    status("Update installed. Rebooting...");
+    server.send(200, "text/plain", "Firmware installed. DeskBuddy is rebooting.");
+    delay(500);
+    ESP.restart();
+  }
+};
+
+struct ReleaseVersion {
+  uint32_t part[3] = {};
+
+  bool parse(const char* version) {
+    if (*version == 'v') ++version;
+    for (int i = 0; i < 3; ++i) {
+      if (*version < '0' || *version > '9') return false;
+      uint32_t value = 0;
+      do {
+        if (value > 99999) return false;
+        value = value * 10 + (*version++ - '0');
+      } while (*version >= '0' && *version <= '9');
+      part[i] = value;
+      if (i < 2 && *version++ != '.') return false;
+    }
+    return *version == '\0';
+  }
+
+  bool newerThan(const ReleaseVersion& other) const {
+    for (int i = 0; i < 3; ++i) {
+      if (part[i] != other.part[i]) return part[i] > other.part[i];
+    }
+    return false;
+  }
+};
+
+int githubGet(WiFiClientSecure& client, HTTPClient& http, const String& url) {
+  if (!url.startsWith("https://")) return 0;
+  client.useBuiltinCACertBundle();
+  client.setHandshakeTimeout(10);
+  http.useHTTP10(true);
+  http.setConnectTimeout(4000);
+  http.setTimeout(8000);
+  http.setUserAgent("DeskBuddy/" DESKBUDDY_VERSION);
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  http.setRedirectLimit(4);
+  return http.begin(client, url) ? http.GET() : 0;
+}
+
+String githubAsset() {
+  WiFiClientSecure client;
   HTTPClient http;
-  String api = String("https://api.github.com/repos/") + GITHUB_OWNER + "/" + GITHUB_REPO + "/releases/latest";
-  if (!http.begin(client, api)) { uiSetStatus("GitHub OTA: begin failed"); return; }
-  http.setTimeout(10000);
-  http.addHeader("User-Agent", "DeskBuddy-ESP32");
-  int code = http.GET();
-  if (code != 200) { uiSetStatus(String("GitHub OTA: API ") + code); http.end(); return; }
-  String payload = http.getString(); http.end();
-  JsonDocument doc;
-  if (deserializeJson(doc, payload)) { uiSetStatus("GitHub OTA: bad JSON"); return; }
-  String tag = String((const char*)(doc["tag_name"] | ""));
-  String ver = tag; if (ver.startsWith("v")) ver.remove(0, 1);
-  uiSetStatus(String("Latest: ") + tag + "  (this: " + FW_VERSION + ")");
-  if (ver.isEmpty() || ver == String(FW_VERSION)) return;  // up to date
-  String url = String("https://github.com/") + GITHUB_OWNER + "/" + GITHUB_REPO +
-               "/releases/latest/download/firmware.bin";
-  uiSetStatus(String("Downloading ") + tag + " ...");
-  WiFiClientSecure dl; dl.setInsecure();
-  HTTPClient h2;
-  if (!h2.begin(dl, url)) { uiSetStatus("GitHub OTA: download begin failed"); return; }
-  h2.setTimeout(15000);
-  int dc = h2.GET();
-  if (dc != 200) { uiSetStatus(String("GitHub OTA: download ") + dc); h2.end(); return; }
-  int total = h2.getSize();
-  if (!Update.begin(total > 0 ? total : UPDATE_SIZE_UNKNOWN)) { uiSetStatus("OTA: Update.begin failed"); h2.end(); return; }
-  WiFiClient* s = h2.getStreamPtr();
-  uint8_t buf[1024]; int written = 0;
-  while (h2.connected() && (total <= 0 || written < total)) {
-    size_t avail = s->available();
-    if (!avail) { delay(10); continue; }
-    int n = s->readBytes(buf, min(avail, sizeof(buf)));
-    if (n <= 0) break;
-    if (Update.write(buf, n) != n) break;
-    written += n;
+  String api = String("https://api.github.com/repos/") + GITHUB_OWNER + "/" +
+               GITHUB_REPO + "/releases/latest";
+  const int responseCode = githubGet(client, http, api);
+  if (responseCode != HTTP_CODE_OK) {
+    status(responseCode == HTTP_CODE_NOT_FOUND ? "No public GitHub release" : "GitHub release unavailable");
+    return {};
   }
-  h2.end();
-  if (!Update.end(true)) { uiSetStatus("OTA: Update.end failed"); return; }
-  uiSetStatus("OTA done - rebooting");
-  beepAlarm(); delay(500); ESP.restart();
+  JsonDocument filter;
+  filter["tag_name"] = true;
+  filter["assets"][0]["name"] = true;
+  filter["assets"][0]["browser_download_url"] = true;
+  JsonDocument response;
+  if (deserializeJson(response, http.getStream(), DeserializationOption::Filter(filter))) {
+    status("GitHub release unreadable");
+    return {};
+  }
+  ReleaseVersion latest, current;
+  if (!latest.parse(response["tag_name"] | "") || !current.parse(DESKBUDDY_VERSION)) {
+    status("Unsupported release version");
+    return {};
+  }
+  if (!latest.newerThan(current)) {
+    status("Firmware is up to date");
+    return {};
+  }
+  for (JsonObjectConst asset : response["assets"].as<JsonArrayConst>()) {
+    if (strcmp(asset["name"] | "", "firmware.bin") == 0) {
+      return String(asset["browser_download_url"] | "");
+    }
+  }
+  status("Release has no firmware.bin");
+  return {};
 }
 
-static void loadAlarms() {
-  prefs.begin("deskbuddy", false);
-  for (int i = 0; i < 2; i++) {
-    char k[16];
-    snprintf(k, sizeof(k), "al%dh", i); g_timer.alarms[i].hour = prefs.getInt(k, i == 0 ? 7 : 22);
-    snprintf(k, sizeof(k), "al%dm", i); g_timer.alarms[i].minute = prefs.getInt(k, 0);
-    snprintf(k, sizeof(k), "al%den", i); g_timer.alarms[i].enabled = prefs.getBool(k, false);
-    snprintf(g_timer.alarms[i].label, sizeof(g_timer.alarms[i].label), "Alarm %d", i + 1);
+void githubUpdate() {
+  if (!*GITHUB_OWNER || !*GITHUB_REPO) {
+    status("GitHub updates are not configured");
+    return;
+  }
+  if (time(nullptr) < ValidTime) {
+    status("Wait for network time to sync");
+    return;
+  }
+  status("Checking GitHub releases...");
+  const String asset = githubAsset();
+  if (!asset.length()) return;
+
+  status("Downloading firmware...");
+  WiFiClientSecure client;
+  HTTPClient http;
+  if (githubGet(client, http, asset) != HTTP_CODE_OK) {
+    status("Firmware download failed");
+    return;
+  }
+  const int length = http.getSize();
+  if (length <= 0 || !Update.begin(length)) {
+    status("Firmware size rejected");
+    return;
+  }
+  auto& stream = http.getStream();
+  uint8_t buffer[1024];
+  int remaining = length;
+  const uint32_t deadline = millis() + 3 * 60 * Second;
+  uint32_t idleDeadline = millis() + 10 * Second;
+  while (remaining && !due(millis(), deadline) && !due(millis(), idleDeadline)) {
+    const int available = stream.available();
+    if (!available) {
+      if (!stream.connected()) break;
+      delay(10);
+      continue;
+    }
+    const int limit = min(remaining, min(available, static_cast<int>(sizeof(buffer))));
+    const int count = stream.read(buffer, limit);
+    if (count <= 0 || Update.write(buffer, count) != static_cast<size_t>(count)) break;
+    remaining -= count;
+    idleDeadline = millis() + 10 * Second;
+    delay(1);
+  }
+  if (remaining || !Update.end()) {
+    Update.abort();
+    status("Firmware download incomplete or invalid");
+    return;
+  }
+  status("Update installed. Rebooting...");
+  delay(500);
+  ESP.restart();
+}
+class NetworkService {
+ public:
+  void run() {
+    web.begin();
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(true);
+    tuyaBegin();
+    dailyEnergyBegin();
+#ifdef DESKBUDDY_WOKWI
+    WiFi.begin("Wokwi-GUEST", "");
+    // The network clock is shared with the hardware build.
+#else
+    manager.setDebugOutput(false);
+    manager.setConfigPortalBlocking(false);
+    manager.setConfigPortalTimeout(180);
+    manager.setConnectTimeout(8);
+    manager.setSaveConnectTimeout(8);
+    manager.setEnableConfigPortal(false);
+    if (!manager.autoConnect("DeskBuddy-Setup")) {
+      if (*WIFI_SSID && strcmp(WIFI_SSID, "YOUR_WIFI_SSID") != 0) {
+        WiFi.begin(WIFI_SSID, WIFI_PASS);
+        fallbackPending = true;
+        fallbackDeadline = millis() + 8 * Second;
+      } else {
+        openPortal();
+      }
+    }
+#endif
+    for (;;) {
+      maintainConnection();
+      const uint32_t now = millis();
+      if (now - lastEnergyRefresh >= Second) {
+        lastEnergyRefresh = now;
+        if (dailyEnergyRefresh(network.plug)) publish(LightsChanged);
+      }
+      collectInternet();
+      Command command;
+      if (xQueueReceive(commands, &command, 0) == pdTRUE) {
+#ifdef DESKBUDDY_PROFILE
+        const auto started = profileClock();
+        const uint32_t waited = millis() - command.queuedAt;
+#endif
+        handle(command);
+#ifdef DESKBUDDY_PROFILE
+        profileCommand(waited, profileClock() - started);
+#endif
+      } else if (online && !portalActive()) {
+        if (githubPending && !internetBusy) {
+          githubPending = false;
+          githubUpdate();
+        } else {
+          web.process();
+          if (!uxQueueMessagesWaiting(commands) && !pollOne() &&
+              !uxQueueMessagesWaiting(commands)) servicePrinterExtras();
+        }
+      }
+#ifdef DESKBUDDY_PROFILE
+      profileNetworkReport();
+#endif
+      delay(10);
+    }
+  }
+
+ private:
+  WebUpdate web;
+  bool online = false, observedPrint = false;
+  bool lastPrinterError = false;
+  char lastPrinterMessage[sizeof(network.printer.message)] = "";
+  bool timeStarted = false, clockWasValid = false, mdns = false;
+  uint32_t polls[4] = {};
+  uint32_t lastEnergyRefresh = 0;
+  unsigned nextPoll = 0, nextTuya = 0;
+  bool internetBusy = false, githubPending = false, printerReadback = false;
+  uint8_t lightReadbacks = 0;
+  PrinterFile printerFile;
+  PrinterJobId printerJob;
+  uint32_t printerGeneration = 0, nextHistory = 0, nextMetadata = 0;
+  PrinterMetadataStep metadataStep = PrinterMetadataStep::Lookup;
+  float metadataGrams = -1, metadataTime = -1;
+  int metadataLayers = -1;
+#ifndef DESKBUDDY_WOKWI
+  WiFiManager manager;
+  bool fallbackPending = false;
+  uint32_t fallbackDeadline = 0;
+#endif
+
+  bool portalActive() {
+#ifdef DESKBUDDY_WOKWI
+    return false;
+#else
+    return manager.getConfigPortalActive();
+#endif
+  }
+
+  void openPortal() {
+#ifdef DESKBUDDY_WOKWI
+    notify("Wokwi uses Wokwi-GUEST");
+#else
+    if (portalActive()) return;
+    fallbackPending = false;
+    disconnect();
+    manager.startConfigPortal("DeskBuddy-Setup");
+    if (portalActive()) {
+      strlcpy(network.ssid, "DeskBuddy-Setup", sizeof(network.ssid));
+      strlcpy(network.ip, "192.168.4.1", sizeof(network.ip));
+      publish(WifiChanged);
+      status("Connect to DeskBuddy-Setup to configure WiFi");
+    } else {
+      status("WiFi setup could not start");
+    }
+#endif
+  }
+
+  void disconnect() {
+    if (!online) return;
+    online = false;
+    githubPending = printerReadback = false;
+    lightReadbacks = 0;
+    web.stop();
+    if (mdns) {
+      MDNS.end();
+      mdns = false;
+    }
+    network.printer.ok = false;
+    network.bulb.ok = network.switches[0].ok = network.switches[1].ok = network.plug.ok = false;
+    dailyEnergySample(network.plug);
+    strlcpy(network.ssid, "Offline", sizeof(network.ssid));
+    strlcpy(network.ip, "--", sizeof(network.ip));
+    publish(WifiChanged | PrinterChanged | LightsChanged);
+    status("WiFi disconnected");
+  }
+
+  void connect() {
+    online = true;
+    const uint32_t now = millis();
+    for (auto& deadline : polls) deadline = now;
+    strlcpy(network.ssid, WiFi.SSID().c_str(), sizeof(network.ssid));
+    strlcpy(network.ip, WiFi.localIP().toString().c_str(), sizeof(network.ip));
+    publish(WifiChanged);
+    web.listen();
+    mdns = MDNS.begin("deskbuddy");
+    if (mdns) MDNS.addService("http", "tcp", 80);
+    if (!timeStarted) {
+      configTzTime(TZ_INFO, NTP_SERVER);
+      timeStarted = true;
+    }
+    status("Connected");
+  }
+
+  void maintainConnection() {
+#ifndef DESKBUDDY_WOKWI
+    if (portalActive()) {
+      manager.process();
+      if (portalActive()) return;
+      if (WiFi.status() != WL_CONNECTED) {
+        strlcpy(network.ssid, "Offline", sizeof(network.ssid));
+        strlcpy(network.ip, "--", sizeof(network.ip));
+        publish(WifiChanged);
+        status("WiFi setup ended. Open Settings to retry.");
+        WiFi.reconnect();
+      }
+    }
+    if (fallbackPending) {
+      if (WiFi.status() == WL_CONNECTED) {
+        fallbackPending = false;
+      } else if (due(millis(), fallbackDeadline)) {
+        openPortal();
+        return;
+      }
+    }
+#endif
+    if (WiFi.status() == WL_CONNECTED && !online) connect();
+    else if (WiFi.status() != WL_CONNECTED && online) disconnect();
+  }
+
+  void applyCachedMetadata(PrinterData& data) const {
+    data.modelGrams = metadataGrams;
+    data.estTime = metadataTime;
+    if (data.totalLayer <= 0) data.totalLayer = metadataLayers;
+  }
+
+  void resetPrinterJob() {
+    printerJob = {};
+    metadataGrams = metadataTime = -1;
+    metadataLayers = -1;
+    metadataStep = PrinterMetadataStep::Lookup;
+    nextHistory = nextMetadata = millis();
+  }
+
+  void acceptPrinter(PrinterData& current, PrinterFile&& file) {
+    uint32_t changes = PrinterChanged;
+    if (observedPrint && strcmp(current.state, "complete") == 0) {
+      strlcpy(network.completedFilename, strcmp(current.filename, "--") != 0
+                 ? current.filename : "Print complete", sizeof(network.completedFilename));
+      changes |= PrintCompleted;
+    }
+    observedPrint = current.jobActive;
+    if (current.jobActive && file.path.length()) {
+      const auto& previous = network.printer;
+      if (!previous.session || file.path != printerFile.path || file.size != printerFile.size ||
+          (file.eventTime >= 0 && printerFile.eventTime >= 0 && file.eventTime < printerFile.eventTime) ||
+          current.totalDuration + 1.0f < previous.totalDuration) {
+        resetPrinterJob();
+        if (++printerGeneration == 0) ++printerGeneration;
+      }
+      current.session = printerGeneration;
+      current.cancelReady = *printerJob.id;
+      applyCachedMetadata(current);
+    } else {
+      resetPrinterJob();
+    }
+    printerFile = std::move(file);
+
+    const bool messageChanged = strcmp(lastPrinterMessage, current.message) != 0;
+    if (current.error && (messageChanged || !lastPrinterError)) {
+      strlcpy(network.printerAlert, *current.message ? current.message : "Error",
+              sizeof(network.printerAlert));
+      changes |= PrinterAlert;
+    } else if (!current.error && *current.message && (messageChanged || lastPrinterError)) {
+      snprintf(network.printerNotice, sizeof(network.printerNotice), "Printer: %.85s", current.message);
+      changes |= PrinterNotice;
+    }
+    strlcpy(lastPrinterMessage, current.message, sizeof(lastPrinterMessage));
+    lastPrinterError = current.error;
+    network.printer = current;
+    publish(changes);
+  }
+
+  bool pollPrinter() {
+    PrinterData current;
+    PrinterFile file;
+#ifdef DESKBUDDY_PROFILE
+    const auto started = profileClock();
+#endif
+    const bool success = fetchPrinter(current, file);
+#ifdef DESKBUDDY_PROFILE
+    profileNetworkPoll("printer_poll", profileClock() - started);
+#endif
+    if (success) {
+      acceptPrinter(current, std::move(file));
+      return true;
+    }
+    if (network.printer.ok) {
+      network.printer = {};
+      printerFile = {};
+      resetPrinterJob();
+      publish(PrinterChanged);
+    }
+    return false;
+  }
+
+  void servicePrinterExtras() {
+    auto& data = network.printer;
+    const uint32_t now = millis();
+    if (!data.session || now - data.updatedMs > PrinterFreshMs) return;
+    if (!*printerJob.id && due(now, nextHistory)) {
+      if (fetchActiveJobId(printerFile.path, printerJob)) {
+        data.cancelReady = true;
+        publish(PrinterChanged);
+      }
+      nextHistory = millis() + 30 * Second;
+      return;
+    }
+    const bool incomplete = metadataGrams < 0 || metadataTime <= 0 || data.totalLayer <= 0;
+    if (!incomplete || !due(now, nextMetadata)) return;
+    fetchPrinterMetadata(printerFile.path, data, metadataStep);
+    metadataGrams = data.modelGrams;
+    metadataTime = data.estTime;
+    metadataLayers = data.totalLayer;
+    if (metadataStep == PrinterMetadataStep::Lookup) {
+      metadataStep = PrinterMetadataStep::Tail;
+      nextMetadata = millis();
+    } else {
+      metadataStep = PrinterMetadataStep::Lookup;
+      nextMetadata = millis() + 60 * Second;
+    }
+    publish(PrinterChanged);
+  }
+
+  bool sessionCurrent(uint32_t session) const {
+    return session && network.printer.session == session && network.printer.jobActive &&
+           millis() - network.printer.updatedMs <= PrinterFreshMs;
+  }
+
+  bool validatePause(const Command& command) {
+    if (millis() - command.queuedAt >= 5000 || !sessionCurrent(command.printerSession)) return false;
+    return pollPrinter() && sessionCurrent(command.printerSession) &&
+           strcmp(network.printer.state, "paused") != 0 && millis() - command.queuedAt < 5000;
+  }
+
+  bool validateCancel(const Command& command) {
+    if (millis() - command.queuedAt >= 5000 || !sessionCurrent(command.printerSession) ||
+        !network.printer.cancelReady) return false;
+    if (!pollPrinter() || !sessionCurrent(command.printerSession) || !network.printer.cancelReady) return false;
+    PrinterJobId live;
+    if (millis() - command.queuedAt < 5000 &&
+        fetchActiveJobId(printerFile.path, live) &&
+        strcmp(live.id, printerJob.id) == 0 && live.start == printerJob.start &&
+        millis() - command.queuedAt < 5000) return true;
+
+    resetPrinterJob();
+    if (++printerGeneration == 0) ++printerGeneration;
+    network.printer.session = printerGeneration;
+    network.printer.cancelReady = false;
+    publish(PrinterChanged);
+    return false;
+  }
+
+  void collectInternet() {
+    if (!internetBusy) return;
+    InternetResult result;
+    if (xQueueReceive(internetResults, &result, 0) != pdTRUE) return;
+    internetBusy = false;
+    auto& cached = network.weather;
+    const bool forecast = result.kind == InternetPoll::Weather;
+    if (!online) return;
+    if (!result.success) {
+      polls[forecast ? 0 : 1] = millis() + InternetRetry;
+      return;
+    }
+    if (forecast) {
+      result.data.aqi = cached.aqi;
+      result.data.aqiUpdatedMs = cached.aqiUpdatedMs;
+      result.data.pm25 = cached.pm25;
+      strlcpy(result.data.aqiText, cached.aqiText, sizeof(result.data.aqiText));
+      cached = result.data;
+    } else {
+      cached.aqi = result.data.aqi;
+      cached.aqiUpdatedMs = result.data.aqiUpdatedMs;
+      cached.pm25 = result.data.pm25;
+      strlcpy(cached.aqiText, result.data.aqiText, sizeof(cached.aqiText));
+    }
+    publish(WeatherChanged);
+  }
+
+  template<typename State, typename Read>
+  void readLight(State& state, Read&& read) {
+    auto next = state;
+    next.ok = read(next);
+    if (!next.ok && !state.ok) return;
+    state = next;
+    publish(LightsChanged);
+  }
+
+  void pollLight(unsigned device) {
+    switch (device) {
+      case 0: readLight(network.bulb, tuyaGetBulb); break;
+      case 1: readLight(network.switches[0], [](SwitchState& s) { return tuyaGetSwitch(0, s); }); break;
+      case 2: readLight(network.switches[1], [](SwitchState& s) { return tuyaGetSwitch(1, s); }); break;
+      case 3: {
+        PlugState next;
+        tuyaGetPlug(next);
+        dailyEnergySample(next);
+        if (next.ok || network.plug.ok || next.todayKwh != network.plug.todayKwh) {
+          network.plug = next;
+          publish(LightsChanged);
+        }
+        break;
+      }
+    }
+  }
+
+  bool pollOne() {
+    if (printerReadback) {
+      printerReadback = false;
+      pollPrinter();
+      polls[2] = millis() + PrinterInterval;
+      return true;
+    }
+    if (lightReadbacks) {
+      for (unsigned device = 0; device < 4; ++device) {
+        if (!(lightReadbacks & (1U << device))) continue;
+        lightReadbacks &= ~(1U << device);
+        pollLight(device);
+        return true;
+      }
+    }
+    const uint32_t now = millis();
+    const bool clockValid = time(nullptr) >= ValidTime;
+    if (clockValid && !clockWasValid) polls[0] = polls[1] = now;
+    clockWasValid = clockValid;
+    const uint32_t intervals[] = {WeatherInterval, AirInterval, PrinterInterval, TuyaInterval};
+    for (unsigned offset = 0; offset < 4; ++offset) {
+      const unsigned index = (nextPoll + offset) % 4;
+      if (!due(now, polls[index])) continue;
+#ifndef DESKBUDDY_WOKWI
+      if (index < 2 && !clockValid) continue;
+#endif
+      if (index < 2) {
+        if (internetBusy || githubPending || !internetRequests) continue;
+        const auto request = index == 0 ? InternetPoll::Weather : InternetPoll::AirQuality;
+        if (xQueueSend(internetRequests, &request, 0) != pdTRUE) continue;
+        internetBusy = true;
+      } else if (index == 2) {
+        pollPrinter();
+      } else {
+        pollLight(nextTuya);
+        nextTuya = (nextTuya + 1) % 4;
+      }
+      nextPoll = (index + 1) % 4;
+      polls[index] = millis() + intervals[index];
+      return true;
+    }
+    return false;
+  }
+
+  void handle(const Command& command) {
+    using Action = NetworkAction;
+    if (command.action == Action::WifiSetup) {
+      openPortal();
+      return;
+    }
+    if (!online) {
+      notify("WiFi offline");
+      return;
+    }
+
+    bool success = false;
+    int light = -1;
+    bool printer = false;
+    switch (command.action) {
+      case Action::BulbPower: success = tuyaSetBulb(command.a != 0); light = 0; break;
+      case Action::BulbBrightness: success = tuyaSetBulbBright(command.a); light = 0; break;
+      case Action::BulbTemperature: success = tuyaSetBulbTemp(command.a); light = 0; break;
+      case Action::BulbWhite: success = tuyaSetBulbWhite(command.a); light = 0; break;
+      case Action::BulbColour: success = tuyaSetBulbColour(command.a, command.b, command.c); light = 0; break;
+      case Action::SwitchPower:
+        if (command.a < 0 || command.a > 1) return;
+        success = tuyaSetSwitch(command.a, command.b != 0);
+        light = command.a + 1;
+        break;
+      case Action::PlugPower: success = tuyaSetPlug(command.a != 0); light = 3; break;
+      case Action::PrinterPause:
+        if (!validatePause(command)) {
+          notify("Pause expired or print job changed");
+          return;
+        }
+        success = printerPost("/printer/print/pause");
+        printer = true;
+        break;
+      case Action::PrinterResume: success = printerPost("/printer/print/resume"); printer = true; break;
+      case Action::PrinterCancel:
+        if (!validateCancel(command)) {
+          notify("Cancel expired or print job changed");
+          return;
+        }
+        success = printerPost("/printer/print/cancel");
+        printer = true;
+        break;
+      case Action::GithubUpdate: githubPending = true; return;
+      case Action::EnableWebUpdate: web.open(); return;
+      case Action::WifiSetup: return;
+    }
+    if (printer && !success) {
+      notify("Printer did not accept the command");
+    } else {
+      notify(success ? "Command sent" : "Device did not accept the command");
+    }
+    if (light >= 0) lightReadbacks |= 1U << light;
+    if (printer) printerReadback = true;
+  }
+};
+
+void networkLoop(void*) {
+  static NetworkService services;
+  services.run();
+}
+}  // namespace
+
+bool networkRequest(NetworkAction action, int a, int b, int c) {
+  if (action == NetworkAction::PrinterPause || action == NetworkAction::PrinterCancel) return false;
+  const Command command{action, a, b, c, millis()};
+  return commands && xQueueSend(commands, &command, 0) == pdTRUE;
+}
+bool networkRequestForPrint(NetworkAction action, uint32_t session) {
+  if (action != NetworkAction::PrinterPause && action != NetworkAction::PrinterCancel) return false;
+  const Command command{action, 0, 0, 0, millis(), session};
+  return session && commands && xQueueSend(commands, &command, 0) == pdTRUE;
+}
+
+namespace {
+class LocalPreferences {
+ public:
+  void load() {
+    ready = state.begin("deskbuddy", false);
+    if (!ready) return;
+    uiLoadAwakeSeconds(state.getInt("display_awake", 0));
+    awakeSeconds = uiAwakeSeconds();
+
+    for (int i = 0; i < 2; ++i) {
+      auto& alarm = g_timer.alarms[i];
+      alarm.hour = constrain(state.getInt(key("al", i, "h"), i == 0 ? 7 : 22), 0, 23);
+      alarm.minute = constrain(state.getInt(key("al", i, "m"), 0), 0, 59);
+      alarm.enabled = state.getBool(key("al", i, "en"), false);
+      snprintf(alarm.label, sizeof(alarm.label), "Alarm %d", i + 1);
+      alarms[i] = alarm;
+    }
+
+    g_work.running = state.getBool("wk_run", false);
+    g_work.paused = g_work.running && state.getBool("wk_pause", false);
+    g_work.sitSec = max<int32_t>(0, state.getInt("wk_sit", 0));
+    g_work.sinceWater = max<int32_t>(0, state.getInt("wk_sw", 0));
+    g_work.sinceMove = max<int32_t>(0, state.getInt("wk_sm", 0));
+    g_work.sinceEye = max<int32_t>(0, state.getInt("wk_se", 0));
+    g_work.waterGlasses = max<int32_t>(0, state.getInt("wk_wtr", 0));
+    g_work.waterYday = state.getInt("wk_wyd", -1);
+    g_work.medCount = constrain(state.getInt("wk_medn", 2), 1, WORK_MED_MAX);
+    for (int i = 0; i < WORK_MED_MAX; ++i) {
+      auto& dose = g_work.meds[i];
+      dose.hour = constrain(state.getInt(key("md", i, "h"), (8 + i * 6) % 24), 0, 23);
+      dose.minute = constrain(state.getInt(key("md", i, "m"), 0), 0, 59);
+      dose.enabled = state.getBool(key("md", i, "e"), i < 2);
+      dose.firedYday = state.getInt(key("md", i, "f"), -1);
+      dose.taken = state.getBool(key("md", i, "t"), false);
+      dose.snoozeUntil = state.getLong64(key("md", i, "s"), 0);
+    }
+    work = g_work;
+  }
+
+  void save(uint32_t now) {
+    if (!ready) return;
+    saveInt("display_awake", uiAwakeSeconds(), awakeSeconds);
+    for (int i = 0; i < 2; ++i) {
+      const auto& alarm = g_timer.alarms[i];
+      auto& saved = alarms[i];
+      saveInt(key("al", i, "h"), alarm.hour, saved.hour);
+      saveInt(key("al", i, "m"), alarm.minute, saved.minute);
+      saveBool(key("al", i, "en"), alarm.enabled, saved.enabled);
+    }
+
+    const bool sessionChanged = work.running != g_work.running || work.paused != g_work.paused;
+    if (sessionChanged || now - lastWorkSave >= 30 * Second) {
+      lastWorkSave = now;
+      saveLong("wk_sit", g_work.sitSec, work.sitSec);
+      saveLong("wk_sw", g_work.sinceWater, work.sinceWater);
+      saveLong("wk_sm", g_work.sinceMove, work.sinceMove);
+      saveLong("wk_se", g_work.sinceEye, work.sinceEye);
+    }
+    saveBool("wk_run", g_work.running, work.running);
+    saveBool("wk_pause", g_work.paused, work.paused);
+    saveInt("wk_wtr", g_work.waterGlasses, work.waterGlasses);
+    saveInt("wk_wyd", g_work.waterYday, work.waterYday);
+    saveInt("wk_medn", g_work.medCount, work.medCount);
+    for (int i = 0; i < WORK_MED_MAX; ++i) {
+      const auto& dose = g_work.meds[i];
+      auto& saved = work.meds[i];
+      saveInt(key("md", i, "h"), dose.hour, saved.hour);
+      saveInt(key("md", i, "m"), dose.minute, saved.minute);
+      saveBool(key("md", i, "e"), dose.enabled, saved.enabled);
+      saveInt(key("md", i, "f"), dose.firedYday, saved.firedYday);
+      saveBool(key("md", i, "t"), dose.taken, saved.taken);
+      if (dose.snoozeUntil != saved.snoozeUntil &&
+          state.putLong64(key("md", i, "s"), dose.snoozeUntil)) {
+        saved.snoozeUntil = dose.snoozeUntil;
+      }
+    }
+  }
+
+ private:
+  Preferences state;
+  bool ready = false;
+  char keyBuffer[12];
+  int awakeSeconds = 0;
+  TimerMgr::Alarm alarms[2];
+  WorkMgr work;
+  uint32_t lastWorkSave = 0;
+
+  const char* key(const char* prefix, int slot, const char* field) {
+    snprintf(keyBuffer, sizeof(keyBuffer), "%s%d%s", prefix, slot, field);
+    return keyBuffer;
+  }
+
+  void saveInt(const char* name, int value, int& saved) {
+    if (value != saved && state.putInt(name, value)) saved = value;
+  }
+
+  void saveLong(const char* name, long value, long& saved) {
+    if (value != saved && state.putInt(name, value)) saved = value;
+  }
+
+  void saveBool(const char* name, bool value, bool& saved) {
+    if (value != saved && state.putBool(name, value)) saved = value;
+  }
+};
+
+LocalPreferences preferences;
+uint32_t lastSecond = 0;
+uint8_t pendingAlarms = 0;
+
+void updateReminders() {
+  int slot;
+  while (alarmDueNow(slot)) pendingAlarms |= 1 << slot;
+  if (pendingAlarms && !uiModalBusy()) {
+    const int alarm = pendingAlarms & 1 ? 0 : 1;
+    char label[24], timeStr[8];
+    snprintf(label, sizeof(label), "Alarm %d", alarm + 1);
+    snprintf(timeStr, sizeof(timeStr), "%02d:%02d",
+             g_timer.alarms[alarm].hour, g_timer.alarms[alarm].minute);
+    if (uiShowReminder(6, alarm, label, timeStr)) pendingAlarms &= ~(1 << alarm);
+  }
+  switch (workTick1s(uiModalBusy())) {
+    case 1:
+      uiShowReminder(1, -1, "Drink water", "1 glass - 250 ml");
+      break;
+    case 2:
+      uiShowReminder(2, -1, "Move break", "Walk 5 min - stand up, stretch");
+      break;
+    case 3:
+      uiShowReminder(3, -1, "Rest eyes", "Look far away for 20 seconds");
+      break;
+    case 4: {
+      const int i = g_work.medEventSlot;
+      if (i < 0 || i >= WORK_MED_MAX) break;
+      char label[40];
+      snprintf(label, sizeof(label), "Dose %d - %02d:%02d",
+               i + 1, g_work.meds[i].hour, g_work.meds[i].minute);
+      uiShowReminder(4, i, "Take medicine", label);
+      break;
+    }
   }
 }
-static void saveAlarms() {
-  for (int i = 0; i < 2; i++) {
-    char k[16];
-    snprintf(k, sizeof(k), "al%dh", i); prefs.putInt(k, g_timer.alarms[i].hour);
-    snprintf(k, sizeof(k), "al%dm", i); prefs.putInt(k, g_timer.alarms[i].minute);
-    snprintf(k, sizeof(k), "al%den", i); prefs.putBool(k, g_timer.alarms[i].enabled);
-  }
-}
-static void loadWork() {
-  g_work.running = prefs.getBool("wk_run", false);
-  g_work.paused = prefs.getBool("wk_pause", false);
-  g_work.sitSec = prefs.getInt("wk_sit", 0);
-  g_work.sinceWater = prefs.getInt("wk_sw", 0);
-  g_work.sinceMove = prefs.getInt("wk_sm", 0);
-  g_work.sinceEye = prefs.getInt("wk_se", 0);
-  g_work.waterGlasses = prefs.getInt("wk_wtr", 0);
-  g_work.waterYday = prefs.getInt("wk_wyd", -1);
-  g_work.medCount = constrain(prefs.getInt("wk_medn", 2), 1, WORK_MED_MAX);
-  for (int i = 0; i < WORK_MED_MAX; i++) {
-    char k[16];
-    snprintf(k, sizeof(k), "md%dh", i); g_work.meds[i].hour = prefs.getInt(k, 8 + i * 6);
-    snprintf(k, sizeof(k), "md%dm", i); g_work.meds[i].minute = prefs.getInt(k, 0);
-    snprintf(k, sizeof(k), "md%de", i); g_work.meds[i].enabled = prefs.getBool(k, i < 2);
-    snprintf(k, sizeof(k), "md%df", i); g_work.meds[i].firedYday = prefs.getInt(k, -1);
-    snprintf(k, sizeof(k), "md%dt", i); g_work.meds[i].taken = prefs.getBool(k, false);
-  }
-  // A reboot must not resume a session mid-snooze with stale counters.
-  g_work.snoozeWaterAt = g_work.snoozeMoveAt = -1;
-  g_work.snoozeMedUntil = 0; g_work.medEventSlot = -1;
-}
-static void saveWork() {
-  prefs.putBool("wk_run", g_work.running);
-  prefs.putBool("wk_pause", g_work.paused);
-  prefs.putInt("wk_sit", (int)g_work.sitSec);
-  prefs.putInt("wk_sw", (int)g_work.sinceWater);
-  prefs.putInt("wk_sm", (int)g_work.sinceMove);
-  prefs.putInt("wk_se", (int)g_work.sinceEye);
-  prefs.putInt("wk_wtr", g_work.waterGlasses);
-  prefs.putInt("wk_wyd", g_work.waterYday);
-  prefs.putInt("wk_medn", g_work.medCount);
-  for (int i = 0; i < WORK_MED_MAX; i++) {
-    char k[16];
-    snprintf(k, sizeof(k), "md%dh", i); prefs.putInt(k, g_work.meds[i].hour);
-    snprintf(k, sizeof(k), "md%dm", i); prefs.putInt(k, g_work.meds[i].minute);
-    snprintf(k, sizeof(k), "md%de", i); prefs.putBool(k, g_work.meds[i].enabled);
-    snprintf(k, sizeof(k), "md%df", i); prefs.putInt(k, g_work.meds[i].firedYday);
-    snprintf(k, sizeof(k), "md%dt", i); prefs.putBool(k, g_work.meds[i].taken);
-  }
-}
+}  // namespace
 
 void setup() {
   Serial.begin(115200);
-  delay(100);
-  Serial.println();
-  Serial.println("DeskBuddy v" FW_VERSION " starting...");
+  Serial.println("DeskBuddy " DESKBUDDY_VERSION);
+  setenv("TZ", TZ_INFO, 1);
+  tzset();
+  preferences.load();
   soundBegin();
-  loadAlarms();
-  loadWork();
   uiBegin();
-  Serial.println("UI ready");
+#ifdef DESKBUDDY_WOKWI
+  simButtonsBegin();
+#endif
   uiSetStatus("Connecting WiFi...");
+  uiUpdateClock();
+  uiUpdateTimer();
+  uiUpdateWork();
+  uiTick();
+  beepTouch();
 
-#ifdef DESKBUDDY_WOKWI
-  // Wokwi simulator: the virtual WiFi gateway is the open AP "Wokwi-GUEST".
-  // (WiFiManager's captive portal can't be opened inside the simulator.)
-  uiSetStatus("Connecting WiFi (Wokwi-GUEST)...");
-  WiFi.begin("Wokwi-GUEST", "");
-  for (int i = 0; i < 40 && WiFi.status() != WL_CONNECTED; i++) delay(500);
-  if (WiFi.status() != WL_CONNECTED) uiSetStatus("Wokwi WiFi failed");
-#else
-  WiFiManager wm;
-  wm.setConfigPortalTimeout(180);
-  wm.setTitle("DeskBuddy-Setup");
-  if (!wm.autoConnect("DeskBuddy-Setup")) {
-    uiSetStatus("WiFi setup failed - rebooting");
-    delay(2000); ESP.restart();
+  snapshotLock = xSemaphoreCreateMutex();
+  commands = xQueueCreate(8, sizeof(Command));
+  internetRequests = xQueueCreate(1, sizeof(InternetPoll));
+  internetResults = xQueueCreate(1, sizeof(InternetResult));
+  if (!internetRequests || !internetResults ||
+      xTaskCreatePinnedToCore(internetLoop, "deskbuddy-http", 8192, nullptr, 1,
+                             nullptr, 0) != pdPASS) {
+    if (internetRequests) vQueueDelete(internetRequests);
+    if (internetResults) vQueueDelete(internetResults);
+    internetRequests = internetResults = nullptr;
+    Serial.println("Weather service unavailable");
   }
-#endif
-  uiSetWifi(WiFi.SSID().c_str(), WiFi.localIP().toString().c_str());
-  Serial.print("WiFi: "); Serial.print(WiFi.SSID());
-  Serial.print("  IP "); Serial.println(WiFi.localIP());
-  MDNS.begin("deskbuddy");
-  configTime(0, 0, NTP_SERVER);
-  setenv("TZ", TZ_INFO, 1); tzset();
-  // Wait briefly for NTP so clock + Tuya timestamps are right
-#ifdef DESKBUDDY_WOKWI
-  // Wokwi's gateway blocks NTP (UDP 123): after a short wait, fall back
-  // to a fixed demo time so the clock tile shows something sensible.
-  for (int i = 0; i < 4; i++) { if (time(nullptr) > 1700000000) break; delay(500); }
-  if (time(nullptr) < 1700000000) {
-    struct timeval tv = { .tv_sec = 1795755600, .tv_usec = 0 };  // 2026-11-27 12:00 +07
-    settimeofday(&tv, nullptr);
-    Serial.println("Time: demo time (NTP blocked in sim)");
-  } else Serial.println("Time: NTP ok");
-#else
-  for (int i = 0; i < 10; i++) { if (time(nullptr) > 1700000000) break; delay(500); }
-  Serial.print("Time: "); Serial.println(time(nullptr) > 1700000000 ? "NTP ok" : "NTP timeout");
-#endif
-  tuyaBegin();
-  webSetup();
-  uiSetStatus("Ready - swipe for Timer / Lights / Printer");
-  // First fetches happen in loop() (lastWeather==0 triggers weather
-  // immediately, printer at 5 s) — NOT here. fetchWeather/fetchPrinter
-  // block up to ~21 s on a slow network, and lv_timer_handler only
-  // runs in loop(), so fetching in setup() left the screen black
-  // until the fetches finished. Drawing the UI first, then fetching,
-  // is the fix (Gemini review §5.5, v0.3.20).
-  Serial.println("Setup done — entering loop");
-  beep(880, 120);  // v0.3.14: power-on chirp — confirms the speaker works
+  if (!snapshotLock || !commands ||
+      xTaskCreatePinnedToCore(networkLoop, "deskbuddy-net", 10240, nullptr, 1,
+                             nullptr, 0) != pdPASS) {
+    commands = nullptr;
+    uiSetStatus("Network service could not start");
+  }
 }
 
 void loop() {
-  unsigned long now = millis();
 #ifdef DESKBUDDY_WOKWI
-  // Sim diagnostics (v0.3.3, throttled in v0.3.20): a short heartbeat
-  // proving loop() is alive — millis, LVGL tick, flush count, deepest
-  // row flushed, and how many invalid areas LVGL still owes (inv_p).
-  // It used to print every iteration (~7 ms) and flooded the log, so
-  // now it prints once every 5 s. If it stops advancing, loop() is
-  // stuck (in uiTick or in a blocking network call); if it advances
-  // but flush/maxY never grow, LVGL is not rendering.
-  static unsigned long lastBeat = 0;
-  if (now - lastBeat >= 5000) {
-    lastBeat = now;
-    lv_disp_t* d0 = lv_disp_get_default();
-    Serial.print("loop ms="); Serial.print(now);
-    Serial.print(" tick="); Serial.print(lv_tick_get());
-    Serial.print(" flush="); Serial.print(uiFlushCount());
-    Serial.print(" maxY="); Serial.print(uiFlushMaxY());
-    Serial.print(" inv_p="); Serial.print(d0 ? (int)d0->inv_p : -1);
-    if (d0 && d0->inv_p > 0) {
-      Serial.print(" inv0=("); Serial.print(d0->inv_areas[0].x1);
-      Serial.print(","); Serial.print(d0->inv_areas[0].y1);
-      Serial.print(")-("); Serial.print(d0->inv_areas[0].x2);
-      Serial.print(","); Serial.print(d0->inv_areas[0].y2);
-      Serial.print(")");
-    }
-    Serial.println();
-  }
+  simButtonsTick();
+#endif
+#ifdef DESKBUDDY_PROFILE
+  const auto uiStarted = profileClock();
 #endif
   uiTick();
-#ifdef DESKBUDDY_WOKWI
-  // Simulator diagnostics: how many LVGL flushes happened — 0 means
-  // LVGL never drew, >0 means it drew and the display path is the
-  // suspect. Printed at 3 s and 10 s so it is visible even in a log
-  // copied soon after boot.
-  static bool flushReported3 = false, flushReported10 = false;
-  if (!flushReported3 && now > 3000) {
-    flushReported3 = true;
-    Serial.print("LVGL flush count @3s: "); Serial.println(uiFlushCount());
-  }
-  if (!flushReported10 && now > 10000) {
-    flushReported10 = true;
-    Serial.print("LVGL flush count @10s: "); Serial.println(uiFlushCount());
-  }
-  // Sim only: if LVGL still hasn't flushed down to the bottom of the
-  // screen (max y2 < 200 means only the top strip ever rendered),
-  // re-invalidate the whole screen once a second (max 5 times) to
-  // force a fresh full-screen render. Stops as soon as a flush
-  // reaches the bottom rows.
-  static unsigned long lastForce = 0;
-  static int forceTries = 0;
-  if (uiFlushMaxY() < 200 && forceTries < 5 && now - lastForce >= 1000) {
-    lastForce = now;
-    forceTries++;
-    Serial.print("WOKWI force redraw #"); Serial.println(forceTries);
-    uiForceRedraw();
-  }
+#ifdef DESKBUDDY_PROFILE
+  profileUiTick(profileClock() - uiStarted);
+  profileUiReport();
 #endif
-  server.handleClient();
+  soundTick();
+  if (snapshotLock) paintNetwork();
+  const uint32_t now = millis();
   g_timer.tick(now);
 
-  if (now - lastClock >= 1000) {
-    lastClock = now;
+  if (g_timer.cdDone) {
+    // Keep cdDone until the dialog is actually up, so a countdown that
+    // finishes while another dialog is showing is not lost.
+    if (uiShowReminder(5, -1, "Countdown done", "Time is up")) g_timer.cdDone = false;
+  }
+  if (now - lastSecond >= Second) {
+    lastSecond = now;
+    updateReminders();
     uiUpdateClock();
     uiUpdateTimer();
-#ifdef DESKBUDDY_WOKWI
-    uiTouchDebugLog();  // v0.3.14: raw touch x/y/z, 1 line/s (sim only)
-#endif
-    int slot = -1;
-    if (alarmDueNow(slot)) { beepAlarm(); uiShowToast("Alarm!"); }
-    if (g_timer.cdDone) { g_timer.cdDone = false; beepAlarm(); uiShowToast("Countdown done"); }
-    // Work + medication reminders (see docs/WORK.md for the intervals)
-    int wev = workTick1s(uiReminderShowing());
-    if (wev == 1) { beepAlarm(); uiShowReminder(1, -1, "Drink water", "1 glass - 250 ml"); }
-    else if (wev == 2) { beepAlarm(); uiShowReminder(2, -1, "Move break", "Walk 5 min - stand up, stretch"); }
-    else if (wev == 3) { uiShowToast("Rest eyes: look far 20s"); }
-    else if (wev == 4) {
-      int s = g_work.medEventSlot;
-      char t[48]; snprintf(t, sizeof(t), "Dose %d - %02d:%02d", s + 1,
-                           g_work.meds[s].hour, g_work.meds[s].minute);
-      beepMed(); uiShowReminder(4, s, "Take medicine", t);
-    }
     uiUpdateWork();
+    preferences.save(now);
   }
-  if (now - lastWeather >= 15UL * 60 * 1000 || lastWeather == 0) {
-    lastWeather = now;
-    if (fetchWeather(g_weather)) uiUpdateWeather(g_weather);
+#ifdef DESKBUDDY_WOKWI
+  static uint32_t lastReport = 0;
+  if (now - lastReport >= 5 * Second) {
+    lastReport = now;
+    Serial.printf("loop ms=%lu flush=%lu maxY=%lu\n",
+                  static_cast<unsigned long>(now),
+                  static_cast<unsigned long>(uiFlushCount()),
+                  static_cast<unsigned long>(uiFlushMaxY()));
+    uiTouchDebugLog();
   }
-  if (now - lastPrinter >= 5000) {
-    lastPrinter = now;
-    if (fetchPrinter(g_printerCache)) {
-      // Print finished: was printing, now complete -> chime
-      if (g_prevPrintState == "printing" && String(g_printerCache.state) == "complete") {
-        beepAlarm(); uiShowToast("Print complete");
-      }
-      g_prevPrintState = g_printerCache.state;
-      uiUpdatePrinter(g_printerCache, g_plug);
-    }
-  }
-  // Tuya: one device per poll, round-robin, every 3 s — a full handshake
-  // takes ~1 s, so polling all four at once would freeze the UI.
-  if (now - lastTuya >= 3000) {
-    lastTuya = now;
-    switch (tuyaPollIdx) {
-      case 0: if (tuyaGetBulb(g_bulb)) uiUpdateLights(g_bulb, g_sw, g_plug); break;
-      case 1: if (tuyaGetSwitch(0, g_sw[0])) uiUpdateLights(g_bulb, g_sw, g_plug); break;
-      case 2: if (tuyaGetSwitch(1, g_sw[1])) uiUpdateLights(g_bulb, g_sw, g_plug); break;
-      case 3: if (tuyaGetPlug(g_plug)) { uiUpdateLights(g_bulb, g_sw, g_plug); uiUpdatePrinter(g_printerCache, g_plug); } break;
-    }
-    tuyaPollIdx = (tuyaPollIdx + 1) % 4;
-  }
-  if (now - lastAlarmSave >= 30000) { lastAlarmSave = now; saveAlarms(); saveWork(); }
+#endif
+  delay(5);
 }

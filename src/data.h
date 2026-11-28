@@ -1,23 +1,25 @@
 // Desk Buddy — shared data models: weather, printer, Tuya, timer, sound.
-// No secrets here; values come from include/config.h (private, gitignored).
+// Device configuration is kept in the private configuration header.
 #pragma once
 #include <Arduino.h>
-#include <WiFiClient.h>
-#include <HTTPClient.h>
+#include <time.h>
 
 // ---------- Weather (Open-Meteo, no key) ----------
+constexpr uint32_t WeatherFreshMs = 45 * 60 * 1000;
+constexpr uint32_t AirQualityFreshMs = 90 * 60 * 1000;
 struct WeatherData {
   bool ok = false;
   float temp = 0, feels = 0, humidity = 0, precipProb = 0, wind = 0;
   int code = 0;
   char cond[28] = "--";
   char location[32] = "Tan Phu, Dong Nai";
-  // Next 8 hours, starting at the current hour
+  // Next 24 hours in eight 3-hour bins, starting at the current hour.
   float hourlyTemp[8] = {0};
   int hourlyHour[8] = {0};
   int hourlyCode[8] = {0};
-  float hourlyPrecipMm[8] = {0};  // rain, mm per hour (toggle on Home)
+  float hourlyPrecipMm[8] = {0};  // total precipitation, mm per 3-hour bin
   // Air quality (Open-Meteo air-quality API, no key): -1 = not available
+  uint32_t aqiUpdatedMs = 0;
   int aqi = -1;                    // US AQI
   float pm25 = 0;
   char aqiText[24] = "--";
@@ -32,19 +34,19 @@ struct WeatherData {
 const char* wmoText(int code);
 const char* wmoIcon(int code);  // short ASCII glyph, LVGL-safe (no emoji font)
 bool fetchWeather(WeatherData &out);
+bool fetchAirQuality(WeatherData &out);
 
 // ---------- Printer (Moonraker, LAN) ----------
-// Expanded query (one GET, all objects that exist on SPARKX i7):
-//   print_stats, virtual_sdcard, display_status, gcode_move, toolhead,
-//   extruder, heater_bed, fan, motion_report, idle_timeout
-// Fields that a given file/config does not provide stay at their
-// "unknown" sentinel and the UI shows "--" instead of a wrong number.
-// print_stats.info.total_layer / current_layer are null in the user's
-// sample (Support_Google...gcode) — UI must tolerate null.
+constexpr uint32_t PrinterFreshMs = 15000;
 struct PrinterData {
+  uint32_t session = 0;  // local generation; zero means no identified active job
+  bool cancelReady = false;
   bool ok = false;
   bool klippyReady = false;
-  char state[16] = "unknown";      // printing | paused | complete | cancelled | standby
+  bool jobActive = false;
+  bool error = false;
+  char state[24] = "unknown";
+  char phase[24] = "";
   char filename[72] = "--";
   float progress = -1;             // display_status.progress, 0..1, -1 = unknown
   float fileProgress = -1;         // virtual_sdcard.progress
@@ -52,14 +54,26 @@ struct PrinterData {
   float bed = -999, bedTarget = 0, bedPower = 0;
   float fan = -1;                  // 0..1
   float z = -1;
-  float printTime = 0, estTime = 0;  // toolhead.print_time / estimated_print_time (s)
+  float estTime = -1, modelGrams = -1;
   float totalDuration = 0, printDuration = 0;  // print_stats (s)
   float filamentUsedMm = 0;        // print_stats.filament_used (mm)
   int curLayer = -1, totalLayer = -1;
-  char message[40] = "";
+  char message[88] = "";
   unsigned long updatedMs = 0;
 };
-bool fetchPrinter(PrinterData &out);
+struct PrinterFile {
+  String path;
+  uint32_t size = 0;
+  double eventTime = -1;
+};
+struct PrinterJobId {
+  char id[32] = {};
+  double start = 0;
+};
+bool fetchPrinter(PrinterData &out, PrinterFile& file);
+bool fetchActiveJobId(const String& path, PrinterJobId& out);
+enum class PrinterMetadataStep { Lookup, Tail };
+void fetchPrinterMetadata(const String& path, PrinterData& out, PrinterMetadataStep step);
 bool printerPost(const char* path);  // POST /printer/print/pause|resume|cancel
 
 // ---------- Tuya LAN v3.5 (LynkTuyaLocal) ----------
@@ -67,16 +81,23 @@ bool printerPost(const char* path);  // POST /printer/print/pause|resume|cancel
 // switch (not DPS 1 like the switches/plug). Plug power DPS are scaled:
 //   17 add_ele /1000 = kWh, 18 cur_current = mA, 19 cur_power /10 = W,
 //   20 cur_voltage /10 = V  (snapshot: 965 -> 96.5 W, 2309 -> 230.9 V).
-struct BulbState { bool on=false; int bright=0; int temp=0; String mode="white"; bool ok=false; };
+struct BulbState { bool on=false; int bright=0; int temp=0; char mode[12]="white"; bool ok=false; };
 struct SwitchState { bool on=false; bool ok=false; };
-struct PlugState { bool on=false; float watts=0, volts=0, amps=0, kwh=0; bool ok=false; };
+struct PlugState {
+  bool on = false, ok = false;
+  float watts = -1, amps = -1;   // negative when the corresponding DPS is unavailable
+  float todayKwh = -1;          // estimate from observed power, negative when unavailable
+};
+void dailyEnergyBegin();
+void dailyEnergySample(PlugState& sample);
+bool dailyEnergyRefresh(PlugState& sample);  // publishes the current date's stored estimate
 void tuyaBegin();
 bool tuyaGetBulb(BulbState &s);
 bool tuyaSetBulb(bool on);
 bool tuyaSetBulbBright(int pct);       // 0..100 -> DPS 22, 10..1000
 bool tuyaSetBulbTemp(int pct);         // 0..100 warm..cool -> DPS 23, 0..1000
 bool tuyaSetBulbWhite(int tempPct);  // DPS 21=white + DPS 23 temp
-bool tuyaSetBulbColour(int h, int s, int v);  // DPS 21=colour, 24={"h":..,"s":..,"v":..}
+bool tuyaSetBulbColour(int h, int s, int v);  // DPS 21=colour, 24=12-hex HSV "hhhhssssvvvv"
 bool tuyaGetSwitch(int idx, SwitchState &s);  // 0=Terrarium, 1=Fish Tank
 bool tuyaSetSwitch(int idx, bool on);
 bool tuyaGetPlug(PlugState &s);
@@ -103,32 +124,19 @@ extern TimerMgr g_timer;
 bool alarmDueNow(int &slot);  // true once when an enabled alarm hits its minute
 
 // ---------- Work session + medication ----------
-// Research-based defaults (see docs/WORK.md):
-//   Move:  5-min light walk every 30 min of sitting — Diaz et al. 2023
-//          (Columbia, Med Sci Sports Exerc): the only break pattern that
-//          significantly lowered both blood sugar and blood pressure;
-//          post-meal glucose spikes -58% vs sitting all day.
-//   Eyes:  20-20-20 rule (American Optometric Association): every 20 min,
-//          look 20 ft away for 20 s. (Exact numbers are a memorable
-//          heuristic; regular breaks are what help.)
-//   Water: 1 glass (250 ml) per hour of sitting; 8 glasses/day ~= 2 L,
-//          within EFSA adequate intake (2.5 L men / 2.0 L women total
-//          water) and US National Academies (3.7 / 2.7 L total, ~80% from
-//          drinks). A glass an hour over an 8-hour workday = 8 glasses.
 #define WORK_MOVE_EVERY_SEC 1800   // 30 min sitting -> 5-min walk break
 #define WORK_WATER_EVERY_SEC 3600  // 60 min sitting -> 1 glass (250 ml)
 #define WORK_EYE_EVERY_SEC 1200    // 20 min screen -> look far 20 s
 #define WORK_WATER_GOAL 8          // glasses per day
 #define WORK_SNOOZE_SEC 600        // snooze a reminder for 10 min
 #define WORK_MED_MAX 4             // up to 4 doses per day
-struct MedDose { int hour=8, minute=0; bool enabled=false; int firedYday=-1; bool taken=false; };
+struct MedDose { int hour=8, minute=0; bool enabled=false; int firedYday=-1; bool taken=false; time_t snoozeUntil=0; };
 struct WorkMgr {
   // work session (manual Start/Stop; sitSec survives reboot via NVS)
   bool running=false, paused=false;
   long sitSec=0;                 // seconds sat this session
   long sinceWater=0, sinceMove=0, sinceEye=0;  // seconds since last fire
-  long snoozeWaterAt=-1, snoozeMoveAt=-1;      // sitSec values; -1 = none
-  time_t snoozeMedUntil=0;       // epoch; 0 = none
+  long snoozeWaterAt=-1, snoozeMoveAt=-1, snoozeEyeAt=-1;  // sitSec values; -1 = none
   int medEventSlot=-1;           // slot of the med reminder being shown
   // water counter (per calendar day)
   int waterGlasses=0, waterYday=-1;
@@ -137,9 +145,9 @@ struct WorkMgr {
   MedDose meds[WORK_MED_MAX];
 };
 extern WorkMgr g_work;
-// Called once a second from loop(). overlayBusy=true while a reminder
-// overlay is on screen (timers keep counting, nothing new fires).
-// Returns 0 none, 1 water, 2 move, 3 eye (quiet toast), 4 medication.
+// Called approximately once a second from the UI loop. Timers use elapsed
+// monotonic time and keep counting while a reminder overlay is visible.
+// Returns 0 none, 1 water, 2 move, 3 eye (toast and chime), 4 medication.
 int workTick1s(bool overlayBusy);
 void workStart();                 // Start session (resets sit timers)
 void workStop();                  // End session (resets sit timers)
@@ -147,14 +155,23 @@ void workPauseToggle();           // Pause / resume sitting timer
 void workAddGlass();              // +1 glass of water (today)
 void workSnoozeWater();           // water reminder again in 10 min
 void workSnoozeMove();            // move reminder again in 10 min
+void workSnoozeEye();             // eye reminder again in 10 min
+
 void workMedTaken(int slot);      // mark dose taken, dismiss reminder
 void workMedSnooze(int slot);     // medication again in 10 min
 void workSetMedCount(int n);      // 1..4 doses per day
-void workBumpMedTime(int slot);   // dose time +10 min (tap to edit)
+void workBumpMedTime(int slot);   // legacy dose time +10 min bump (UI now uses the time editor)
 
 // ---------- Sound: CYD speaker, GPIO 26 ----------
 void soundBegin();
-void beep(int freqHz, int ms);
+bool soundEnabled();
+void soundSetEnabled(bool enabled);
+void soundTick();  // advance the nonblocking tone sequence from the UI task
 void beepTouch();
 void beepAlarm();   // 3-note pattern for countdown / alarm / print-done
+void alarmLoopStart();  // repeat the alarm pattern until alarmLoopStop()
+void alarmLoopStop();   // stop a looping alarm (no-op if none is looping)
+
+void beepEye();     // brief eye-break chime
+void beepPrintComplete();
 void beepMed();     // distinct 2-tone pattern for medication

@@ -1,1 +1,364 @@
-{"author":"DeskBuddy","connections":[["esp:TX","$serialMonitor:RX","",[]],["esp:RX","$serialMonitor:TX","",[]]],"editor":"wokwi","parts":[{"attrs":{},"id":"esp","left":0,"rotate":90,"top":0,"type":"board-esp32-2432s028r"}],"version":1}
+{
+  "version": 1,
+  "author": "DeskBuddy",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "board-esp32-devkit-c-v4",
+      "id": "esp",
+      "top": 40,
+      "left": 200,
+      "attrs": {},
+      "rotate": 180
+    },
+    {
+      "type": "board-ili9341-cap-touch",
+      "id": "lcd",
+      "top": -80,
+      "left": -320,
+      "rotate": 270,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-buzzer",
+      "id": "speaker",
+      "top": 180,
+      "left": 400,
+      "attrs": {
+        "volume": "0.3"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn1",
+      "top": 145,
+      "left": -312,
+      "attrs": {
+        "key": "1",
+        "label": "Next page",
+        "color": "blue",
+        "bounce": "0"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn2",
+      "top": 145,
+      "left": -234,
+      "attrs": {
+        "key": "2",
+        "label": "5s timer",
+        "color": "green",
+        "bounce": "0"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn3",
+      "top": 145,
+      "left": -156,
+      "attrs": {
+        "key": "3",
+        "label": "Eye alert",
+        "color": "yellow",
+        "bounce": "0"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn4",
+      "top": 145,
+      "left": -78,
+      "attrs": {
+        "key": "4",
+        "label": "Alarm",
+        "color": "red",
+        "bounce": "0"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn5",
+      "top": 145,
+      "left": 0,
+      "attrs": {
+        "key": "5",
+        "label": "Water",
+        "color": "cyan",
+        "bounce": "0"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn6",
+      "top": 207,
+      "left": -312,
+      "attrs": {
+        "key": "6",
+        "label": "Move",
+        "color": "orange",
+        "bounce": "0"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn7",
+      "top": 207,
+      "left": -234,
+      "attrs": {
+        "key": "7",
+        "label": "Print done",
+        "color": "green",
+        "bounce": "0"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn8",
+      "top": 207,
+      "left": -156,
+      "attrs": {
+        "key": "8",
+        "label": "Print error",
+        "color": "purple",
+        "bounce": "0"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn9",
+      "top": 207,
+      "left": -78,
+      "attrs": {
+        "key": "9",
+        "label": "Dialog tap",
+        "color": "pink",
+        "bounce": "0"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn10",
+      "top": 207,
+      "left": 0,
+      "attrs": {
+        "key": "0",
+        "label": "Dialog snooze",
+        "color": "pink",
+        "bounce": "0"
+      }
+    }
+  ],
+  "connections": [
+    [
+      "esp:TX",
+      "$serialMonitor:RX",
+      "",
+      []
+    ],
+    [
+      "esp:RX",
+      "$serialMonitor:TX",
+      "",
+      []
+    ],
+    [
+      "lcd:CS",
+      "esp:15",
+      "green",
+      []
+    ],
+    [
+      "lcd:D/C",
+      "esp:2",
+      "green",
+      []
+    ],
+    [
+      "lcd:MOSI",
+      "esp:13",
+      "green",
+      []
+    ],
+    [
+      "lcd:SCK",
+      "esp:14",
+      "green",
+      []
+    ],
+    [
+      "lcd:MISO",
+      "esp:12",
+      "green",
+      []
+    ],
+    [
+      "lcd:VCC",
+      "esp:3V3",
+      "green",
+      []
+    ],
+    [
+      "lcd:LED",
+      "esp:3V3",
+      "green",
+      []
+    ],
+    [
+      "lcd:GND",
+      "esp:GND.1",
+      "green",
+      []
+    ],
+    [
+      "lcd:SDA",
+      "esp:33",
+      "green",
+      []
+    ],
+    [
+      "lcd:SCL",
+      "esp:32",
+      "green",
+      []
+    ],
+    [
+      "lcd:RST",
+      "esp:3V3",
+      "green",
+      []
+    ],
+    [
+      "speaker:2",
+      "esp:26",
+      "red",
+      []
+    ],
+    [
+      "speaker:1",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "btn1:1.l",
+      "esp:16",
+      "blue",
+      []
+    ],
+    [
+      "btn1:2.l",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "btn2:1.l",
+      "esp:17",
+      "green",
+      []
+    ],
+    [
+      "btn2:2.l",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "btn3:1.l",
+      "esp:22",
+      "yellow",
+      []
+    ],
+    [
+      "btn3:2.l",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "btn4:1.l",
+      "esp:4",
+      "red",
+      []
+    ],
+    [
+      "btn4:2.l",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "btn5:1.l",
+      "esp:18",
+      "cyan",
+      []
+    ],
+    [
+      "btn5:2.l",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "btn6:1.l",
+      "esp:19",
+      "orange",
+      []
+    ],
+    [
+      "btn6:2.l",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "btn7:1.l",
+      "esp:21",
+      "green",
+      []
+    ],
+    [
+      "btn7:2.l",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "btn8:1.l",
+      "esp:23",
+      "purple",
+      []
+    ],
+    [
+      "btn8:2.l",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "btn9:1.l",
+      "esp:5",
+      "pink",
+      []
+    ],
+    [
+      "btn9:2.l",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "btn10:1.l",
+      "esp:25",
+      "blue",
+      []
+    ],
+    [
+      "btn10:2.l",
+      "esp:GND.1",
+      "black",
+      []
+    ]
+  ]
+}

@@ -1,11 +1,10 @@
 // LVGL 8.3 config for Desk Buddy on CYD (no PSRAM, 4 MB flash).
-// Keep the memory pool small: pages are built once in a tileview, the
-// display uses one small buffer. See LVGL docs for each option.
+// Only the current page and navigation controls occupy the LVGL pool.
 #ifndef LV_CONF_H
 #define LV_CONF_H
 #define LV_CONF_INCLUDE_SIMPLE 1
 #define LV_COLOR_DEPTH 16
-#define LV_MEM_SIZE (56U * 1024U)
+#define LV_MEM_SIZE (44U * 1024U)
 #define LV_MEM_ADR 0
 #define LV_USE_PERF_MONITOR 0
 #define LV_USE_LOG 0
@@ -25,7 +24,7 @@
 #define LV_USE_LABEL 1
 #define LV_USE_SLIDER 1
 #define LV_USE_SWITCH 1
-#define LV_USE_TILEVIEW 1
+#define LV_USE_TILEVIEW 0
 #define LV_USE_IMG 1
 #define LV_TICK_CUSTOM 0
 #define LV_DISP_DEF_REFR_PERIOD 30

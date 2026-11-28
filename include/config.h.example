@@ -6,7 +6,6 @@
 #pragma once
 
 // ---- Firmware ----
-#define FW_VERSION "0.3.21"
 #define FW_NAME "DeskBuddy"
 
 // ---- WiFi (fallback; first boot uses WiFiManager captive portal "DeskBuddy-Setup") ----
@@ -30,12 +29,11 @@
 #define PRINTER_PORT 7125
 
 // ---- GitHub OTA ----
-// Public repo that hosts releases. Firmware is downloaded from
-// https://github.com/<owner>/<repo>/releases/latest/download/firmware.bin
-// Fill in after creating the repo; leave empty to disable GitHub OTA
-// (local web OTA at http://<desk-buddy-ip>/update still works).
-#define GITHUB_OWNER "btanh258"
-#define GITHUB_REPO "DeskBuddy"
+// deskbuddy_config.h defaults to btanh258/DeskBuddy.
+// Define both values to select a different public release repository.
+// Set both to empty strings to disable GitHub OTA.
+// #define GITHUB_OWNER ""
+// #define GITHUB_REPO ""
 
 // ---- Tuya LAN (v3.5, LynkTuyaLocal) ----
 // Get IP + local key per device with TinyTuya (see docs/TUYA.md).

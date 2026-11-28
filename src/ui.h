@@ -1,13 +1,20 @@
-// Desk Buddy — LVGL UI: 6 tiles, swipe left/right.
-//   0 Home (clock + weather, decor page) | 1 Timer | 2 Lights
-//   3 Printer | 4 Settings / OTA | 5 Work (session + reminders)
+// Desk Buddy â€” LVGL UI: 6 tiles, swipe left/right.
+//   0 Home | 1 Lights | 2 Printer | 3 Work | 4 Timer | 5 Settings
 // UI text is English (the bundled Montserrat font has no Vietnamese
 // diacritics); the README is in Vietnamese.
 #pragma once
 #include <lvgl.h>
 #include "data.h"
 
+#ifdef DESKBUDDY_WOKWI
+void uiSimNextPage();
+void uiSimReminderSnooze();
+void uiSimReminderAction();  // sim only: tap the dialog's primary button
+
+#endif
 void uiBegin();                 // init TFT + LVGL + build all tiles
+void uiCancelSwipe();
+bool uiTrackSwipe(lv_indev_t* input, lv_indev_data_t& sample);
 void uiTick();                  // lv_timer_handler + touch, call in loop()
 void uiUpdateClock();           // every second
 void uiUpdateWeather(const WeatherData &w);
@@ -15,14 +22,18 @@ void uiUpdatePrinter(const PrinterData &p, const PlugState &plug);
 void uiUpdateLights(const BulbState &b, const SwitchState sw[2], const PlugState &plug);
 void uiUpdateTimer();
 void uiUpdateWork();              // every second: session, water, meds
-void uiShowReminder(int kind, int slot, const char* title, const char* msg);
-// kind: 1 water, 2 move, 4 medication (3 eye is a quiet toast, no overlay)
+constexpr int PrintCompleteReminder = 8;
+bool uiShowReminder(int kind, int slot, const char* title, const char* msg);  // true if the dialog was shown
+// kind: 1 water, 2 move, 4 medication (3 eye is a toast and chime, no overlay)
 bool uiReminderShowing();        // true while a reminder overlay is up
+bool uiModalBusy();              // reminder or time editor is up
 void uiSetWifi(const char* ssid, const char* ip);
 void uiSetStatus(const String& msg);  // small status line on Settings tile
 void uiShowToast(const char* msg);  // brief overlay, e.g. "Print paused"
 void uiBacklight(int pct);      // 10..100
+int uiAwakeSeconds();          // zero keeps the backlight on
+void uiLoadAwakeSeconds(int seconds);
 uint32_t uiFlushCount();        // LVGL flushes since boot (sim diagnostics)
 uint32_t uiFlushMaxY();         // lowest (largest y2) row LVGL ever flushed
 void uiForceRedraw();           // invalidate the whole screen (sim workaround)
-void uiTouchDebugLog();         // sim only: log raw XPT2046 x/y/z once per call
+void uiTouchDebugLog();         // sim only: log touch diagnostics

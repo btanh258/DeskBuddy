@@ -1,0 +1,266 @@
+#include "panel.h"
+#include "profile.h"
+#include "ui.h"
+#include "deskbuddy_config.h"
+#include <Preferences.h>
+#include <SPI.h>
+#include <TFT_eSPI.h>
+#include <Wire.h>
+#include <XPT2046_Touchscreen.h>
+
+namespace {
+constexpr int width = 320, height = 240;
+#ifdef DESKBUDDY_WOKWI
+constexpr uint8_t touchAddress = 0x38;
+constexpr bool defaultFlipped = true;
+bool simBacklightOn = true;
+#else
+constexpr uint8_t touchAddress = 0x15;
+constexpr bool defaultFlipped = false;
+#endif
+bool flipped = defaultFlipped;
+constexpr char preferenceNamespace[] = "deskbuddy";
+constexpr char rotationKey[] = "display_flip";
+TFT_eSPI tft;
+#ifndef DESKBUDDY_WOKWI
+SPIClass touchSpi(VSPI);
+XPT2046_Touchscreen resistive(33, 36);
+bool capacitive = false;
+int backlightPin = PIN_BACKLIGHT;
+#endif
+lv_color_t pixels[width * 12];
+lv_disp_draw_buf_t drawBuffer;
+lv_disp_drv_t display;
+lv_indev_drv_t pointer;
+uint32_t flushes = 0, maxY = 0;
+
+enum class TouchSample { Pressed, Released, ReadError };
+#ifdef DESKBUDDY_WOKWI
+uint32_t touchPresses = 0, touchErrors = 0, touchSwipes = 0;
+#endif
+
+void flush(lv_disp_drv_t* driver, const lv_area_t* area, lv_color_t* colors) {
+  ++flushes;
+  if (area->y2 > static_cast<int>(maxY)) maxY = area->y2;
+#ifdef DESKBUDDY_WOKWI
+  if (!simBacklightOn) {
+    lv_disp_flush_ready(driver);
+    return;
+  }
+  if (flushes <= 24) Serial.printf("flush #%lu\n", static_cast<unsigned long>(flushes));
+#endif
+  const int w = area->x2 - area->x1 + 1;
+  const int h = area->y2 - area->y1 + 1;
+  tft.startWrite();
+  tft.setAddrWindow(area->x1, area->y1, w, h);
+  tft.pushColors(&colors->full, w * h, true);
+  tft.endWrite();
+#ifdef DESKBUDDY_PROFILE
+  profileFlush();
+#endif
+  lv_disp_flush_ready(driver);
+}
+
+#ifndef DESKBUDDY_WOKWI
+void touchRegister(uint8_t reg, uint8_t value) {
+  Wire.beginTransmission(touchAddress);
+  Wire.write(reg);
+  Wire.write(value);
+  Wire.endTransmission();
+}
+
+bool probeTouch() {
+  pinMode(25, OUTPUT);
+  digitalWrite(25, LOW);
+  delay(10);
+  digitalWrite(25, HIGH);
+  delay(100);
+  if (!Wire.begin(33, 32, 400000)) return false;
+  Wire.setTimeOut(8);
+  Wire.beginTransmission(touchAddress);
+  if (Wire.endTransmission() != 0) return false;
+  touchRegister(0xFE, 0x01);
+  touchRegister(0xEC, 0x01);
+  touchRegister(0xFA, 0x70);
+  return true;
+}
+
+TouchSample getCapacitivePoint(int& x, int& y) {
+  Wire.beginTransmission(touchAddress);
+  Wire.write(0x00);
+  if (Wire.endTransmission(false) != 0 || Wire.requestFrom(touchAddress, uint8_t{7}) != 7) return TouchSample::ReadError;
+  uint8_t bytes[7];
+  for (auto& byte : bytes) byte = Wire.read();
+  if ((bytes[1] & 0x0F) == 0 || (bytes[2] >> 6) == 1) return TouchSample::Released;
+  int px = ((bytes[2] & 0x0F) << 8) | bytes[3];
+  int py = ((bytes[4] & 0x0F) << 8) | bytes[5];
+  if (px >= height || py >= width) return TouchSample::ReadError;
+  x = py;
+  y = height - 1 - px;
+  return TouchSample::Pressed;
+}
+#endif
+
+#ifdef DESKBUDDY_WOKWI
+TouchSample getSimulatorPoint(int& x, int& y) {
+  // Read a complete FT6206 report beginning at register 0.
+  Wire.beginTransmission(touchAddress);
+  Wire.write(0x00);
+  if (Wire.endTransmission(false) != 0 || Wire.requestFrom(touchAddress, uint8_t{16}) != 16)
+    return TouchSample::ReadError;
+  uint8_t bytes[16];
+  for (auto& byte : bytes) byte = Wire.read();
+  const int contacts = bytes[2] & 0x0F;
+  if (contacts == 0 || (bytes[3] >> 6) == 1) return TouchSample::Released;
+  const int rawX = ((bytes[3] & 0x0F) << 8) | bytes[4];
+  const int rawY = ((bytes[5] & 0x0F) << 8) | bytes[6];
+  if (contacts > 2 || rawX >= height || rawY >= width) return TouchSample::ReadError;
+  x = rawY;
+  y = height - 1 - rawX;
+  return TouchSample::Pressed;
+}
+#endif
+
+TouchSample readPanelPoint(int& x, int& y) {
+#ifdef DESKBUDDY_WOKWI
+  return getSimulatorPoint(x, y);
+#else
+  if (capacitive) return getCapacitivePoint(x, y);
+  if (!resistive.touched()) return TouchSample::Released;
+  const TS_Point raw = resistive.getPoint();
+  if (raw.x < 100 || raw.x > 4000 || raw.y < 100 || raw.y > 4000)
+    return TouchSample::ReadError;
+  x = constrain(map(raw.y, 200, 3900, 0, width - 1), 0, width - 1);
+  y = constrain(map(raw.x, 200, 3900, height - 1, 0), 0, height - 1);
+  return TouchSample::Pressed;
+#endif
+}
+
+void readTouch(lv_indev_drv_t*, lv_indev_data_t* data) {
+  static lv_point_t last{};
+  static bool pressed = false;
+  static uint32_t lastRead = 0;
+  auto* input = lv_indev_get_act();
+  int x = 0, y = 0;
+  const auto sample = readPanelPoint(x, y);
+#ifdef DESKBUDDY_WOKWI
+  if (sample == TouchSample::Pressed && !pressed) ++touchPresses;
+  if (sample == TouchSample::ReadError) ++touchErrors;
+#endif
+  if (sample == TouchSample::Pressed) {
+    last.x = flipped ? width - 1 - x : x;
+    last.y = flipped ? height - 1 - y : y;
+    lastRead = millis();
+    pressed = true;
+  } else if (sample == TouchSample::Released) {
+    pressed = false;
+  } else if (pressed && millis() - lastRead >= 60) {
+    // An I2C error is not a finger release. Abort a prolonged dropout.
+    lv_indev_reset(input, nullptr);
+    uiCancelSwipe();
+    pressed = false;
+  }
+  data->point = last;
+  data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+  if (uiTrackSwipe(input, *data)) {
+#ifdef DESKBUDDY_WOKWI
+    ++touchSwipes;
+#endif
+  }
+}
+
+void loadRotation() {
+  Preferences state;
+  if (state.begin(preferenceNamespace, false)) {
+    flipped = state.getBool(rotationKey, defaultFlipped);
+    state.end();
+  }
+}
+
+bool saveRotation() {
+  Preferences state;
+  if (!state.begin(preferenceNamespace, false)) return false;
+  const bool saved = state.putBool(rotationKey, flipped) != 0;
+  state.end();
+  return saved;
+}
+}
+void panelBegin() {
+  delay(150);
+  tft.init();
+  tft.setRotation(0);
+  tft.fillScreen(TFT_BLACK);
+  loadRotation();
+  tft.setRotation(flipped ? 3 : 1);
+#ifdef DESKBUDDY_WOKWI
+  Wire.begin(33, 32, 400000);
+  Wire.setTimeOut(8);
+#else
+  capacitive = probeTouch();
+  if (!capacitive) {
+    Wire.end();
+    touchSpi.begin(25, 39, 32, 33);
+    resistive.begin(touchSpi);
+    resistive.setRotation(1);
+  }
+#ifdef ILI9341_2_DRIVER
+  backlightPin = 21;
+#endif
+  ledcAttach(backlightPin, 5000, 8);
+  panelBacklight(90);
+#endif
+  lv_init();
+  lv_disp_draw_buf_init(&drawBuffer, pixels, nullptr, width * 12);
+  lv_disp_drv_init(&display);
+  display.hor_res = width;
+  display.ver_res = height;
+  display.draw_buf = &drawBuffer;
+  display.flush_cb = flush;
+  lv_disp_t* disp = lv_disp_drv_register(&display);
+  lv_disp_set_theme(disp, nullptr);
+  lv_indev_drv_init(&pointer);
+  pointer.type = LV_INDEV_TYPE_POINTER;
+  pointer.read_cb = readTouch;
+  lv_indev_drv_register(&pointer);
+#ifdef DESKBUDDY_WOKWI
+  lv_timer_set_period(pointer.read_timer, 10);
+#else
+  lv_timer_set_period(pointer.read_timer, 15);
+#endif
+}
+
+void panelBacklight(int percent) {
+#ifndef DESKBUDDY_WOKWI
+  ledcWrite(backlightPin, map(constrain(percent, 0, 100), 0, 100, 0, 255));
+#else
+  const bool on = percent > 0;
+  if (simBacklightOn == on) return;
+  simBacklightOn = on;
+  // The simulated ILI9341 has no controllable backlight.
+  if (on) uiForceRedraw();
+  else tft.fillScreen(TFT_BLACK);
+#endif
+}
+
+bool panelFlipped() {
+  return flipped;
+}
+
+void panelSetFlipped(bool enabled) {
+  if (flipped == enabled) return;
+  flipped = enabled;
+  tft.setRotation(flipped ? 3 : 1);
+  uiForceRedraw();
+  if (!saveRotation()) uiShowToast("Could not save rotation");
+}
+uint32_t uiFlushCount() { return flushes; }
+uint32_t uiFlushMaxY() { return maxY; }
+void uiForceRedraw() { lv_obj_invalidate(lv_scr_act()); }
+void uiTouchDebugLog() {
+#ifdef DESKBUDDY_WOKWI
+  Serial.printf("Touch presses=%lu swipes=%lu read_errors=%lu\r\n",
+                static_cast<unsigned long>(touchPresses),
+                static_cast<unsigned long>(touchSwipes),
+                static_cast<unsigned long>(touchErrors));
+#endif
+}

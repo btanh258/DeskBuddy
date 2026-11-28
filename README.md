@@ -1,86 +1,66 @@
-# Desk Buddy — ESP32 CYD JC2432W328
+# DeskBuddy
 
-Màn hình để bàn chạy độc lập (không cần máy tính chạy kèm): đồng hồ + thời tiết làm trang chính decor, hẹn giờ, đèn Tuya qua LAN, máy in 3D Creality SPARKX i7 qua LAN. Cập nhật qua OTA từ GitHub Releases.
+DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL dùng tiếng Anh và hiển thị ngang ở độ phân giải 320 × 240. Phiên bản mã nguồn hiện tại là **1.5.0**.
 
-## Trang (vuốt trái / phải)
+![Sáu màn hình DeskBuddy 1.5.0 với dữ liệu mẫu](docs/preview.png)
 
-| Trang | Nội dung |
-|---|---|
-| 0 — Home | Nhiệt độ lớn, điều kiện tiếng Anh, thẻ AQI, cảm giác như / % mưa / ẩm / gió, thẻ dự báo 24h (cột nhiệt độ hổ phách–xanh lá hoặc lượng mưa mm, bấm pill để đổi), dải 7 ngày. Kiểu giao diện "warm weather" theo ảnh mẫu (xem `docs/HOME_STYLE.md`). |
-| 1 — Timer | Đếm ngược (preset 5/10/15/30/60 phút, vòng arc), đồng hồ bấm giờ, 2 báo thức (chạm giờ +10 phút, gạt công tắc bật/tắt, lưu NVS, kêu loa khi tới giờ). |
-| 2 — Lights | Bóng Light Bedroom: bật/tắt, độ sáng, ấm–lạnh, màu preset. Công tắc Terrarium, Fish Tank. Ổ cắm Plug Sparkx i7 + công suất / điện áp tức thời. |
-| 3 — Printer | SPARKX i7 qua Moonraker: trạng thái, tên file, % tiến độ, layer, thời gian đã in / còn lại, nhiệt độ đầu in + bàn, quạt, Z, filament đã dùng, công suất ổ cắm. Nút Pause/Resume, Cancel (chạm 2 lần để xác nhận). Kêu loa khi in xong. |
-| 4 — Settings | WiFi/IP, phiên bản, độ sáng màn hình, test loa, Check OTA, Reboot. |
-| 5 — Work | Phiên làm việc (Start/Stop/Pause), nhắc uống nước 1 cốc/giờ, vận động 5 phút mỗi 30 phút ngồi, nhắc mắt 20-20-20, menu nhắc uống thuốc 1–4 lần/ngày. Xem `docs/WORK.md`. |
+## Sáu màn hình
 
-## Phần cứng
+Vuốt ngang để chuyển trang theo thứ tự dưới đây.
 
-- JC2432W328**C** (mặc định từ v0.1.1): màn ST7789 240×320, cảm ứng điện dung CST816/CST820 (I2C SDA 33 / SCL 32 / RST 25, địa chỉ 0x15), backlight GPIO 27, loa GPIO 26. Firmware tự nhận diện cảm ứng lúc khởi động — bản thường (XPT2046 điện trở) vẫn chạy nhờ fallback. Xem mục "Biến thể" dưới.
-- ESP32-WROOM-32, màn 2.8" 240×320, xoay ngang 320×240.
-- Loa 2W 8Ω cắm vào cổng SPEAK trên board.
-- Nguồn USB-C 5V.
+| Màn hình | Chức năng |
+| --- | --- |
+| **Home** | Giờ NTP, thời tiết Open-Meteo, ô màu `AQI 44`, dự báo 24 giờ và 7 ngày. Chạm **Temp °C** hoặc **Rain mm** để đổi dữ liệu biểu đồ. |
+| **Lights** | Điều khiển đèn Bedroom, công tắc Terrarium và Fish Tank, cùng ổ cắm **Plug i7** qua LAN. Ổ cắm hiển thị công suất và điện năng ước tính trong ngày. |
+| **Printer** | Theo dõi trạng thái, tiến độ, lớp in, nhiệt độ, quạt, nhựa và giờ hoàn tất dự kiến qua Moonraker. **Pause** và **Cancel** cần chạm xác nhận trong 5 giây. |
+| **Work** | Theo dõi phiên làm việc, nhắc nghỉ mắt, vận động, uống nước và lịch thuốc từ 1 đến 4 lần mỗi ngày. |
+| **Timer** | Đếm ngược, bấm giờ và hai báo thức lưu trên thiết bị. |
+| **Settings** | Cấu hình Wi-Fi, độ sáng, xoay màn hình 180°, bật/tắt âm thanh và cập nhật firmware. |
 
-## Cài đặt nhanh
+Trong **Settings**, nút **Awake** chuyển giữa **5s**, **10s**, **15s**, **30s** và **Always**. Khi hết thời gian chờ, đèn nền tắt còn bộ đếm và lời nhắc tiếp tục chạy. Chạm một lần để bật lại đèn nền. Lựa chọn được lưu trên thiết bị.
 
-```bash
-# 1. Cài PlatformIO (VS Code extension, hoặc: pip install platformio)
-# 2. Lấy code
-git clone https://github.com/btanh258/DeskBuddy.git
-cd DeskBuddy
-# 3. Tạo config riêng (KHÔNG commit file này)
-cp include/config.h.example include/config.h
-#    Mở include/config.h, điền: WiFi, Tuya local key của 4 thiết bị.
-#    Cách lấy key nhanh nhất: python tools/gen_config.py devices.json
-#    (devices.json là file TinyTuya xuất ra trên máy bạn, không có trong repo)
-# 4. Build + nạp lần đầu qua USB
-pio run -t upload
-pio device monitor   # log 115200
+## Build và nạp lên CYD
+
+Cấu hình mặc định dùng **JC2432W328C**, flash **4 MB**, màn hình **ST7789** và cảm ứng **CST816/CST820**. Dùng VS Code với PlatformIO hoặc PlatformIO Core từ thư mục chứa `platformio.ini`. Các biến thể dùng ILI9341 có hướng dẫn riêng. [Thiết lập phần cứng và sơ đồ chân](docs/SETUP.md)
+
+```powershell
+pio run -e desk-buddy-cyd
+pio run -e desk-buddy-cyd -t upload
+pio device monitor -b 115200
 ```
 
-Lần đầu bật: CYD phát WiFi `DeskBuddy-Setup`, mở trình duyệt điện thoại, chọn WiFi nhà rồi nhập mật khẩu. Từ lần sau tự nối.
+Nạp lần đầu qua USB để PlatformIO ghi bootloader và bảng phân vùng. Kết nối mạng **DeskBuddy-Setup** khi thiết bị mở trang cấu hình Wi-Fi. Sau lần nạp đầu, có thể cập nhật qua Web OTA hoặc GitHub OTA. [Thiết lập Wi-Fi và cập nhật firmware](docs/SETUP.md)
 
-## Test không cần board thật (Wokwi)
+## Cấu hình thiết bị và dịch vụ
 
-Chưa có board vẫn xem được giao diện: `docs/SIMULATOR.md`.
-Build bản mô phỏng rồi chạy trong Wokwi (màn ILI9341, WiFi ảo
-`Wokwi-GUEST`). **Lưu ý: cảm ứng không hoạt động trong mô phỏng**
-(part Wokwi không mô phỏng chip cảm ứng — chỉ xem giao diện, không
-bấm/vuốt được; cảm ứng chỉ test được trên board thật).
+Sao chép `include/config.h.example` thành `include/config.h` khi cần cấu hình riêng. Khi file riêng vắng mặt, bản build dùng cấu hình mẫu. Giữ `include/config.h` và firmware tạo từ file đó trên máy cá nhân vì binary có thể chứa thông tin đăng nhập. [Cấu hình mẫu](include/config.h.example)
 
-```bash
+| Tích hợp | Cấu hình |
+| --- | --- |
+| **Thời tiết** | Điều chỉnh `WEATHER_LAT`, `WEATHER_LON`, `WEATHER_LOCATION` và `WEATHER_TZ`. Giá trị mặc định dùng vị trí Tân Phú, Đồng Nai. |
+| **Tuya LAN** | Đặt địa chỉ IP và khóa cục bộ của từng thiết bị. [Hướng dẫn Tuya](docs/TUYA.md) |
+| **Moonraker** | Đặt `PRINTER_HOST` và `PRINTER_PORT`. DeskBuddy cần truy cập được API máy in qua LAN. [Hướng dẫn máy in](docs/PRINTER.md) |
+| **GitHub OTA** | **Settings → Check update** mặc định kiểm tra bản phát hành mới nhất tại `btanh258/DeskBuddy`. Thiết bị cần truy cập được kho và bản phát hành công khai có tệp `firmware.bin` cho CYD. [GitHub Releases](https://github.com/btanh258/DeskBuddy/releases) |
+
+## Chạy trên Wokwi
+
+```powershell
 pio run -e desk-buddy-wokwi
 ```
 
-rồi F1 → `Wokwi: Start Simulator`.
+Trong VS Code, chạy **Wokwi: Start Simulator**. Có thể bấm chạm hoặc kéo ngang trên LCD. Các phím **1–9** và **0** thử chuyển trang, đếm ngược 5 giây và các hộp thoại nhắc nhở hoặc máy in. Bản mô phỏng build cục bộ đọc cùng `include/config.h` với CYD. Kết nối với thiết bị thật trong LAN cần Private IoT Gateway. [Sơ đồ, phím tắt và kiểm thử Wokwi](docs/SIMULATOR.md)
 
-## Bảo mật — đọc kỹ
+## Đưa mã nguồn lên GitHub
 
-- `include/config.h` chứa WiFi password + **Tuya local key** (16 ký tự) — file này đã có trong `.gitignore`, **không bao giờ** `git add` nó, không chụp màn hình key, không gửi kèm file zip public.
-- Repo private chỉ chứa `config.h.example` (toàn placeholder `YOUR_...`), code, docs.
-- Tuya local key lấy bằng TinyTuya trên máy bạn, xem `docs/TUYA.md`. Key đổi khi unpair / reset thiết bị thì cập nhật lại `config.h` rồi nạp lại.
-- Thời tiết dùng Open-Meteo, không cần API key. Máy in + đèn đều gọi LAN nội bộ, không qua cloud.
+- Đưa lên mã nguồn, `include/config.h.example`, `.gitignore`, tài liệu, ảnh xem trước, sơ đồ Wokwi và workflow trong `.github/workflows/`. Kiểm tra danh sách file đã stage trước khi commit. Giữ `include/config.h`, `.pio/`, binary build cục bộ và dữ liệu thiết bị riêng ngoài Git.
+- Workflow **Build** biên dịch cả CYD và Wokwi khi push hoặc mở pull request. Workflow **Sim test** tự chạy khi push lên `main` hoặc mở pull request và cần `WOKWI_CLI_TOKEN` trong **GitHub Actions Secrets**.
+- Để phát hành bản **1.5.0**, dùng tag `v1.5.0` khớp với `include/version.h`. Workflow **Release** build từ cấu hình mẫu và đính kèm `firmware.bin` cho CYD.
 
-## OTA
+[Chi tiết GitHub Actions](docs/RUNNER.md)
 
-- **GitHub OTA (khuyên dùng):** tạo tag `vX.Y.Z` → GitHub Actions build ra `firmware.bin` → vào Settings > Check OTA trên CYD, hoặc CYD tự kiểm tra khi khởi động. Xem `.github/workflows/release.yml`.
-- **Web OTA dự phòng:** mở `http://<ip-cua-cyd>/update` trên cùng mạng, chọn file `firmware.bin` rồi upload.
-- Phân vùng flash: 2 slot OTA ~1.9 MB mỗi slot (`partitions.csv`), nên firmware phải build đúng partition này thì OTA mới chạy.
+## Mã nguồn và tài liệu
 
-## Biến thể (bản thường / bản C)
-
-Từ v0.1.1 mặc định là bản **C**: màn ST7789, cảm ứng điện dung CST816 (I2C SDA 33 / SCL 32 / RST 25, địa chỉ 0x15), backlight GPIO 27. Lúc khởi động firmware dò chip CST816 trước; nếu không có chip trả lời thì tự dùng XPT2046 điện trở, nên bản thường vẫn chạy được mà không cần đổi gì. Nếu màn hiện màu ngược (như phim âm bản) thì panel của bạn là ILI9341: đổi `ST7789_2_DRIVER` → `ILI9341_2_DRIVER` trong `platformio.ini` và `PIN_BACKLIGHT` 27 → 21 trong `config.h`.
-
-## Khắc phục nhanh
-
-| Triệu chứng | Nguyên nhân thường gặp |
-|---|---|
-| Màn trắng / màu ngược | Sai driver panel theo lô: v0.1.1 mặc định `ST7789_2_DRIVER`; nếu panel là ILI9341 thì đổi sang `ILI9341_2_DRIVER` trong `platformio.ini` (kèm `PIN_BACKLIGHT` 27 → 21), hoặc thử thêm `-DTFT_INVERSION_ON=1` |
-| Chạm lệch / ngược | Bản điện dung không cần calibration: nếu chạm ngược trục, đổi 2 dòng map trong `cst816Read()` ở `src/ui.cpp` (`sx = y` / `sy = 239 - x`). Bản điện trở: chỉnh 4 số `TOUCH_X_MIN/MAX`, `TOUCH_Y_MIN/MAX` ở đầu `src/ui.cpp` (xem `docs/SETUP.md`) |
-| Đèn không đổi trạng thái | Sai local key, sai IP (IP đổi sau khi router reboot — nên đặt IP tĩnh cho 4 thiết bị Tuya trên router), hoặc thiết bị đang ở protocol khác 3.5 |
-| Máy in hiện `offline` | Kiểm tra `http://192.168.1.167:7125/printer/info` trên trình duyệt cùng mạng; máy in đổi IP thì sửa `PRINTER_HOST` |
-| Layer hiện `-- / --` | Bình thường: file gcode của bạn không có thông tin layer trong `print_stats.info` (mẫu user gửi cũng null) — % tiến độ, thời gian, nhiệt độ vẫn đúng |
-| OTA báo `API 404` | Repo chưa có release nào, hoặc `GITHUB_OWNER/REPO` trong `config.h` sai |
-
-## Giấy phép
-
-MIT — xem `LICENSE`.
+- `src/main.cpp` điều phối firmware và các dịch vụ mạng. `src/ui.cpp` chứa giao diện LVGL. `src/panel.cpp` xử lý màn hình, cảm ứng và đèn nền.
+- `src/data.cpp`, `src/printer.cpp`, `src/tuya.cpp` và `src/energy.cpp` xử lý dữ liệu thời tiết, máy in, thiết bị Tuya và điện năng.
+- `src/reminders.cpp` và `src/sound.cpp` xử lý lịch nhắc, bộ đếm và âm thanh. `partitions.csv` bố trí hai phân vùng OTA cho flash 4 MB.
+- [Kiểm tra trên board thật](docs/CHECKLIST.md) · [Đo hiệu năng](docs/PERFORMANCE.md) · [Giấy phép MIT](LICENSE)

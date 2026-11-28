@@ -1,0 +1,239 @@
+#include "data.h"
+
+#include <limits.h>
+
+TimerMgr g_timer;
+WorkMgr g_work;
+
+namespace {
+
+bool readClock(struct tm& calendar, time_t& now) {
+  now = time(nullptr);
+  return now >= 1577836800 && localtime_r(&now, &calendar);
+}
+
+int dayKey(const struct tm& calendar) {
+  return calendar.tm_year * 1000 + calendar.tm_yday;
+}
+
+void upgradeDay(int& key, const struct tm& calendar) {
+  // Earlier firmware saved only the day of year in the same NVS keys.
+  if (key >= 0 && key < 366) {
+    key = key == calendar.tm_yday ? dayKey(calendar) : -1;
+  }
+}
+
+void syncWaterDate(const struct tm& calendar) {
+  const int previousKey = g_work.waterYday;
+  upgradeDay(g_work.waterYday, calendar);
+  const int today = dayKey(calendar);
+  if (previousKey >= 0 && g_work.waterYday != today) g_work.waterGlasses = 0;
+  g_work.waterYday = today;
+}
+
+unsigned long lastWorkTick = 0;
+bool workClockStarted = false;
+
+void resetWorkClock() {
+  lastWorkTick = millis();
+  workClockStarted = true;
+}
+
+void resetSitting() {
+  g_work.sitSec = 0;
+  g_work.sinceMove = 0;
+  g_work.sinceWater = 0;
+  g_work.sinceEye = 0;
+  g_work.snoozeMoveAt = -1;
+  g_work.snoozeWaterAt = -1;
+  g_work.snoozeEyeAt = -1;
+  resetWorkClock();
+}
+
+void advanceSitting() {
+  const unsigned long now = millis();
+  if (!workClockStarted) {
+    lastWorkTick = now;
+    workClockStarted = true;
+  }
+  const unsigned long seconds = (now - lastWorkTick) / 1000;
+  lastWorkTick += seconds * 1000;
+  if (!g_work.running || g_work.paused) return;
+  g_work.sitSec += seconds;
+  g_work.sinceMove += seconds;
+  g_work.sinceWater += seconds;
+  g_work.sinceEye += seconds;
+}
+
+bool sittingReminderDue(long elapsed, long interval, long& snoozeAt) {
+  if (snoozeAt >= 0) {
+    if (g_work.sitSec < snoozeAt) return false;
+    snoozeAt = -1;
+    return true;
+  }
+  return elapsed >= interval;
+}
+
+int medicationTick(bool overlayBusy) {
+  struct tm calendar{};
+  time_t now;
+  if (!readClock(calendar, now)) return 0;
+
+  syncWaterDate(calendar);
+  const int today = dayKey(calendar);
+  const int minute = calendar.tm_hour * 60 + calendar.tm_min;
+  int pending = -1;
+  for (int i = 0; i < WORK_MED_MAX; ++i) {
+    auto& dose = g_work.meds[i];
+    upgradeDay(dose.firedYday, calendar);
+    if (dose.firedYday != today && !dose.snoozeUntil) dose.taken = false;
+    if (i >= g_work.medCount || !dose.enabled || dose.taken) continue;
+
+    if (dose.snoozeUntil) {
+      if (pending < 0 && now >= dose.snoozeUntil) pending = i;
+      continue;
+    }
+
+    const int scheduled = dose.hour * 60 + dose.minute;
+    if (dose.firedYday != today && minute >= scheduled && minute - scheduled < 30) {
+      dose.firedYday = today;
+    }
+    if (pending < 0 && dose.firedYday == today) pending = i;
+  }
+
+  if (overlayBusy || pending < 0) return 0;
+  g_work.medEventSlot = pending;
+  return 4;
+}
+
+}  // namespace
+
+void TimerMgr::tick(unsigned long nowMs) {
+  if (!cdRunning) return;
+  const unsigned long seconds = (nowMs - cdLastTickMs) / 1000;
+  cdLastTickMs += seconds * 1000;
+  if (seconds < static_cast<unsigned long>(cdLeftSec)) {
+    cdLeftSec -= static_cast<long>(seconds);
+    return;
+  }
+  cdLeftSec = 0;
+  cdRunning = false;
+  cdDone = true;
+}
+
+void TimerMgr::cdStart(long seconds) {
+  cdTotalSec = seconds > 0 ? seconds : 0;
+  cdLeftSec = cdTotalSec;
+  cdRunning = cdLeftSec > 0;
+  cdDone = false;
+  cdLastTickMs = millis();
+}
+
+void TimerMgr::cdStop() {
+  cdRunning = false;
+  cdLeftSec = 0;
+  cdDone = false;
+}
+
+long TimerMgr::swElapsedMs(unsigned long nowMs) const {
+  const uint64_t elapsed = static_cast<uint64_t>(swAccumMs) + (swRunning ? nowMs - swStartMs : 0);
+  return elapsed > LONG_MAX ? LONG_MAX : static_cast<long>(elapsed);
+}
+
+bool alarmDueNow(int& slot) {
+  struct tm calendar{};
+  time_t now;
+  if (!readClock(calendar, now)) return false;
+
+  static int lastDay[2] = {-1, -1};
+  const int today = dayKey(calendar);
+  for (int i = 0; i < 2; ++i) {
+    const auto& alarm = g_timer.alarms[i];
+    if (alarm.enabled && alarm.hour == calendar.tm_hour &&
+        alarm.minute == calendar.tm_min && lastDay[i] != today) {
+      lastDay[i] = today;
+      slot = i;
+      return true;
+    }
+  }
+  return false;
+}
+
+int workTick1s(bool overlayBusy) {
+  advanceSitting();
+  const int medicationReminder = medicationTick(overlayBusy);
+  if (medicationReminder) return medicationReminder;
+  if (overlayBusy || !g_work.running || g_work.paused) return 0;
+
+  if (sittingReminderDue(g_work.sinceMove, WORK_MOVE_EVERY_SEC, g_work.snoozeMoveAt)) {
+    g_work.sinceMove = 0;
+    return 2;
+  }
+  if (sittingReminderDue(g_work.sinceWater, WORK_WATER_EVERY_SEC, g_work.snoozeWaterAt)) {
+    g_work.sinceWater = 0;
+    return 1;
+  }
+  if (sittingReminderDue(g_work.sinceEye, WORK_EYE_EVERY_SEC, g_work.snoozeEyeAt)) {
+    g_work.sinceEye = 0;
+    return 3;
+  }
+  return 0;
+}
+
+void workStart() {
+  g_work.running = true;
+  g_work.paused = false;
+  resetSitting();
+}
+
+void workStop() {
+  g_work.running = false;
+  g_work.paused = false;
+  resetSitting();
+}
+
+void workPauseToggle() {
+  if (!g_work.running) return;
+  advanceSitting();
+  g_work.paused = !g_work.paused;
+  resetWorkClock();
+}
+
+void workAddGlass() {
+  struct tm calendar{};
+  time_t now;
+  if (readClock(calendar, now)) syncWaterDate(calendar);
+  if (g_work.waterGlasses < 99) ++g_work.waterGlasses;
+}
+
+void workSnoozeWater() { g_work.snoozeWaterAt = g_work.sitSec + WORK_SNOOZE_SEC; }
+void workSnoozeMove() { g_work.snoozeMoveAt = g_work.sitSec + WORK_SNOOZE_SEC; }
+void workSnoozeEye() { g_work.snoozeEyeAt = g_work.sitSec + WORK_SNOOZE_SEC; }
+
+void workMedTaken(int slot) {
+  if (slot < 0 || slot >= WORK_MED_MAX) return;
+  auto& dose = g_work.meds[slot];
+  dose.taken = true;
+  dose.snoozeUntil = 0;
+  g_work.medEventSlot = -1;
+}
+
+void workMedSnooze(int slot) {
+  if (slot < 0 || slot >= WORK_MED_MAX) return;
+  g_work.meds[slot].snoozeUntil = time(nullptr) + WORK_SNOOZE_SEC;
+  g_work.medEventSlot = -1;
+}
+
+void workSetMedCount(int count) { g_work.medCount = constrain(count, 1, WORK_MED_MAX); }
+
+void workBumpMedTime(int slot) {
+  if (slot < 0 || slot >= WORK_MED_MAX) return;
+
+  auto& dose = g_work.meds[slot];
+  const int minute = (dose.hour * 60 + dose.minute + 10) % (24 * 60);
+  dose.hour = minute / 60;
+  dose.minute = minute % 60;
+  dose.taken = false;
+  dose.firedYday = -1;
+  dose.snoozeUntil = 0;
+}

@@ -1,62 +1,9 @@
-# Máy in SPARKX i7 — Moonraker
+# Máy in SPARKX i7
 
-Máy Creality SPARKX i7 chạy Klipper, Moonraker mở sẵn trên LAN, không cần
-máy tính hay Raspberry Pi chạy kèm.
+DeskBuddy kết nối Moonraker trên mạng LAN. Đặt `PRINTER_HOST` và `PRINTER_PORT` trong `include/config.h`, rồi build và nạp lại. Mạng cần cho phép board truy cập API của máy in.
 
-## Endpoint đã test
-
-```
-GET http://192.168.1.167:7125/printer/objects/query?print_stats&extruder&heater_bed
-```
-
-Trả về (mẫu thực tế của user, lúc in xong):
-
-- `print_stats.state = "complete"`, `filename = "Support_Google.stl_PLA_1h31m10s.gcode"`
-- `print_stats.total_duration = 5570.9 s`, `print_duration = 5538.3 s`
-- `print_stats.filament_used = 8969.8 mm`
-- `print_stats.info.total_layer = null`, `current_layer = null`
-- `extruder.temperature = 117.94`, `target = 0`
-- `heater_bed.temperature = 56.14`, `target = 0`
-
-## Query mở rộng trong Desk Buddy
-
-Một GET duy nhất, 5 giây/lần:
-
-```
-GET /printer/objects/query?print_stats&virtual_sdcard&display_status
-    &gcode_move&toolhead&extruder&heater_bed&fan&motion_report&idle_timeout
-```
-
-| Object | Dùng để hiển thị |
-|---|---|
-| `print_stats` | state, filename, total/print duration, filament_used, layer (info, có thể null) |
-| `display_status` | progress (M73, fallback = virtual_sdcard.progress) |
-| `virtual_sdcard` | file progress |
-| `toolhead` | print_time, estimated_print_time → thời gian còn lại |
-| `gcode_move` | gcode_position[2] = Z |
-| `extruder` / `heater_bed` | temperature / target / power |
-| `fan` | speed 0–1 |
-| `motion_report` | (dự phòng) |
-
-## Điều khiển
-
-```
-POST /printer/print/pause
-POST /printer/print/resume
-POST /printer/print/cancel
-```
-
-Không cần body, không cần auth trên LAN mặc định. Nút Cancel trên CYD
-phải chạm 2 lần (lần 1 đổi thành "Sure?", lần 2 mới gửi) vì cancel không
-hoàn tác được.
-
-## Lưu ý
-
-- Layer null là bình thường với file gcode không nhúng thông tin layer
-  trong `print_stats.info`. Muốn có layer, xem `/server/files/metadata`
-  của file đang in (Moonraker trả `layer_count` nếu slicer ghi) — để dành
-  cho bản sau, không chặn v0.1.0.
-- Đặt IP tĩnh cho máy in trên router; IP đổi thì sửa `PRINTER_HOST`
-  trong `config.h` rồi nạp lại (hoặc OTA).
-- Công suất máy in lấy từ ổ cắm Tuya Plug Sparkx i7 (DPS 19/10 = W),
-  hiển thị chung trên trang Printer.
+- Firmware truy vấn Moonraker khoảng 5 giây một lần. Khi mất kết nối hoặc quá 15 giây kể từ lần đọc cuối, trang máy in ẩn các số liệu cũ. Tên file, tiến độ, lớp, thời gian in và lượng nhựa chỉ hiện khi có lệnh in đang chạy hoặc đang tạm dừng.
+- Tiến độ lấy từ `display_status.progress` hoặc `virtual_sdcard.progress`. Nếu SPARKX không điền trường lớp của Klipper, firmware đọc `virtual_sdcard.layer` và `layer_count`. Nếu không có đối tượng `fan`, firmware đọc tốc độ đặt của quạt làm mát mẫu in từ `output_pin fan0`.
+- **Time** hiển thị thời gian đã in và thời gian còn lại nếu có ước tính. **Finish** là giờ hoàn thành dự kiến theo đồng hồ địa phương, dựa trên thời lượng slicer hoặc tiến độ hiện tại. **Filament** là số gram slicer ước tính cho toàn bộ lệnh in. Firmware đọc metadata của Moonraker hoặc phần cuối G-code nếu metadata thiếu giá trị. Nếu slicer chỉ ghi tổng lượng nhựa, số này có thể gồm cả nhựa xả và tháp lau đầu in.
+- **Pause** và **Cancel** yêu cầu chạm lần hai trong 5 giây. Firmware kiểm tra phiên in trước khi gửi lệnh. **Cancel** cần thêm Job ID đang hoạt động từ lịch sử Moonraker. **Resume** gửi lệnh ngay khi máy in đang tạm dừng. [Moonraker Print Job Management](https://moonraker.readthedocs.io/en/latest/external_api/printer/#print-job-management)
+- Thông báo tiến trình hiển thị dưới dạng toast. Khi in hoàn tất, DeskBuddy phát ba tiếng ngắt quãng trong 3 giây và hiện nút OK màu xanh lá. Lỗi máy in vẫn có nút Stop để tắt âm lặp. Trạng thái **Wiping** xuất hiện khi nội dung Moonraker gửi về cho biết đầu in đang được lau. Công suất và điện năng cần ổ cắm Tuya đã cấu hình.

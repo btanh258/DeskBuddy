@@ -1,0 +1,93 @@
+name: DeskBuddy dialog regression
+version: 1
+author: DeskBuddy
+steps:
+  - wait-serial: 'loop ms='
+  - set-control: {part-id: btn1, name: pressed, value: 1}
+  - wait-serial: 'Page shown 1'
+  - delay: 80ms
+  - set-control: {part-id: btn1, name: pressed, value: 0}
+  - delay: 80ms
+  - set-control: {part-id: btn2, name: pressed, value: 1}
+  - wait-serial: 'Dialog shown 5: Countdown done'
+  - delay: 80ms
+  - set-control: {part-id: btn2, name: pressed, value: 0}
+  - delay: 80ms
+  - set-control: {part-id: btn9, name: pressed, value: 1}
+  - wait-serial: 'Dialog closed 5'
+  - delay: 80ms
+  - set-control: {part-id: btn9, name: pressed, value: 0}
+  - delay: 80ms
+  - set-control: {part-id: btn3, name: pressed, value: 1}
+  - wait-serial: 'Dialog shown 3: Rest eyes'
+  - delay: 80ms
+  - set-control: {part-id: btn3, name: pressed, value: 0}
+  - delay: 80ms
+  - set-control: {part-id: btn9, name: pressed, value: 1}
+  - wait-serial: 'Break started 3'
+  - delay: 80ms
+  - set-control: {part-id: btn9, name: pressed, value: 0}
+  - delay: 80ms
+  - wait-serial: 'Break ticking 3'
+  - wait-serial: 'Break finished 3'
+  - set-control: {part-id: btn9, name: pressed, value: 1}
+  - wait-serial: 'Dialog closed 3'
+  - delay: 80ms
+  - set-control: {part-id: btn9, name: pressed, value: 0}
+  - delay: 80ms
+  - set-control: {part-id: btn4, name: pressed, value: 1}
+  - wait-serial: 'Dialog shown 6: Alarm 1'
+  - delay: 80ms
+  - set-control: {part-id: btn4, name: pressed, value: 0}
+  - delay: 80ms
+  - set-control: {part-id: btn9, name: pressed, value: 1}
+  - wait-serial: 'Dialog closed 6'
+  - delay: 80ms
+  - set-control: {part-id: btn9, name: pressed, value: 0}
+  - delay: 80ms
+  - set-control: {part-id: btn5, name: pressed, value: 1}
+  - wait-serial: 'Dialog shown 1: Drink water'
+  - delay: 80ms
+  - set-control: {part-id: btn5, name: pressed, value: 0}
+  - delay: 80ms
+  - set-control: {part-id: btn9, name: pressed, value: 1}
+  - wait-serial: 'Dialog closed 1'
+  - delay: 80ms
+  - set-control: {part-id: btn9, name: pressed, value: 0}
+  - delay: 80ms
+  - set-control: {part-id: btn6, name: pressed, value: 1}
+  - wait-serial: 'Dialog shown 2: Move break'
+  - delay: 80ms
+  - set-control: {part-id: btn6, name: pressed, value: 0}
+  - delay: 80ms
+  - set-control: {part-id: btn9, name: pressed, value: 1}
+  - wait-serial: 'Break started 2'
+  - delay: 80ms
+  - set-control: {part-id: btn9, name: pressed, value: 0}
+  - delay: 80ms
+  - wait-serial: 'Break ticking 2'
+  - set-control: {part-id: btn10, name: pressed, value: 1}
+  - wait-serial: 'Dialog closed 2'
+  - delay: 80ms
+  - set-control: {part-id: btn10, name: pressed, value: 0}
+  - delay: 80ms
+  - set-control: {part-id: btn7, name: pressed, value: 1}
+  - wait-serial: 'Dialog shown 8: Print complete'
+  - delay: 80ms
+  - set-control: {part-id: btn7, name: pressed, value: 0}
+  - delay: 80ms
+  - set-control: {part-id: btn9, name: pressed, value: 1}
+  - wait-serial: 'Dialog closed 8'
+  - delay: 80ms
+  - set-control: {part-id: btn9, name: pressed, value: 0}
+  - delay: 80ms
+  - set-control: {part-id: btn8, name: pressed, value: 1}
+  - wait-serial: 'Dialog shown 7: Printer error'
+  - delay: 80ms
+  - set-control: {part-id: btn8, name: pressed, value: 0}
+  - delay: 80ms
+  - set-control: {part-id: btn9, name: pressed, value: 1}
+  - wait-serial: 'Dialog closed 7'
+  - delay: 80ms
+  - set-control: {part-id: btn9, name: pressed, value: 0}
+  - delay: 80ms

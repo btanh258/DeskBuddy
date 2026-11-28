@@ -1,0 +1,154 @@
+#include "data.h"
+#include "deskbuddy_config.h"
+
+#include <ArduinoJson.h>
+#include <WiFiClient.h>
+#include <memory>
+
+#define LYNKTUYA_DEBUG 0
+#include <LynkTuya.h>
+
+namespace {
+
+enum DeviceIndex { Bulb, Terrarium, FishTank, PowerPlug, DeviceCount };
+using Device = LynkTuyaDevice<TUYA_V35>;
+
+struct DeviceConfig {
+  const char* address;
+  const char* key;
+};
+
+constexpr DeviceConfig configs[] = {
+    {TUYA_BULB_IP, TUYA_BULB_KEY},
+    {TUYA_TERRARIUM_IP, TUYA_TERRARIUM_KEY},
+    {TUYA_FISHTANK_IP, TUYA_FISHTANK_KEY},
+    {TUYA_PLUG_IP, TUYA_PLUG_KEY},
+};
+
+WiFiClient clients[DeviceCount];
+std::unique_ptr<Device> devices[DeviceCount];
+
+bool readStatus(DeviceIndex index, const char* switchDps, JsonDocument& result) {
+  auto& device = devices[index];
+  String json;
+  return device && device->getStatus(json) &&
+         !deserializeJson(result, json) && result["dps"][switchDps].is<bool>();
+}
+
+bool setSwitch(DeviceIndex index, const char* dps, bool on) {
+  auto& device = devices[index];
+  return device && device->setDps(dps, on);
+}
+
+DeviceIndex switchIndex(int index) {
+  if (index == 0) return Terrarium;
+  if (index == 1) return FishTank;
+  return DeviceCount;
+}
+
+int temperatureValue(int percent) { return constrain(percent, 0, 100) * 10; }
+
+bool setBulbMode(Device& device, const char* mode) {
+  if (device.setDps("21", mode, false)) return true;
+  device.closeConnection();
+  return false;
+}
+
+}  // namespace
+
+void tuyaBegin() {
+  for (int i = 0; i < DeviceCount; ++i) {
+    const auto& config = configs[i];
+    IPAddress address;
+    if (devices[i] || !config.key || strlen(config.key) != 16 ||
+        strncmp(config.key, "YOUR_", 5) == 0 || !address.fromString(config.address)) {
+      continue;
+    }
+
+    clients[i].setConnectionTimeout(1500);
+    devices[i].reset(new Device(address, config.key, clients[i]));
+    devices[i]->setTimeout(1500);
+  }
+}
+
+bool tuyaGetBulb(BulbState& out) {
+  JsonDocument doc;
+  if (!readStatus(Bulb, "20", doc)) return false;
+
+  const auto dps = doc["dps"].as<JsonObjectConst>();
+  BulbState result;
+  result.on = dps["20"].as<bool>();
+  result.bright = dps["22"] | 0;
+  result.temp = dps["23"] | 0;
+  strlcpy(result.mode, dps["21"] | "white", sizeof(result.mode));
+  result.ok = true;
+  out = result;
+  return true;
+}
+
+bool tuyaSetBulb(bool on) { return setSwitch(Bulb, "20", on); }
+
+bool tuyaSetBulbBright(int percent) {
+  auto& device = devices[Bulb];
+  const int value = 10 + constrain(percent, 0, 100) * 990 / 100;
+  return device && device->setDps("22", value);
+}
+
+bool tuyaSetBulbTemp(int percent) {
+  auto& device = devices[Bulb];
+  return device && device->setDps("23", temperatureValue(percent));
+}
+
+bool tuyaSetBulbWhite(int percent) {
+  auto& device = devices[Bulb];
+  return device && setBulbMode(*device, "white") &&
+         device->setDps("23", temperatureValue(percent));
+}
+
+bool tuyaSetBulbColour(int hue, int saturation, int value) {
+  auto& device = devices[Bulb];
+  if (!device || !setBulbMode(*device, "colour")) return false;
+
+  // This bulb does NOT use the JSON object {"h":..,"s":..,"v":..} from the
+  // generic Tuya docs. Its live status reports DPS 24 as a 12-hex-digit
+  // string, e.g. "000003e803e8" = h 0, s 1000, v 1000, so the JSON form
+  // was ignored and the bulb stayed on its last colour (green). Send
+  // h/s/v as 4 hex digits each, zero-padded.
+  char hsv[16];
+  snprintf(hsv, sizeof(hsv), "%04x%04x%04x",
+           constrain(hue, 0, 360), constrain(saturation, 0, 1000),
+           constrain(value, 0, 1000));
+  return device->setDps("24", hsv);
+}
+
+bool tuyaGetSwitch(int index, SwitchState& out) {
+  const DeviceIndex device = switchIndex(index);
+  JsonDocument doc;
+  if (device == DeviceCount || !readStatus(device, "1", doc)) return false;
+
+  out = {doc["dps"]["1"].as<bool>(), true};
+  return true;
+}
+
+bool tuyaSetSwitch(int index, bool on) {
+  const DeviceIndex device = switchIndex(index);
+  return device != DeviceCount && setSwitch(device, "1", on);
+}
+
+bool tuyaGetPlug(PlugState& out) {
+  JsonDocument doc;
+  if (!readStatus(PowerPlug, "1", doc)) return false;
+
+  const auto dps = doc["dps"].as<JsonObjectConst>();
+  PlugState result;
+  result.on = dps["1"].as<bool>();
+  const float milliamps = dps["18"] | -1.0f;
+  const float deciwatts = dps["19"] | -1.0f;
+  if (milliamps >= 0 && milliamps <= 80000) result.amps = milliamps / 1000.0f;
+  if (deciwatts >= 0 && deciwatts <= 200000) result.watts = deciwatts / 10.0f;
+  result.ok = true;
+  out = result;
+  return true;
+}
+
+bool tuyaSetPlug(bool on) { return setSwitch(PowerPlug, "1", on); }
