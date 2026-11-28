@@ -42,6 +42,8 @@ Sao chép `include/config.h.example` thành `include/config.h` khi cần cấu h
 | **Moonraker** | Đặt `PRINTER_HOST` và `PRINTER_PORT`. DeskBuddy cần truy cập được API máy in qua LAN. [Hướng dẫn máy in](docs/PRINTER.md) |
 | **GitHub OTA** | **Settings → Check update** mặc định kiểm tra bản phát hành mới nhất tại `btanh258/DeskBuddy`. Thiết bị cần truy cập được kho và bản phát hành công khai có tệp `firmware-config-v1-cyd.bin` cho CYD. [GitHub Releases](https://github.com/btanh258/DeskBuddy/releases) |
 
+Nếu thiết bị đang chạy 1.5.0, hãy nâng cấp lần đầu qua USB hoặc Web OTA. Thiết bị có cấu hình riêng cần nạp bản 1.5.2 build với `include/config.h` của chính thiết bị. [Hướng dẫn nâng cấp](docs/SETUP.md)
+
 ## Chạy trên Wokwi
 
 ```powershell

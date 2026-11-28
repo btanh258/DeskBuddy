@@ -80,6 +80,7 @@ uint32_t breakLastShown = 0;         // last whole second shown on the button
 
 lv_obj_t *timeEditor = nullptr, *editTimeLabel = nullptr;
 int editKind = 0, editSlot = -1;  // 1 = alarm, 2 = medicine dose
+int initialAlarmMinute = 0;
 
 void interact(lv_event_t* event);
 enum class WeatherGlyph { None, Sun, PartlyCloudy, Cloud, Fog, Rain, Snow, Storm, Feel, RainChance, Humidity, Wind };
@@ -701,6 +702,10 @@ void showTimeEditor(int kind, int slot) {
   if (kind == 2 && (slot < 0 || slot >= WORK_MED_MAX)) return;
   editKind = kind;
   editSlot = slot;
+  if (kind == 1) {
+    const auto& alarm = g_timer.alarms[slot];
+    initialAlarmMinute = alarm.hour * 60 + alarm.minute;
+  }
   timeEditor = box(lv_layer_top(), 0, 0, width, height, canvas);
   lv_obj_add_flag(timeEditor, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_clear_flag(timeEditor, LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -867,7 +872,10 @@ void interact(lv_event_t* event) {
       break;
     }
     case TimeEditDone:
-      if (editKind == 1) alarmScheduleChanged(editSlot);
+      if (editKind == 1) {
+        const auto& alarm = g_timer.alarms[editSlot];
+        alarmScheduleChanged(editSlot, alarm.hour * 60 + alarm.minute != initialAlarmMinute);
+      }
       closeTimeEditor();
       break;
     case ReminderDone:

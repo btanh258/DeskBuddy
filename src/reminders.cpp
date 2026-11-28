@@ -158,12 +158,17 @@ int dueAlarm(bool& missed, int& day) {
   return -1;
 }
 
-void alarmScheduleChanged(int slot) {
+void alarmScheduleChanged(int slot, bool timeChanged) {
   auto& alarm = g_timer.alarms[slot];
   struct tm calendar{};
   time_t now;
-  if (alarm.enabled && readClock(calendar, now) &&
-      alarm.hour * 60 + alarm.minute < calendar.tm_hour * 60 + calendar.tm_min) {
+  if (!readClock(calendar, now)) {
+    if (timeChanged) alarm.firedDay = -1;
+    return;
+  }
+  if (alarm.hour * 60 + alarm.minute >= calendar.tm_hour * 60 + calendar.tm_min) {
+    if (timeChanged) alarm.firedDay = -1;
+  } else if (alarm.enabled || timeChanged) {
     alarm.firedDay = max(alarm.firedDay, dayKey(calendar));
   }
 }

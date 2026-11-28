@@ -122,7 +122,7 @@ struct TimerMgr {
 };
 extern TimerMgr g_timer;
 int dueAlarm(bool& missed, int& day);
-void alarmScheduleChanged(int slot);
+void alarmScheduleChanged(int slot, bool timeChanged = false);
 
 // ---------- Work session + medication ----------
 #define WORK_MOVE_EVERY_SEC 1800   // 30 min sitting -> 5-min walk break

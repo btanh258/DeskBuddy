@@ -23,6 +23,7 @@ jobs:
         env:
           WOKWI_CLI_TOKEN: ${{ secrets.WOKWI_CLI_TOKEN }}
         run: |
+          set -o pipefail
           result=0
           wokwi-cli . \
             --diagram-file diagram-ci.json \
@@ -30,27 +31,39 @@ jobs:
             --serial-log-file sim-serial.log \
             --screenshot-part lcd \
             --screenshot-time 90000 \
-            --screenshot-file screenshot.png || result=$?
-          # Exit 1 is the Wokwi free-plan API timeout ("Connection timed out
-          # after 5 minutes"), not a UI failure: the session outlives the
-          # 180 s sim timeout on slow runs. Treat it like 42 and let the
-          # checks below decide pass/fail. Any other exit code still fails.
-          [ "$result" -eq 0 ] || [ "$result" -eq 42 ] || [ "$result" -eq 1 ] || exit "$result"
-          grep -Eq 'loop ms=[0-9]+ flush=[0-9]+ maxY=239' sim-serial.log
-          test "$(grep -c 'flush #' sim-serial.log)" -ge 20
-          test -s screenshot.png
+            --screenshot-file screenshot.png 2>&1 | tee wokwi-render.log || result=$?
+          if grep -qi 'Free plan monthly CI minute' wokwi-render.log; then
+            echo "::error::Wokwi CI quota exhausted. Rerun when minutes are available."
+            exit 1
+          fi
+          [ "$result" -eq 0 ] || [ "$result" -eq 42 ] ||
+            { [ "$result" -eq 1 ] && grep -qi 'Connection timed out' wokwi-render.log; } || exit "$result"
+          grep -Eq 'loop ms=[0-9]+ flush=[0-9]+ maxY=239' sim-serial.log ||
+            { echo "::error::No full-height render recorded in the serial log."; exit 1; }
+          [ "$(grep -c 'flush #' sim-serial.log)" -ge 20 ] ||
+            { echo "::error::Expected at least 20 display flushes."; exit 1; }
+          test -s screenshot.png ||
+            { echo "::error::Wokwi did not produce the LCD screenshot."; exit 1; }
       - name: Exercise reminder dialogs
         env:
           WOKWI_CLI_TOKEN: ${{ secrets.WOKWI_CLI_TOKEN }}
         run: |
+          set -o pipefail
           result=0
-          wokwi-cli . --diagram-file diagram-ci.json --scenario tools/buttons.test.yaml --timeout 180000 --serial-log-file sim-dialog.log || result=$?
-          # Same API-timeout tolerance as above; the dialog log is uploaded
-          # as an artifact for inspection.
-          [ "$result" -eq 0 ] || [ "$result" -eq 42 ] || [ "$result" -eq 1 ] || exit "$result"
+          wokwi-cli . --diagram-file diagram-ci.json --scenario tools/buttons.test.yaml --timeout 180000 --serial-log-file sim-dialog.log 2>&1 | tee wokwi-dialog.log || result=$?
+          if grep -qi 'Free plan monthly CI minute' wokwi-dialog.log; then
+            echo "::error::Wokwi CI quota exhausted. Rerun when minutes are available."
+            exit 1
+          fi
+          [ "$result" -eq 0 ] || [ "$result" -eq 42 ] ||
+            { [ "$result" -eq 1 ] && grep -qi 'Connection timed out' wokwi-dialog.log; } || exit "$result"
+          grep -Eq '^Dialog closed 7[[:space:]]*$' sim-dialog.log ||
+            { echo "::error::The dialog scenario did not reach its final assertion."; exit 1; }
       - name: Check for unexpected resets
+        if: always()
         run: |
           for log in sim-serial.log sim-dialog.log; do
+            [ -s "$log" ] || continue
             if grep -Ei 'task watchdog got triggered|interrupt wdt timeout|watchdog=yes' "$log"; then
               echo "Watchdog detected in $log"
               exit 1
@@ -67,5 +80,7 @@ jobs:
           path: |
             sim-serial.log
             sim-dialog.log
+            wokwi-render.log
+            wokwi-dialog.log
             screenshot.png
           if-no-files-found: warn
