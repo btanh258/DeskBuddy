@@ -48,6 +48,18 @@ jobs:
           # Same API-timeout tolerance as above; the dialog log is uploaded
           # as an artifact for inspection.
           [ "$result" -eq 0 ] || [ "$result" -eq 42 ] || [ "$result" -eq 1 ] || exit "$result"
+      - name: Check for unexpected resets
+        run: |
+          for log in sim-serial.log sim-dialog.log; do
+            if grep -Ei 'task watchdog got triggered|interrupt wdt timeout|watchdog=yes' "$log"; then
+              echo "Watchdog detected in $log"
+              exit 1
+            fi
+            if [ "$(grep -c '^DeskBuddy .* reset=' "$log")" -ne 1 ]; then
+              echo "Expected exactly one boot in $log"
+              exit 1
+            fi
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -56,4 +68,4 @@ jobs:
             sim-serial.log
             sim-dialog.log
             screenshot.png
-          if-no-files-found: warn
+        if-no-files-found: warn
