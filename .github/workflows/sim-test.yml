@@ -62,8 +62,10 @@ jobs:
       - name: Check for unexpected resets
         if: always()
         run: |
+          checked=0
           for log in sim-serial.log sim-dialog.log; do
             [ -s "$log" ] || continue
+            checked=$((checked + 1))
             if grep -Ei 'task watchdog got triggered|interrupt wdt timeout|watchdog=yes' "$log"; then
               echo "Watchdog detected in $log"
               exit 1
@@ -73,6 +75,9 @@ jobs:
               exit 1
             fi
           done
+          if [ "$checked" -eq 0 ]; then
+            echo "::warning::No serial logs to check for resets (simulation did not run)."
+              fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
