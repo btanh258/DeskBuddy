@@ -68,4 +68,4 @@ jobs:
             sim-serial.log
             sim-dialog.log
             screenshot.png
-        if-no-files-found: warn
+          if-no-files-found: warn
