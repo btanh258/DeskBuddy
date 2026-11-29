@@ -31,3 +31,15 @@
 #ifndef PURIFIER_MODEL
 #define PURIFIER_MODEL "zhimi.airp.mb5"
 #endif
+#ifndef WEATHER_TZ
+#define WEATHER_TZ "auto"
+#endif
+#ifndef PRINTER_TLS
+#define PRINTER_TLS 0
+#endif
+#ifndef PRINTER_API_KEY
+#define PRINTER_API_KEY ""
+#endif
+#ifndef PRINTER_CA_CERT
+#define PRINTER_CA_CERT ""
+#endif

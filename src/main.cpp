@@ -3,7 +3,6 @@
 #include <ESPmDNS.h>
 #include <HTTPClient.h>
 #include <Preferences.h>
-#include <Update.h>
 #include <WebServer.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -15,8 +14,12 @@
 #include <freertos/task.h>
 #include <sys/time.h>
 #include <time.h>
+#include <atomic>
 #include <utility>
 #include "device_config.h"
+#include "firmware_verify.h"
+#include "integration_portal.h"
+#include "printer_power.h"
 #include "data.h"
 #include "runtime.h"
 #include "profile.h"
@@ -38,8 +41,7 @@ constexpr uint32_t TuyaInterval = 3 * Second;
 constexpr uint32_t PurifierInterval = 15 * Second, PurifierRetry = 60 * Second;
 constexpr uint32_t PurifierConfirmDelay = 350;
 constexpr unsigned PurifierConfirmAttempts = 3;
-constexpr time_t ValidTime = 1700000000;
-constexpr char GithubFirmwareAsset[] = "firmware-config-v1-cyd.bin";
+std::atomic<bool> networkStarted{false};
 
 struct Command {
   NetworkAction action;
@@ -53,7 +55,7 @@ enum Change : uint32_t {
   PrinterChanged = 1 << 1,
   LightsChanged = 1 << 2,
   WifiChanged = 1 << 3,
-  StatusChanged = 1 << 4,
+  WifiStatusChanged = 1 << 4,
   ToastChanged = 1 << 5,
   UpdateAvailableChanged = 1 << 9,
   PrintCompleted = 1 << 6,
@@ -61,6 +63,7 @@ enum Change : uint32_t {
   PrinterNotice = 1 << 8,
   PurifierChanged = 1 << 10,
   PurifierCommandDone = 1 << 11,
+  UpdateStatusChanged = 1 << 12,
 };
 
 struct Snapshot {
@@ -73,8 +76,10 @@ struct Snapshot {
   PurifierData purifier;
   char ssid[33] = "Offline";
   char ip[16] = "--";
+  char setupPassword[11] = "";
   bool updateAvailable = false;
-  char status[80] = "";
+  char wifiMessage[80] = "";
+  char updateMessage[80] = "";
   char toast[80] = "";
   char printerAlert[96] = "";
   char printerNotice[96] = "";
@@ -119,9 +124,14 @@ void publish(uint32_t changes) {
   xSemaphoreGive(snapshotLock);
 }
 
-void status(const char* message) {
-  strlcpy(network.status, message, sizeof(network.status));
-  publish(StatusChanged);
+void wifiStatus(const char* message) {
+  strlcpy(network.wifiMessage, message, sizeof(network.wifiMessage));
+  publish(WifiStatusChanged);
+}
+
+void updateStatus(const char* message) {
+  strlcpy(network.updateMessage, message, sizeof(network.updateMessage));
+  publish(UpdateStatusChanged);
 }
 
 void notify(const char* message) {
@@ -148,8 +158,9 @@ void paintNetwork() {
     uiUpdatePrinter(g_printerCache, view.plug);
   }
   if (changes & LightsChanged) uiUpdateLights(view.bulb, view.switches, view.plug);
-  if (changes & WifiChanged) uiSetWifi(view.ssid, view.ip);
-  if (changes & StatusChanged) uiSetStatus(view.status);
+  if (changes & WifiChanged) uiSetWifi(view.ssid, view.ip, view.setupPassword);
+  if (changes & WifiStatusChanged) uiSetWifiStatus(view.wifiMessage);
+  if (changes & UpdateStatusChanged) uiSetUpdateStatus(view.updateMessage);
   if (changes & UpdateAvailableChanged) uiSetUpdateAvailable(view.updateAvailable);
   if (changes & ToastChanged) uiShowToast(view.toast);
   if (changes & PrinterAlert) strlcpy(pendingError, view.printerAlert, sizeof(pendingError));
@@ -172,6 +183,16 @@ bool due(uint32_t now, uint32_t deadline) {
   return static_cast<int32_t>(now - deadline) >= 0;
 }
 
+template <size_t N>
+void randomAccessCode(char (&buffer)[N]) {
+  constexpr char alphabet[] = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+  static_assert(sizeof(alphabet) == 33);
+  uint8_t bytes[N - 1];
+  esp_fill_random(bytes, sizeof(bytes));
+  for (size_t i = 0; i < sizeof(bytes); ++i) buffer[i] = alphabet[bytes[i] & 31];
+  buffer[N - 1] = '\0';
+}
+
 class WebUpdate {
  public:
   void begin() {
@@ -181,12 +202,12 @@ class WebUpdate {
           "<p><a href=/update>Firmware update</a></p>");
     });
     server.on("/update", HTTP_GET, [this] {
-      if (!unlocked()) {
+      if (!unlocked() || !localClient()) {
         server.send(403, "text/plain", "Enable Web update from the DeskBuddy Settings screen.");
         return;
       }
       if (!authorized()) {
-        server.requestAuthentication(BASIC_AUTH, "DeskBuddy update");
+        server.requestAuthentication(DIGEST_AUTH, "DeskBuddy update");
         return;
       }
       server.sendHeader("Cache-Control", "no-store");
@@ -196,56 +217,61 @@ class WebUpdate {
           String("<!doctype html><meta charset=utf-8><h1>DeskBuddy firmware update</h1>"
             "<form method=post action='/update?token=") + token +
           "' enctype=multipart/form-data><input type=file name=firmware accept=.bin required>"
+          "<p>Choose the signed firmware package.</p>"
           "<button>Install firmware</button></form>");
     });
     server.on("/update", HTTP_POST, [this] { finish(); }, [this] { receive(); });
   }
 
-  void listen() {
-    server.begin();
-  }
-
   void stop() {
+    image.abort();
+    if (windowOpen) server.stop();
     windowOpen = false;
-    server.stop();
   }
 
   void open() {
-    snprintf(code, sizeof(code), "%08lu", static_cast<unsigned long>(esp_random() % 100000000));
-    snprintf(token, sizeof(token), "%08lx%08lx",
-             static_cast<unsigned long>(esp_random()), static_cast<unsigned long>(esp_random()));
+    if (!signedFirmwareAvailable() || !deviceConfigReady()) {
+      updateStatus("Signed OTA unavailable. Update via USB.");
+      return;
+    }
+    randomAccessCode(code);
+    randomAccessCode(token);
     deadline = millis() + 5 * 60 * Second;
+    if (!windowOpen) server.begin();
     windowOpen = true;
     char message[80];
     snprintf(message, sizeof(message), "Web update code: %s (5 min)", code);
     // Status line only: the code already shows on the Settings page,
     // so no toast popup for it.
-    status(message);
+    updateStatus(message);
   }
 
   void process() {
+    if (!windowOpen) return;
+    if (!unlocked()) {
+      stop();
+      updateStatus("Web update window expired");
+      return;
+    }
     server.handleClient();
     // The web server parses a multipart request synchronously. If parsing
     // exited without invoking its POST handler, discard the incomplete image.
     if (writing) {
-      Update.abort();
+      image.abort();
       writing = false;
-      status("Web update interrupted");
+      updateStatus("Web update interrupted");
     }
     sawFile = false;
     complete = false;
-    if (windowOpen && !unlocked()) {
-      windowOpen = false;
-      status("Web update window expired");
-    }
   }
 
  private:
   WebServer server{80};
+  SignedFirmware image;
   uint32_t deadline = 0;
   bool windowOpen = false;
   bool sawFile = false, writing = false, complete = false;
-  char code[9] = "";
+  char code[17] = "";
   char token[17] = "";
 
   bool unlocked() const {
@@ -253,7 +279,15 @@ class WebUpdate {
   }
 
   bool authorized() {
-    return unlocked() && server.authenticate("deskbuddy", code);
+    return unlocked() && localClient() && server.header("Authorization").startsWith("Digest ") &&
+           server.authenticate("deskbuddy", code);
+  }
+
+  bool localClient() {
+    const uint32_t mask = WiFi.subnetMask();
+    const uint32_t address = WiFi.localIP();
+    const uint32_t peer = server.client().remoteIP();
+    return mask && address && peer && (address & mask) == (peer & mask);
   }
 
   bool validPost() {
@@ -265,17 +299,17 @@ class WebUpdate {
     switch (upload.status) {
       case UPLOAD_FILE_START:
         if (sawFile || upload.name != "firmware" || !validPost()) {
-          if (writing) Update.abort();
+          image.abort();
           writing = complete = false;
           return;
         }
         sawFile = true;
-        writing = Update.begin(UPDATE_SIZE_UNKNOWN);
-        if (writing) status("Receiving firmware...");
+        image.begin();
+        writing = true;
+        updateStatus("Receiving signed firmware...");
         break;
       case UPLOAD_FILE_WRITE:
-        if (writing && Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
-          Update.abort();
+        if (writing && !image.write(upload.buf, upload.currentSize)) {
           writing = false;
         }
         break;
@@ -283,7 +317,7 @@ class WebUpdate {
         if (writing && upload.totalSize > 0) complete = true;
         break;
       case UPLOAD_FILE_ABORTED:
-        if (writing) Update.abort();
+        image.abort();
         writing = complete = false;
         break;
     }
@@ -294,46 +328,25 @@ class WebUpdate {
       server.send(403, "text/plain", "Open the update page and enter the current authorization code.");
       return;
     }
-    const bool installed = complete && writing && Update.end(true);
-    if (!installed && writing) Update.abort();
+    const bool installed = complete && writing && image.finish();
+    if (!installed) image.abort();
     writing = false;
     if (!installed) {
-      status("Web update failed");
-      server.send(400, "text/plain", "Firmware rejected. DeskBuddy is still running.");
+      const char* message = image.error() ? image.error() : "Firmware upload incomplete";
+      updateStatus(message);
+      server.send(400, "text/plain", message);
       return;
     }
-    windowOpen = false;
-    status("Update installed. Rebooting...");
+    updateStatus("Update installed. Rebooting...");
     server.send(200, "text/plain", "Firmware installed. DeskBuddy is rebooting.");
     delay(500);
     ESP.restart();
   }
 };
 
-struct ReleaseVersion {
-  uint32_t part[3] = {};
-
-  bool parse(const char* version) {
-    if (*version == 'v') ++version;
-    for (int i = 0; i < 3; ++i) {
-      if (*version < '0' || *version > '9') return false;
-      uint32_t value = 0;
-      do {
-        if (value > 99999) return false;
-        value = value * 10 + (*version++ - '0');
-      } while (*version >= '0' && *version <= '9');
-      part[i] = value;
-      if (i < 2 && *version++ != '.') return false;
-    }
-    return *version == '\0';
-  }
-
-  bool newerThan(const ReleaseVersion& other) const {
-    for (int i = 0; i < 3; ++i) {
-      if (part[i] != other.part[i]) return part[i] > other.part[i];
-    }
-    return false;
-  }
+struct ReleaseAsset {
+  String url;
+  firmware::Version version;
 };
 
 int githubGet(WiFiClientSecure& client, HTTPClient& http, const String& url) {
@@ -349,7 +362,7 @@ int githubGet(WiFiClientSecure& client, HTTPClient& http, const String& url) {
   return http.begin(client, url) ? http.GET() : 0;
 }
 
-String githubAsset(String& version) {
+ReleaseAsset githubAsset(String& version) {
   WiFiClientSecure client;
   HTTPClient http;
   const auto& config = deviceConfig();
@@ -357,7 +370,7 @@ String githubAsset(String& version) {
                config.githubRepo + "/releases/latest";
   const int responseCode = githubGet(client, http, api);
   if (responseCode != HTTP_CODE_OK) {
-    status(responseCode == HTTP_CODE_NOT_FOUND ? "No public GitHub release" : "GitHub release unavailable");
+    updateStatus(responseCode == HTTP_CODE_NOT_FOUND ? "No public GitHub release" : "GitHub release unavailable");
     return {};
   }
   JsonDocument filter;
@@ -366,69 +379,81 @@ String githubAsset(String& version) {
   filter["assets"][0]["browser_download_url"] = true;
   JsonDocument response;
   if (deserializeJson(response, http.getStream(), DeserializationOption::Filter(filter))) {
-    status("GitHub release unreadable");
+    updateStatus("GitHub release unreadable");
     return {};
   }
-  ReleaseVersion latest, current;
-  if (!latest.parse(response["tag_name"] | "") || !current.parse(DESKBUDDY_VERSION)) {
-    status("Unsupported release version");
+  firmware::Version latest, current;
+  version = response["tag_name"] | "";
+  if (!latest.parse(version.c_str()) || !current.parse(DESKBUDDY_VERSION)) {
+    updateStatus("Unsupported release version");
     return {};
   }
+#ifdef DESKBUDDY_WOKWI
+  char message[80];
+  snprintf(message, sizeof(message), latest.newerThan(current) ? "Latest: %s. Rebuild Wokwi to update." :
+                                                                 "Latest: %s. No newer release.", version.c_str());
+  updateStatus(message);
+  return {};
+#else
   if (!latest.newerThan(current)) {
-    status("Firmware is up to date");
+    updateStatus("Firmware is up to date");
     return {};
   }
   for (JsonObjectConst asset : response["assets"].as<JsonArrayConst>()) {
-    if (strcmp(asset["name"] | "", GithubFirmwareAsset) == 0) {
-      version = response["tag_name"] | "";
-      return String(asset["browser_download_url"] | "");
+    if (strcmp(asset["name"] | "", firmware::SignedAsset) == 0) {
+      return {String(asset["browser_download_url"] | ""), latest};
     }
   }
-  status("No compatible firmware in this release");
+  updateStatus("No compatible firmware in this release");
   return {};
+#endif
 }
 
-String checkGithubUpdate() {
+ReleaseAsset checkGithubUpdate() {
   const auto& config = deviceConfig();
   if (!*config.githubOwner || !*config.githubRepo) {
-    status("GitHub updates are not configured");
+    updateStatus("GitHub updates are not configured");
     return {};
   }
-  if (time(nullptr) < ValidTime) {
-    status("Wait for network time to sync");
+#ifndef DESKBUDDY_WOKWI
+  if (!deviceConfigAllowsGithubOta() || !signedFirmwareAvailable()) {
+    updateStatus("Signed OTA unavailable. Update via USB.");
     return {};
   }
-  status("Checking GitHub releases...");
+#endif
+  if (!clockReady()) {
+    updateStatus("Wait for network time to sync");
+    return {};
+  }
+  updateStatus("Checking GitHub releases...");
   String version;
-  String asset = githubAsset(version);
-  if (!asset.length()) return {};
+  auto asset = githubAsset(version);
+  if (!asset.url.length()) return {};
 
   char message[80];
-  if (!deviceConfigAllowsGithubOta()) {
-    status("GitHub install unavailable. Use your own build.");
-    return {};
-  }
   snprintf(message, sizeof(message), "%s available", version.c_str());
-  status(message);
+  updateStatus(message);
   return asset;
 }
 
-void installGithubUpdate(const String& asset) {
-  status("Downloading firmware...");
+void installGithubUpdate(const ReleaseAsset& asset) {
+  updateStatus("Downloading firmware...");
   WiFiClientSecure client;
   HTTPClient http;
-  if (githubGet(client, http, asset) != HTTP_CODE_OK) {
-    status("Firmware download failed");
+  if (githubGet(client, http, asset.url) != HTTP_CODE_OK) {
+    updateStatus("Firmware download failed");
     return;
   }
   const int length = http.getSize();
-  if (length <= 0 || !Update.begin(length)) {
-    status("Firmware size rejected");
+  if (length <= 0) {
+    updateStatus("Firmware size rejected");
     return;
   }
   auto& stream = http.getStream();
   uint8_t buffer[1024];
   int remaining = length;
+  SignedFirmware image;
+  image.begin(length, &asset.version);
   const uint32_t deadline = millis() + 3 * 60 * Second;
   uint32_t idleDeadline = millis() + 10 * Second;
   while (remaining && !due(millis(), deadline) && !due(millis(), idleDeadline)) {
@@ -440,17 +465,17 @@ void installGithubUpdate(const String& asset) {
     }
     const int limit = min(remaining, min(available, static_cast<int>(sizeof(buffer))));
     const int count = stream.read(buffer, limit);
-    if (count <= 0 || Update.write(buffer, count) != static_cast<size_t>(count)) break;
+    if (count <= 0 || !image.write(buffer, count)) break;
     remaining -= count;
     idleDeadline = millis() + 10 * Second;
     delay(1);
   }
-  if (remaining || !Update.end()) {
-    Update.abort();
-    status("Firmware download incomplete or invalid");
+  if (remaining || !image.finish()) {
+    image.abort();
+    updateStatus(image.error() ? image.error() : "Firmware download incomplete");
     return;
   }
-  status("Update installed. Rebooting...");
+  updateStatus("Update installed. Rebooting...");
   delay(500);
   ESP.restart();
 }
@@ -464,7 +489,6 @@ class NetworkService {
     dailyEnergyBegin();
 #ifdef DESKBUDDY_WOKWI
     WiFi.begin("Wokwi-GUEST", "");
-    // The network clock is shared with the hardware build.
 #else
     manager.setDebugOutput(false);
     manager.setConfigPortalBlocking(false);
@@ -472,6 +496,10 @@ class NetworkService {
     manager.setConnectTimeout(8);
     manager.setSaveConnectTimeout(8);
     manager.setEnableConfigPortal(false);
+    const char* setupMenu[] = {"wifi", "custom", "exit"};
+    manager.setMenu(setupMenu, sizeof(setupMenu) / sizeof(setupMenu[0]));
+    manager.setCustomMenuHTML("<form action='/deskbuddy-devices'><button>DeskBuddy devices</button></form><br>");
+    manager.setWebServerCallback([this] { registerIntegrationPortal(*manager.server); });
     if (!manager.autoConnect("DeskBuddy-Setup")) {
       const auto& config = deviceConfig();
       if (*config.wifiSsid && strcmp(config.wifiSsid, "YOUR_WIFI_SSID") != 0) {
@@ -483,6 +511,7 @@ class NetworkService {
       }
     }
 #endif
+    networkStarted.store(true);
     for (;;) {
       maintainConnection();
       const uint32_t now = millis();
@@ -505,11 +534,11 @@ class NetworkService {
         if (githubCheckPending && !internetBusy) {
           githubCheckPending = false;
           githubCandidate = checkGithubUpdate();
-          setUpdateAvailable(githubCandidate.length() != 0);
+          setUpdateAvailable(githubCandidate.url.length() != 0);
         } else if (githubInstallPending && !internetBusy) {
           githubInstallPending = false;
-          String asset = std::move(githubCandidate);
-          githubCandidate.remove(0);
+          auto asset = std::move(githubCandidate);
+          githubCandidate = {};
           setUpdateAvailable(false);
           installGithubUpdate(asset);
         } else {
@@ -539,7 +568,7 @@ class NetworkService {
   bool purifierTargetOn = false;
   bool internetBusy = false, printerReadback = false;
   bool githubCheckPending = false, githubInstallPending = false;
-  String githubCandidate;
+  ReleaseAsset githubCandidate;
 
   void setUpdateAvailable(bool available) {
     network.updateAvailable = available;
@@ -568,19 +597,23 @@ class NetworkService {
 
   void openPortal() {
 #ifdef DESKBUDDY_WOKWI
-    notify("Wokwi uses Wokwi-GUEST");
+    disconnect();
+    wifiStatus("Connecting to Wokwi-GUEST...");
+    if (!WiFi.reconnect()) WiFi.begin("Wokwi-GUEST", "");
 #else
     if (portalActive()) return;
     fallbackPending = false;
     disconnect();
-    manager.startConfigPortal("DeskBuddy-Setup");
+    randomAccessCode(network.setupPassword);
+    manager.startConfigPortal("DeskBuddy-Setup", network.setupPassword);
     if (portalActive()) {
       strlcpy(network.ssid, "DeskBuddy-Setup", sizeof(network.ssid));
-      strlcpy(network.ip, "192.168.4.1", sizeof(network.ip));
+      strlcpy(network.ip, WiFi.softAPIP().toString().c_str(), sizeof(network.ip));
       publish(WifiChanged);
-      status("Connect to DeskBuddy-Setup to configure WiFi");
+      wifiStatus("Join DeskBuddy-Setup using the key shown above.");
     } else {
-      status("WiFi setup could not start");
+      network.setupPassword[0] = '\0';
+      wifiStatus("Wi-Fi setup could not start");
     }
 #endif
   }
@@ -589,15 +622,17 @@ class NetworkService {
     if (!online) return;
     online = false;
     githubCheckPending = githubInstallPending = printerReadback = false;
-    githubCandidate.remove(0);
+    githubCandidate = {};
     setUpdateAvailable(false);
     lightReadbacks = 0;
     web.stop();
+    updateStatus("");
     if (mdns) {
       MDNS.end();
       mdns = false;
     }
     network.printer.ok = false;
+    network.printer.issue = printerConfigured() ? PrinterIssue::None : PrinterIssue::NotConfigured;
     network.bulb.ok = network.switches[0].ok = network.switches[1].ok = network.plug.ok = false;
     dailyEnergySample(network.plug);
     strlcpy(network.ssid, "Offline", sizeof(network.ssid));
@@ -610,7 +645,7 @@ class NetworkService {
       changes |= PurifierCommandDone;
     }
     publish(changes);
-    status("WiFi disconnected");
+    wifiStatus("Wi-Fi disconnected");
   }
 
   void connect() {
@@ -620,15 +655,13 @@ class NetworkService {
     strlcpy(network.ssid, WiFi.SSID().c_str(), sizeof(network.ssid));
     strlcpy(network.ip, WiFi.localIP().toString().c_str(), sizeof(network.ip));
     publish(WifiChanged);
-    web.listen();
     mdns = MDNS.begin("deskbuddy");
-    if (mdns) MDNS.addService("http", "tcp", 80);
     if (!timeStarted) {
       const auto& config = deviceConfig();
       configTzTime(config.timeZone, config.ntpServer);
       timeStarted = true;
     }
-    status("Connected");
+    wifiStatus("Connected");
   }
 
   void maintainConnection() {
@@ -636,11 +669,12 @@ class NetworkService {
     if (portalActive()) {
       manager.process();
       if (portalActive()) return;
+      network.setupPassword[0] = '\0';
       if (WiFi.status() != WL_CONNECTED) {
         strlcpy(network.ssid, "Offline", sizeof(network.ssid));
         strlcpy(network.ip, "--", sizeof(network.ip));
         publish(WifiChanged);
-        status("WiFi setup ended. Open Settings to retry.");
+        wifiStatus("Wi-Fi setup ended. Open Settings to retry.");
         WiFi.reconnect();
       }
     }
@@ -724,8 +758,8 @@ class NetworkService {
       acceptPrinter(current, std::move(file));
       return true;
     }
-    if (network.printer.ok) {
-      network.printer = {};
+    if (network.printer.ok || network.printer.issue != current.issue) {
+      network.printer = current;
       printerFile = {};
       resetPrinterJob();
       publish(PrinterChanged);
@@ -881,7 +915,7 @@ class NetworkService {
       } else purifierConfirmAt = millis() + PurifierConfirmDelay;
       return true;
     }
-    const bool clockValid = time(nullptr) >= ValidTime;
+    const bool clockValid = clockReady();
     if (clockValid && !clockWasValid) polls[0] = polls[1] = now;
     clockWasValid = clockValid;
     constexpr uint32_t intervals[] = {WeatherInterval, AirInterval, PrinterInterval, TuyaInterval, PurifierInterval};
@@ -921,20 +955,23 @@ class NetworkService {
       return;
     }
 #ifdef DESKBUDDY_WOKWI
-    if (command.action == Action::GithubCheckUpdate || command.action == Action::GithubInstallUpdate) {
-      status("GitHub OTA is available on CYD");
+    if (command.action == Action::GithubInstallUpdate || command.action == Action::EnableWebUpdate) {
+      updateStatus("Web OTA installs signed firmware on CYD hardware.");
       return;
     }
 #endif
     if (!online) {
       if (command.action == Action::PurifierPower) publish(PurifierCommandDone);
-      notify("WiFi offline");
+      if (command.action == Action::GithubCheckUpdate || command.action == Action::GithubInstallUpdate ||
+          command.action == Action::EnableWebUpdate) updateStatus("Connect to Wi-Fi first.");
+      else notify("Wi-Fi offline");
       return;
     }
 
     bool success = false;
     int light = -1;
     bool printer = false;
+    int printerResponse = 0;
     switch (command.action) {
       case Action::BulbPower: success = tuyaSetBulb(command.a != 0); light = 0; break;
       case Action::BulbBrightness: success = tuyaSetBulbBright(command.a); light = 0; break;
@@ -946,7 +983,27 @@ class NetworkService {
         success = tuyaSetSwitch(command.a, command.b != 0);
         light = command.a + 1;
         break;
-      case Action::PlugPower: success = tuyaSetPlug(command.a != 0); light = 3; break;
+      case Action::PlugPower:
+        if (plugCommandExpired(millis(), command.queuedAt)) {
+          notify("Plug command expired");
+          return;
+        }
+        if (command.a == 0) {
+          const bool fresh = pollPrinter();
+          const auto state = plugOffState(network.printer, fresh);
+          if (!canTurnPlugOff(state, command.b != 0)) {
+            notify(state == PlugOffState::Offline ? "Printer offline. Confirm again to cut power." :
+                                                    "Plug stays on: printer not confirmed idle");
+            return;
+          }
+          if (plugCommandExpired(millis(), command.queuedAt)) {
+            notify("Plug command expired");
+            return;
+          }
+        }
+        success = tuyaSetPlug(command.a != 0);
+        light = 3;
+        break;
       case Action::PurifierPower:
         if (!network.purifier.configured) {
           publish(PurifierCommandDone);
@@ -968,7 +1025,7 @@ class NetworkService {
           notify("Pause expired or print job changed");
           return;
         }
-        success = printerPost("/printer/print/pause");
+        printerResponse = printerPost("/printer/print/pause");
         printer = true;
         break;
       case Action::PrinterResume:
@@ -976,7 +1033,7 @@ class NetworkService {
           notify("Resume expired or paused job changed");
           return;
         }
-        success = printerPost("/printer/print/resume");
+        printerResponse = printerPost("/printer/print/resume");
         printer = true;
         break;
       case Action::PrinterCancel:
@@ -984,21 +1041,25 @@ class NetworkService {
           notify("Cancel expired or print job changed");
           return;
         }
-        success = printerPost("/printer/print/cancel");
+        printerResponse = printerPost("/printer/print/cancel");
         printer = true;
         break;
       case Action::GithubCheckUpdate:
         if (!githubInstallPending) githubCheckPending = true;
         return;
       case Action::GithubInstallUpdate:
-        if (deviceConfigAllowsGithubOta() && !githubCheckPending && githubCandidate.length()) {
+        if (deviceConfigAllowsGithubOta() && signedFirmwareAvailable() && !githubCheckPending && githubCandidate.url.length()) {
           githubInstallPending = true;
         }
         return;
       case Action::EnableWebUpdate: web.open(); return;
       case Action::WifiSetup: return;
     }
-    if (!success) notify(printer ? "Printer did not accept the command" : "Device did not accept the command");
+    if (printer) {
+      if (printerResponse == HTTP_CODE_UNAUTHORIZED || printerResponse == HTTP_CODE_FORBIDDEN)
+        notify("Moonraker authorization failed");
+      else if (printerResponse < 200 || printerResponse >= 300) notify("Printer did not accept the command");
+    } else if (!success) notify("Device did not accept the command");
     if (light >= 0) lightReadbacks |= 1U << light;
     if (printer) printerReadback = true;
   }
@@ -1057,6 +1118,7 @@ class LocalPreferences {
       dose.minute = constrain(state.getInt(key("md", i, "m"), 0), 0, 59);
       dose.enabled = state.getBool(key("md", i, "e"), i < 2);
       dose.firedYday = state.getInt(key("md", i, "f"), -1);
+      dose.dismissedDay = state.getInt(key("md", i, "d"), -1);
       dose.taken = state.getBool(key("md", i, "t"), false);
       dose.snoozeUntil = state.getLong64(key("md", i, "s"), 0);
     }
@@ -1095,6 +1157,7 @@ class LocalPreferences {
       saveInt(key("md", i, "m"), dose.minute, saved.minute);
       saveBool(key("md", i, "e"), dose.enabled, saved.enabled);
       saveInt(key("md", i, "f"), dose.firedYday, saved.firedYday);
+      saveInt(key("md", i, "d"), dose.dismissedDay, saved.dismissedDay);
       saveBool(key("md", i, "t"), dose.taken, saved.taken);
       if (dose.snoozeUntil != saved.snoozeUntil &&
           state.putLong64(key("md", i, "s"), dose.snoozeUntil)) {
@@ -1161,7 +1224,8 @@ void updateReminders() {
       char label[40];
       snprintf(label, sizeof(label), "Dose %d - %02d:%02d",
                i + 1, g_work.meds[i].hour, g_work.meds[i].minute);
-      uiShowReminder(4, i, "Take medicine", label);
+      uiShowReminder(g_work.medEventMissed ? MissedMedicineReminder : 4, i,
+                     g_work.medEventMissed ? "Missed reminder" : "Medicine", label);
       break;
     }
   }
@@ -1175,7 +1239,9 @@ void setup() {
                              resetReason == ESP_RST_INT_WDT || resetReason == ESP_RST_WDT;
   Serial.printf("DeskBuddy " DESKBUDDY_VERSION " reset=%d watchdog=%s\n",
                 static_cast<int>(resetReason), watchdogReset ? "yes" : "no");
+  Serial.println(firmwareBoardMarker());
   deviceConfigBegin();
+  if (!printerConfigured()) network.printer.issue = PrinterIssue::NotConfigured;
   network.purifier.configured = purifierConfigured();
   if (*purifierConfig().name)
     strlcpy(network.purifier.name, purifierConfig().name, sizeof(network.purifier.name));
@@ -1184,11 +1250,12 @@ void setup() {
   preferences.load();
   soundBegin();
   uiBegin();
+  uiUpdatePrinter(network.printer, network.plug);
   uiUpdatePurifier(network.purifier);
 #ifdef DESKBUDDY_WOKWI
   simButtonsBegin();
 #endif
-  uiSetStatus("Connecting WiFi...");
+  uiSetWifiStatus("Connecting to Wi-Fi...");
   uiUpdateClock();
   uiUpdateTimer();
   uiUpdateWork();
@@ -1211,7 +1278,7 @@ void setup() {
       xTaskCreatePinnedToCore(networkLoop, "deskbuddy-net", 10240, nullptr, 1,
                              nullptr, 0) != pdPASS) {
     commands = nullptr;
-    uiSetStatus("Network service could not start");
+    uiSetWifiStatus("Network service could not start");
   }
 }
 
@@ -1227,6 +1294,7 @@ void loop() {
   profileUiTick(profileClock() - uiStarted);
   profileUiReport();
 #endif
+  verifyFirmwareBoot(deviceConfigReady() && networkStarted.load() && internetRequests && uiFlushCount());
   soundTick();
   if (snapshotLock) paintNetwork();
   const uint32_t now = millis();

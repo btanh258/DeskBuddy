@@ -16,23 +16,24 @@ Nếu board thực tế dùng ILI9341, thay `-DST7789_2_DRIVER=1` bằng `-DILI9
 
 ## Mạng và dữ liệu
 
-Ở lần cài đầu, kết nối mạng **DeskBuddy-Setup** và dùng trang cấu hình Wi-Fi của thiết bị. Wi-Fi đã lưu được dùng lại khi khởi động. Có thể thêm `WIFI_SSID` và `WIFI_PASS` vào cấu hình riêng trước khi build.
+Ở lần cài đầu, mở **Settings → Wi-Fi** để xem **Setup key**. Kết nối mạng WPA **DeskBuddy-Setup** bằng khóa đó. Khóa được tạo riêng cho mỗi phiên, cổng tự đóng sau 3 phút. Dùng mục Wi-Fi để chọn mạng của bạn. Wi-Fi đã lưu được dùng lại khi khởi động.
 
-Sao chép `include/config.h.example` thành `include/config.h`. Đặt IP của máy in và thiết bị Tuya theo mạng nhà, thêm khóa Tuya 16 ký tự, rồi build và nạp lại. Giữ file cấu hình riêng và file firmware đã build từ nó trên máy của bạn vì chúng có thể chứa thông tin đăng nhập. Đồng hồ cần NTP để báo thức và lịch thuốc chạy đúng giờ sau khi cấp nguồn.
+Để thay đổi tích hợp, chọn **Wi-Fi setup** trên CYD, vào mạng setup rồi chọn **DeskBuddy devices** tại `http://192.168.4.1`. Ô trống giữ giá trị đã lưu. Dùng **Disable** để tạm dừng và giữ cấu hình, hoặc **Clear** để xóa giá trị đang dùng. Nhập IP và khóa cục bộ 16 byte cho Tuya. Chọn **Save and restart** để áp dụng.
+
+Nếu muốn cài sẵn lúc build, sao chép `include/config.h.example` thành `include/config.h`. Khi nội dung cấu hình build không đổi, cài đặt qua portal được giữ sau reboot. Bản tải công khai đọc NVS, gồm dữ liệu chuyển từ bản ghi v1 cũ. Giữ file cấu hình và binary riêng trên máy của bạn. **Home** và **Settings → Wi-Fi** hiện trạng thái khi đang chờ giờ NTP.
 
 ## Cập nhật
 
-Bản phát hành đi kèm binary CYD dùng cấu hình mẫu. Dùng PlatformIO qua USB nếu nạp lần đầu hoặc cần thay bảng phân vùng. Bản Wokwi dành cho mô phỏng.
+Release có `firmware-config-v1-cyd.bin` là binary ứng dụng thô và `firmware-config-v1-cyd.signed.bin` là gói OTA cho CYD. Dùng PlatformIO qua USB để nạp lần đầu, thay bootloader hoặc bảng phân vùng. Bản Wokwi dành cho mô phỏng.
 
-- **Web OTA**. Trên thiết bị chọn **Settings → Update → Open web OTA**. Trong 5 phút, mở `http://<IP>/update` từ cùng mạng LAN, điền người dùng `deskbuddy` và mã đang hiện trên thiết bị, sau đó tải `firmware.bin` của env `desk-buddy-cyd` hoặc tệp `firmware-config-v1-cyd.bin` của bản phát hành công khai nếu thiết bị đã lưu cấu hình riêng. Dùng trên mạng LAN tin cậy vì địa chỉ này dùng HTTP.
-- **GitHub OTA**. Chọn **Settings → Update → Check update** rồi **Install update** khi có bản mới tương thích. Tính năng này dùng cho CYD với driver ST7789 theo cấu hình phát hành. Kho mặc định là `btanh258/DeskBuddy`. Bản phát hành công khai cần có số phiên bản cao hơn và tệp `firmware-config-v1-cyd.bin`. [GitHub Releases](https://github.com/btanh258/DeskBuddy/releases)
-- **Nâng cấp từ 1.5.0**. Firmware 1.5.0 tìm tệp `firmware.bin` khi kiểm tra GitHub, vì vậy lần nâng cấp này cần USB hoặc Web OTA. Nếu dùng cấu hình mẫu, có thể tải `firmware-config-v1-cyd.bin` của bản mới lên trang Web OTA. Nếu dùng cấu hình riêng, build bản mới với chính tệp `include/config.h` của bạn, nạp qua USB hoặc Web OTA, rồi cho DeskBuddy khởi động một lần để lưu cấu hình. Từ 1.5.2, GitHub OTA có thể cài các bản công khai tương thích có số phiên bản cao hơn và đọc lại cấu hình đã lưu. Khi cần đổi cấu hình riêng, biên dịch và nạp bản có `config.h` mới. Xóa toàn bộ flash sẽ xóa cả cấu hình đã lưu.
+- **Web OTA**. Mở **Settings → Update → Open web OTA**. Trong 5 phút, vào `http://<IP>/update` từ cùng subnet. Đăng nhập Digest bằng tên `deskbuddy` và mã hiện trên CYD, rồi tải gói `.signed.bin` có phiên bản mới hơn. Dùng Web OTA trong mạng quản trị tin cậy vì trình duyệt kết nối qua HTTP.
+- **GitHub OTA**. Chọn **Settings → Update → Check update** rồi **Install update**. Firmware kiểm tra chữ ký ECDSA P-256, board, phiên bản, độ dài và SHA-256 trước khi kích hoạt slot mới. Bootloader giữ bản cũ trong lúc bản mới kiểm tra NVS, giao diện và tác vụ nền. [GitHub Releases](https://github.com/btanh258/DeskBuddy/releases)
+- **Chuyển từ firmware cũ**. Với 1.5.2–2.0.1 đã dùng bảng phân vùng tương thích, trình cập nhật cũ có thể cài binary thô của bản phát hành mới một lần để nhận khóa công khai. Nạp qua USB nếu bootloader cũ thiếu rollback hoặc khi cần đường phục hồi. Bản 1.5.0 cần USB hoặc Web OTA cũ. Khi 1.5.0 có cấu hình riêng chưa lưu lên NVS, hãy build bản mới từ `include/config.h` riêng của board. Xóa toàn bộ flash sẽ xóa cấu hình đã lưu.
+- Bản build từ source cần khóa công khai để mở OTA. [Chuẩn bị khóa và ký gói](RUNNER.md)
 - Có thể đặt `GITHUB_OWNER` và `GITHUB_REPO` trong `include/config.h` để dùng kho công khai khác. Để trống cả hai giá trị để tắt GitHub OTA.
 
 ## Máy lọc không khí Xiaomi
 
 **Conditions → Purifier 4** đọc dữ liệu qua LAN từ Xiaomi Smart Air Purifier 4 (model `zhimi.airp.mb5`). **On · Auto** nghĩa là máy đang bật ở chế độ tự động. Chạm ô trạng thái để bật hoặc tắt nguồn. DeskBuddy đọc lại cả trạng thái nguồn lẫn chế độ sau khi gửi lệnh.
 
-Điền `PURIFIER_IP` và `PURIFIER_TOKEN` vào `include/config.h` riêng. Có thể đặt `PURIFIER_NAME` cho tên tab và `PURIFIER_DEVICE_ID` để xác minh ID thiết bị. Để ID bằng 0 nếu chưa biết. PM2.5 của cảm biến trong nhà được hiển thị riêng với AQI ngoài trời.
-
-Build một bản cục bộ có cấu hình riêng, nạp qua USB hoặc Web OTA rồi khởi động một lần. Firmware ghi cấu hình máy lọc thành một mục NVS riêng và giữ định dạng cấu hình Wi-Fi, máy in, Tuya hiện tại. Các bản GitHub OTA sau đọc lại dữ liệu đã lưu. Bản tải công khai dùng cấu hình mẫu với thông tin máy lọc để trống.
+Trong **DeskBuddy devices**, chọn **Enable**, nhập IP và token gồm 32 chữ số hex. **Disable** giữ thông tin để bật lại. **Clear** xóa cấu hình máy lọc đang dùng, kể cả khi bản ghi v1 được giữ để phục hồi firmware cũ. Có thể đặt `PURIFIER_NAME` và `PURIFIER_DEVICE_ID` trong cấu hình build riêng, với ID bằng 0 nếu chưa biết. PM2.5 cảm biến trong nhà hiển thị riêng với AQI ngoài trời.

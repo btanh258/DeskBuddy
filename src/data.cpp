@@ -1,5 +1,6 @@
 #include "data.h"
 #include "device_config.h"
+#include "sim_clock.h"
 
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
@@ -45,6 +46,18 @@ String weatherCoordinates() {
          "&longitude=" + String(config.weatherLon, 3);
 }
 
+String forecastTimezone() {
+  String encoded;
+  for (const char* ch = integrationConfig().weatherTimezone; *ch; ++ch) {
+    if (*ch == '/') encoded += "%2F";
+    else if (*ch == '+') encoded += "%2B";
+    else if ((*ch >= 'A' && *ch <= 'Z') || (*ch >= 'a' && *ch <= 'z') ||
+             (*ch >= '0' && *ch <= '9') || *ch == '_' || *ch == '-') encoded += *ch;
+    else return "auto";
+  }
+  return encoded.length() ? encoded : String("auto");
+}
+
 // Open-Meteo returns some numbers without a decimal point (e.g. 25, 0).
 // ArduinoJson reports those as int, not float, so a strict is<float>()
 // check rejects a perfectly good forecast and the whole page stays
@@ -67,10 +80,7 @@ bool getWeatherJson(const String& url, JsonDocument& doc,
                     const JsonDocument& filter) {
   WeatherClient client;
 #ifdef DESKBUDDY_WOKWI
-  // In the simulator the clock is unreliable (NTP is blocked, the time
-  // is only seeded from the printer), so a live certificate can look
-  // not-yet-valid or expired and TLS would fail forever. Skip the CA
-  // check in the sim only; the real board still checks the CA bundle.
+  // Allow the simulated weather connection to obtain a date even while its clock is unset.
   client.setInsecure();
 #else
   client.useBuiltinCACertBundle();
@@ -81,7 +91,17 @@ bool getWeatherJson(const String& url, JsonDocument& doc,
   if (!http.begin(client, url)) return false;
   http.setConnectTimeout(3500);
   http.setTimeout(3500);
-  return http.GET() == HTTP_CODE_OK &&
+#ifdef DESKBUDDY_WOKWI
+  if (!clockReady()) {
+    const char* headers[] = {"Date"};
+    http.collectHeaders(headers, 1);
+  }
+#endif
+  const int code = http.GET();
+#ifdef DESKBUDDY_WOKWI
+  if (code > 0) seedSimulatorClock(http.header("Date").c_str());
+#endif
+  return code == HTTP_CODE_OK &&
          !deserializeJson(doc, http.getStream(),
                           DeserializationOption::Filter(filter));
 }
@@ -101,7 +121,7 @@ bool readForecast(JsonDocument& doc) {
           "&hourly=temperature_2m,weather_code,precipitation"
           "&daily=weather_code,temperature_2m_max,temperature_2m_min,"
           "precipitation_probability_max,sunrise,sunset"
-          "&timezone=Asia%2FHo_Chi_Minh&forecast_days=8&forecast_hours=48",
+          "&timezone=" + forecastTimezone() + "&forecast_days=8&forecast_hours=48",
       doc, filter);
 }
 

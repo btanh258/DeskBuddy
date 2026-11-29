@@ -16,6 +16,9 @@ firmware.bin
 *.map
 .DS_Store
 Thumbs.db
+__pycache__/
+# Private OTA signing material belongs outside the repository.
+/deskbuddy-ota-*.pem
 # Any file the user was given separately that contains Tuya keys
 devices.json
 snapshot.json

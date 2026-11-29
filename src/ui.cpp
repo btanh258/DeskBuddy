@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "panel.h"
+#include "printer_power.h"
 #include "runtime.h"
 #include "profile.h"
 #include "version.h"
@@ -48,7 +49,7 @@ struct Fields {
   lv_obj_t *printerState, *file, *printProgress, *progressBar, *layer, *head, *bed;
   lv_obj_t *fan, *z, *printTime, *printLeft, *printPower, *printFinish, *printFinishIcon, *printFilament, *printMessage;
   lv_obj_t *pauseButton, *resumeButton, *cancelButton;
-  lv_obj_t *wifi, *ip, *status, *brightnessValue, *otaUrl, *githubUpdateButton;
+  lv_obj_t *wifi, *ip, *wifiDetail, *status, *brightnessValue, *otaUrl, *githubUpdateButton;
   lv_obj_t *workTime, *workState, *workButton, *workPause;
   lv_obj_t *water, *move, *waterReminder, *medCount, *medRow[WORK_MED_MAX];
   lv_obj_t *medTime[WORK_MED_MAX], *medToggle[WORK_MED_MAX];
@@ -64,7 +65,8 @@ int backlight = 90, reminderKind = 0, reminderSlot = -1;
 int awakeMode = AwakeModeCount - 1;
 bool backlightSleeping = false, touchDown = false, wakingTouch = false;
 uint32_t lastTouchAt = 0;
-bool plugArmed = false, printerOfflineNotified = false;
+PlugOffState plugConfirmation = PlugOffState::Blocked;
+bool printerOfflineNotified = false;
 PrintConfirm printConfirm = PrintConfirm::None;
 uint32_t printConfirmAt = 0, printConfirmSession = 0;
 uint32_t plugArmedAt = 0, toastAt = 0, tickAt = 0;
@@ -76,7 +78,14 @@ PrinterData printerData;
 BulbState bulbData;
 SwitchState switchData[2];
 PlugState plugData;
-char ssid[36] = "Offline", ip[20] = "--", status[96] = "";
+char ssid[36] = "Offline", ip[20] = "--";
+char wifiStatus[80] = "", updateStatus[80] = "";
+#ifdef DESKBUDDY_WOKWI
+constexpr char WaitingForTime[] = "Waiting for time";
+#else
+constexpr char WaitingForTime[] = "Waiting for NTP";
+#endif
+char setupPassword[11] = "";
 lv_obj_t *body = nullptr, *headerPanel = nullptr, *reminder = nullptr, *toast = nullptr;
 lv_obj_t* forecastHeaderButton = nullptr;
 bool purifierPowerPending = false;
@@ -789,6 +798,11 @@ void updateAwakeCaption(lv_obj_t* button) {
 void updateSettingsWifi() {
   format(fields.wifi, "Wi-Fi: %s", ssid);
   format(fields.ip, "IP: %s", ip);
+  if (*setupPassword) format(fields.wifiDetail, "Setup key: %s", setupPassword);
+  else put(fields.wifiDetail, clockReady() ? "Time ready" : WaitingForTime);
+}
+
+void updateSettingsOtaUrl() {
   if (strcmp(ip, "--") == 0) put(fields.otaUrl, "Web OTA: connect to Wi-Fi");
   else format(fields.otaUrl, "Web OTA: http://%s/update", ip);
 }
@@ -809,17 +823,33 @@ void buildSettings() {
     auto* rows = list(body, contentTop, 116);
     fields.wifi = wrappedLabel(rows, "", 0, 0, 286, &lv_font_montserrat_20);
     fields.ip = label(rows, "", 0, 0, 286);
-    fields.status = wrappedLabel(rows, "", 0, 0, 286, &lv_font_montserrat_16, muted);
+    fields.wifiDetail = label(rows, "", 0, 0, 286, &lv_font_montserrat_16);
+    fields.status = wrappedLabel(rows, wifiStatus, 0, 0, 286, &lv_font_montserrat_16, muted);
+#ifdef DESKBUDDY_WOKWI
+    button(body, "Connect Wi-Fi", margin, footerY, contentWidth, actionHeight, NetAction, 10, green);
+#else
     button(body, "Wi-Fi setup", margin, footerY, contentWidth, actionHeight, NetAction, 10, green);
+#endif
+    updateSettingsWifi();
   } else if (view == View::Update) {
     header("Firmware update", true);
     label(body, "DeskBuddy v" DESKBUDDY_VERSION, 12, 59, 296);
+#ifdef DESKBUDDY_WOKWI
+    auto* rows = list(body, 94, 82);
+    fields.status = wrappedLabel(rows, *updateStatus ? updateStatus : "Rebuild and restart Wokwi to install.",
+                                 0, 0, 280);
+    fields.githubUpdateButton = button(body, "Check update", margin, footerY, 148, actionHeight,
+                                       NetAction, 12, green);
+    button(body, "Web OTA info", 164, footerY, 148, actionHeight, NetAction, 11);
+#else
     fields.otaUrl = wrappedLabel(body, "", 12, 83, 296, &lv_font_montserrat_14, muted);
     auto* rows = list(body, 126, 50);
-    fields.status = wrappedLabel(rows, "", 0, 0, 280);
+    fields.status = wrappedLabel(rows, updateStatus, 0, 0, 280);
     fields.githubUpdateButton = button(body, githubUpdateAvailable ? "Install update" : "Check update",
                                        margin, footerY, 148, actionHeight, NetAction, 12, green);
     button(body, "Open web OTA", 164, footerY, 148, actionHeight, NetAction, 11, green);
+    updateSettingsOtaUrl();
+#endif
   } else {
     header("Settings");
     viewButton(LV_SYMBOL_VOLUME_MID "  Display & sound", margin, 60, contentWidth, 52, View::Display);
@@ -869,7 +899,7 @@ void buildWork() {
 
 void rebuildPage() {
   printConfirm = PrintConfirm::None;
-  plugArmed = false;
+  plugConfirmation = PlugOffState::Blocked;
   stopwatchRenderedSeconds = -1;
   if (toast) {
     lv_obj_del(toast);
@@ -900,8 +930,6 @@ void rebuildPage() {
       break;
     case Settings:
       buildSettings();
-      updateSettingsWifi();
-      put(fields.status, status);
       break;
     case Work:
       buildWork();
@@ -918,6 +946,34 @@ void rebuildPage() {
 void request(NetworkAction action, int a = 0, int b = 0, int c = 0) {
   // No toast on success: the switch/slider itself shows the new state.
   if (!networkRequest(action, a, b, c)) uiShowToast("Network busy. Try again.");
+}
+
+void togglePlugPower() {
+  if (!plugData.ok) return;
+  if (!plugData.on) {
+    plugConfirmation = PlugOffState::Blocked;
+    request(NetworkAction::PlugPower, 1);
+    return;
+  }
+
+  const auto state = plugOffState(printerData, printerFresh());
+  if (state == PlugOffState::Blocked) {
+    plugConfirmation = PlugOffState::Blocked;
+    uiShowToast("Plug stays on: printer not confirmed idle");
+    return;
+  }
+
+  const uint32_t now = millis();
+  if (plugConfirmation != state || plugCommandExpired(now, plugArmedAt)) {
+    plugConfirmation = state;
+    plugArmedAt = now;
+    uiShowToast(state == PlugOffState::Offline ? "Printer offline.\nTap again to cut power." :
+                                               "Tap again to turn off Plug i7");
+    return;
+  }
+
+  plugConfirmation = PlugOffState::Blocked;
+  request(NetworkAction::PlugPower, 0, state == PlugOffState::Offline);
 }
 
 void clearPrinterConfirmation() {
@@ -996,6 +1052,7 @@ void reminderActionTap() {
   }
   if (reminderKind == 1) workAddGlass();
   if (reminderKind == 4) workMedTaken(reminderSlot);
+  if (reminderKind == MissedMedicineReminder) workMedDismiss(reminderSlot);
   hideReminder();
 }
 
@@ -1110,19 +1167,7 @@ void interact(lv_event_t* event) {
       switch (argument) {
         case 0: request(NetworkAction::BulbPower, !bulbData.on); break;
         case 1: case 2: request(NetworkAction::SwitchPower, argument - 1, !switchData[argument - 1].on); break;
-        case 3:
-          // The plug powers the printer: turning it off mid-print ruins
-          // the job, so the first tap only arms, like PrinterCancel.
-          // A second tap within 5 s confirms. Turning on needs no confirm.
-          if (plugData.on && !(plugArmed && millis() - plugArmedAt < 5000)) {
-            plugArmed = true;
-            plugArmedAt = millis();
-            uiShowToast("Tap again to turn off Plug i7");
-          } else {
-            plugArmed = false;
-            request(NetworkAction::PlugPower, !plugData.on);
-          }
-          break;
+        case 3: togglePlugPower(); break;
         case 4:
           if (purifierPowerPending || !purifierData.online || purifierData.on < 0) break;
           if (networkRequest(NetworkAction::PurifierPower, purifierData.on == 0)) {
@@ -1190,6 +1235,7 @@ void interact(lv_event_t* event) {
         med.hour = (med.hour + argument + 24) % 24;
         med.taken = false;
         med.firedYday = -1;
+        med.dismissedDay = -1;
         med.snoozeUntil = 0;
       } else break;
       refreshEditTime();
@@ -1209,6 +1255,7 @@ void interact(lv_event_t* event) {
         med.minute = total % 60;
         med.taken = false;
         med.firedYday = -1;
+        med.dismissedDay = -1;
         med.snoozeUntil = 0;
       } else break;
       refreshEditTime();
@@ -1349,7 +1396,8 @@ void uiTick() {
   }
   if (printConfirm != PrintConfirm::None && millis() - printConfirmAt >= PrintConfirmMs)
     clearPrinterConfirmation();
-  if (plugArmed && millis() - plugArmedAt >= 5000) plugArmed = false;
+  if (plugConfirmation != PlugOffState::Blocked && plugCommandExpired(millis(), plugArmedAt))
+    plugConfirmation = PlugOffState::Blocked;
   if (toast && millis() - toastAt >= 2000) {
     lv_obj_del(toast);
     toast = nullptr;
@@ -1388,7 +1436,7 @@ void uiTick() {
   if (timeout && !backlightSleeping && !touchDown && millis() - lastTouchAt >= timeout) {
     backlightSleeping = true;
     clearPrinterConfirmation();
-    plugArmed = false;
+    plugConfirmation = PlugOffState::Blocked;
     panelBacklight(0);
   }
 }
@@ -1434,7 +1482,7 @@ bool uiShowReminder(int kind, int slot, const char* title, const char* message) 
     lv_obj_del(toast);
     toast = nullptr;
   }
-  if (kind == 4) beepMed();
+  if (kind == 4 || kind == MissedMedicineReminder) beepMed();
   else if (kind == PrintCompleteReminder) beepPrintComplete();
   else alarmLoopStart();
   reminder = box(lv_layer_top(), 0, 0, width, height, canvas);
@@ -1453,7 +1501,7 @@ bool uiShowReminder(int kind, int slot, const char* title, const char* message) 
   } else if (kind == 3) {
     icon = LV_SYMBOL_EYE_OPEN;
     iconColor = green;
-  } else if (kind == 4) {
+  } else if (kind == 4 || kind == MissedMedicineReminder) {
     icon = LV_SYMBOL_PLUS;
     iconColor = green;
   } else if (kind == 7) {
@@ -1464,12 +1512,14 @@ bool uiShowReminder(int kind, int slot, const char* title, const char* message) 
     iconColor = green;
   }
   label(dialog, icon, 12, 12, 26, &lv_font_montserrat_20, iconColor);
-  label(dialog, kind == 4 ? "Medicine" : title, 44, 12, 248, &lv_font_montserrat_20);
+  label(dialog, title, 44, 12, 248, &lv_font_montserrat_20);
   auto* details = box(dialog, 12, 49, 280, 77, surface);
   allowVerticalScroll(details);
   wrappedLabel(details, message, 0, 0, 270);
   if (kind == PrintCompleteReminder) {
     reminderAction = button(dialog, "OK", 12, 132, 280, 52, ReminderDone, 0, green);
+  } else if (kind == MissedMedicineReminder) {
+    reminderAction = button(dialog, "Dismiss", 12, 132, 280, 52, ReminderDone, 0, green);
   } else if (kind == 5 || kind == 6 || kind == 7) {
     // Alarm-style: one red Stop button, full width. No snooze.
     reminderAction = button(dialog, "Stop", 12, 132, 280, 52, ReminderDone, 0, danger);
@@ -1488,17 +1538,20 @@ bool uiShowReminder(int kind, int slot, const char* title, const char* message) 
 }
 
 void uiUpdateClock() {
+  if (active == Settings && view == View::Wifi) updateSettingsWifi();
   if (active != Home || !fields.clock) return;
-  char date[20] = "Syncing time";
+  char date[20];
+  strlcpy(date, WaitingForTime, sizeof(date));
   const time_t now = time(nullptr);
-  if (now > 1700000000) {
+  if (now >= ClockValidSince) {
     struct tm local;
     localtime_r(&now, &local);
     char clock[8];
     strftime(clock, sizeof(clock), "%H:%M", &local);
     put(fields.clock, clock);
     strftime(date, sizeof(date), "%a %d %b", &local);
-  }
+  } else put(fields.clock, "--:--");
+  if (*setupPassword) snprintf(date, sizeof(date), "AP: %s", setupPassword);
   put(fields.date, date);
 }
 
@@ -1710,6 +1763,7 @@ void uiUpdateLights(const BulbState& bulb, const SwitchState switches[2], const 
   switchData[0] = switches[0];
   switchData[1] = switches[1];
   plugData = plug;
+  if (!plug.ok || !plug.on) plugConfirmation = PlugOffState::Blocked;
   if (active != Lights) return;
   updateDeviceState(0, bulb.ok, bulb.on);
   for (int i = 0; i < 2; ++i) updateDeviceState(i + 1, switches[i].ok, switches[i].on);
@@ -1746,9 +1800,11 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug) {
   if (active != Printer || !fields.printerState) return;
   const bool fresh = printerFresh();
   printerRenderedFresh = fresh;
-  if (!fresh && !printerOfflineNotified) {
+  const char* unavailable = printer.issue == PrinterIssue::Unauthorized ? "Moonraker auth failed" :
+                            printer.issue == PrinterIssue::NotConfigured ? "Printer not configured" : "Printer offline";
+  if (!fresh && !printerOfflineNotified && printer.issue != PrinterIssue::NotConfigured) {
     printerOfflineNotified = true;
-    uiShowToast("Printer offline");
+    uiShowToast(unavailable);
   } else if (fresh) {
     printerOfflineNotified = false;
   }
@@ -1765,7 +1821,7 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug) {
   char state[sizeof(printer.state)];
   snprintf(state, sizeof(state), "%s", *printer.phase ? printer.phase : printer.state);
   if (state[0] >= 'a' && state[0] <= 'z') state[0] -= 'a' - 'A';
-  put(fields.printerState, fresh ? state : "Printer offline");
+  put(fields.printerState, fresh ? state : unavailable);
   textColor(fields.printerState, fresh && printer.error ? danger : text);
   put(fields.file, hasJob ? printer.filename : "--");
   put(fields.printMessage, fresh ? printer.message : "");
@@ -1893,10 +1949,13 @@ void uiUpdateWork() {
   }
 }
 
-void uiSetWifi(const char* wifiName, const char* address) {
+void uiSetWifi(const char* wifiName, const char* address, const char* password) {
   snprintf(ssid, sizeof(ssid), "%s", wifiName && *wifiName ? wifiName : "Offline");
   snprintf(ip, sizeof(ip), "%s", address && *address ? address : "--");
-  if (active == Settings) updateSettingsWifi();
+  strlcpy(setupPassword, password, sizeof(setupPassword));
+  if (active == Settings && view == View::Wifi) updateSettingsWifi();
+  if (active == Settings && view == View::Update) updateSettingsOtaUrl();
+  if (active == Home) uiUpdateClock();
 }
 
 void uiSetUpdateAvailable(bool available) {
@@ -1904,7 +1963,12 @@ void uiSetUpdateAvailable(bool available) {
   if (active == Settings) caption(fields.githubUpdateButton, available ? "Install update" : "Check update");
 }
 
-void uiSetStatus(const String& message) {
-  snprintf(status, sizeof(status), "%s", message.c_str());
-  if (active == Settings) put(fields.status, status);
+void uiSetWifiStatus(const char* message) {
+  strlcpy(wifiStatus, message, sizeof(wifiStatus));
+  if (active == Settings && view == View::Wifi) put(fields.status, wifiStatus);
+}
+
+void uiSetUpdateStatus(const char* message) {
+  strlcpy(updateStatus, message, sizeof(updateStatus));
+  if (active == Settings && view == View::Update) put(fields.status, updateStatus);
 }

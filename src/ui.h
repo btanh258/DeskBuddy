@@ -25,13 +25,15 @@ void uiUpdateLights(const BulbState &b, const SwitchState sw[2], const PlugState
 void uiUpdateTimer();
 void uiUpdateWork();              // every second: session, water, meds
 constexpr int PrintCompleteReminder = 8;
+constexpr int MissedMedicineReminder = 9;
 bool uiShowReminder(int kind, int slot, const char* title, const char* msg);  // true if the dialog was shown
 // kind: 1 water, 2 move, 4 medication (3 eye is a toast and chime, no overlay)
 bool uiReminderShowing();        // true while a reminder overlay is up
 bool uiModalBusy();              // reminder or time editor is up
-void uiSetWifi(const char* ssid, const char* ip);
+void uiSetWifi(const char* ssid, const char* ip, const char* setupPassword);
 void uiSetUpdateAvailable(bool available);
-void uiSetStatus(const String& msg);  // status text in Wi-Fi and Update
+void uiSetWifiStatus(const char* message);
+void uiSetUpdateStatus(const char* message);
 void uiShowToast(const char* msg);  // brief overlay, e.g. "Print paused"
 void uiBacklight(int pct);      // 10..100
 int uiAwakeSeconds();          // zero keeps the backlight on

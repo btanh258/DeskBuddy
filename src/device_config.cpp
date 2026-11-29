@@ -1,15 +1,20 @@
 #include "device_config.h"
 
 #include <Preferences.h>
-#include <cstring>
+#include <memory>
+#include <new>
 
 #include "deskbuddy_config.h"
+#if DESKBUDDY_CUSTOM_CONFIG
+#include <esp_crc.h>
+#endif
 
 namespace {
 
 constexpr char storageNamespace[] = "desk-config";
 constexpr char storageKey[] = "v1";
-constexpr char purifierKey[] = "purifier-v1";
+constexpr char legacyPurifierKey[] = "purifier-v1";
+constexpr char configKey[] = "v2";
 
 constexpr DeviceConfig buildConfig{
     WEATHER_LAT, WEATHER_LON, PRINTER_PORT, PIN_BACKLIGHT, PIN_SPEAKER,
@@ -22,12 +27,69 @@ constexpr DeviceConfig buildConfig{
     {},
 };
 
-DeviceConfig current = buildConfig;
 constexpr PurifierConfig buildPurifier{
     PURIFIER_DEVICE_ID, PURIFIER_NAME, PURIFIER_IP, PURIFIER_TOKEN, PURIFIER_MODEL, {}
 };
-PurifierConfig purifier = buildPurifier;
+constexpr IntegrationConfig buildIntegrations{
+    WEATHER_TZ, PRINTER_API_KEY, PRINTER_CA_CERT, PRINTER_TLS != 0,
+    *buildConfig.printerHost != '\0', *buildPurifier.token != '\0' && *buildPurifier.address != '\0'
+};
+
+struct StoredConfig {
+  DeviceConfig device;
+  PurifierConfig purifier;
+  IntegrationConfig integrations;
+  uint32_t buildId;
+};
+static_assert(sizeof(StoredConfig) == 3632, "Keep the v2 storage layout");
+
+StoredConfig current{buildConfig, buildPurifier, buildIntegrations, 0};
 bool storageReady = false;
+
+template <typename T>
+bool load(Preferences& storage, const char* key, T& value) {
+  return storage.getBytesLength(key) == sizeof(value) &&
+         storage.getBytes(key, &value, sizeof(value)) == sizeof(value);
+}
+
+template <size_t N>
+bool terminated(const char (&text)[N]) {
+  return text[N - 1] == '\0';
+}
+
+bool valid(const DeviceConfig& config) {
+  for (const auto& tuya : config.tuya) {
+    if (!terminated(tuya.address) || !terminated(tuya.key)) return false;
+  }
+  return terminated(config.wifiSsid) && terminated(config.wifiPassword) &&
+         terminated(config.timeZone) && terminated(config.ntpServer) &&
+         terminated(config.weatherLocation) && terminated(config.printerHost) &&
+         terminated(config.githubOwner) && terminated(config.githubRepo);
+}
+
+bool valid(const PurifierConfig& config) {
+  return terminated(config.name) && terminated(config.address) &&
+         terminated(config.token) && terminated(config.model);
+}
+
+bool valid(const IntegrationConfig& config) {
+  return terminated(config.weatherTimezone) && terminated(config.printerApiKey) &&
+         terminated(config.printerCa) && config.printerTls <= 1 &&
+         config.printerEnabled <= 1 && config.purifierEnabled <= 1;
+}
+
+bool writeConfig(Preferences& storage, const StoredConfig& config) {
+  return storage.putBytes(configKey, &config, sizeof(config)) == sizeof(config);
+}
+
+#if DESKBUDDY_CUSTOM_CONFIG
+uint32_t buildId() {
+  uint32_t crc = esp_crc32_le(0, reinterpret_cast<const uint8_t*>(&buildConfig), sizeof(buildConfig));
+  crc = esp_crc32_le(crc, reinterpret_cast<const uint8_t*>(&buildPurifier), sizeof(buildPurifier));
+  crc = esp_crc32_le(crc, reinterpret_cast<const uint8_t*>(&buildIntegrations), sizeof(buildIntegrations));
+  return crc ? crc : 1;
+}
+#endif
 
 }  // namespace
 
@@ -35,45 +97,73 @@ void deviceConfigBegin() {
   Preferences storage;
   if (!storage.begin(storageNamespace, false)) return;
 
-  DeviceConfig saved{};
-  const bool loaded = storage.getBytesLength(storageKey) == sizeof(saved) &&
-                      storage.getBytes(storageKey, &saved, sizeof(saved)) == sizeof(saved);
-#if DESKBUDDY_CUSTOM_CONFIG
-  storageReady = (loaded && std::memcmp(&saved, &buildConfig, sizeof(saved)) == 0) ||
-                 storage.putBytes(storageKey, &buildConfig, sizeof(buildConfig)) == sizeof(buildConfig);
-#else
-  if (loaded) current = saved;
-  storageReady = loaded || !storage.isKey(storageKey);
-#endif
-  PurifierConfig savedPurifier{};
-  const bool loadedPurifier = storage.getBytesLength(purifierKey) == sizeof(savedPurifier) &&
-                              storage.getBytes(purifierKey, &savedPurifier, sizeof(savedPurifier)) ==
-                                  sizeof(savedPurifier) &&
-                              savedPurifier.name[sizeof(savedPurifier.name) - 1] == '\0' &&
-                              savedPurifier.address[sizeof(savedPurifier.address) - 1] == '\0' &&
-                              savedPurifier.token[sizeof(savedPurifier.token) - 1] == '\0' &&
-                              savedPurifier.model[sizeof(savedPurifier.model) - 1] == '\0';
-  if (*buildPurifier.address && *buildPurifier.token) {
-    const bool saved = (loadedPurifier && std::memcmp(&savedPurifier, &buildPurifier,
-                                                       sizeof(savedPurifier)) == 0) ||
-                       storage.putBytes(purifierKey, &buildPurifier, sizeof(buildPurifier)) ==
-                           sizeof(buildPurifier);
-    storageReady = storageReady && saved;
-  } else if (loadedPurifier) {
-    purifier = savedPurifier;
-  } else if (storage.isKey(purifierKey)) {
-    storageReady = false;
+  const bool hasCurrent = storage.isKey(configKey);
+  const bool loaded = hasCurrent && load(storage, configKey, current) && valid(current.device) &&
+                      valid(current.purifier) && valid(current.integrations);
+  bool migrated = false;
+  bool readable = true;
+  if (!loaded) {
+    current = {buildConfig, buildPurifier, buildIntegrations, 0};
+    if (hasCurrent) {
+      // Retain an unreadable record for recovery, and keep OTA disabled.
+      readable = false;
+    } else {
+      DeviceConfig legacy{};
+      PurifierConfig legacyPurifier{};
+      if (load(storage, storageKey, legacy) && valid(legacy)) {
+        current.device = legacy;
+        current.integrations.printerEnabled = *legacy.printerHost != '\0';
+        migrated = true;
+      } else if (storage.isKey(storageKey)) {
+        readable = false;
+      }
+      if (load(storage, legacyPurifierKey, legacyPurifier) && valid(legacyPurifier)) {
+        current.purifier = legacyPurifier;
+        current.integrations.purifierEnabled = *legacyPurifier.address && *legacyPurifier.token;
+        migrated = true;
+      } else if (storage.isKey(legacyPurifierKey)) {
+        readable = false;
+      }
+    }
   }
-  storage.end();
+#if DESKBUDDY_CUSTOM_CONFIG
+  const auto id = buildId();
+  if (readable && (!loaded || current.buildId != id)) {
+    current.device = buildConfig;
+    const auto purifierEnabled = current.integrations.purifierEnabled;
+    current.integrations = buildIntegrations;
+    if (buildIntegrations.purifierEnabled) current.purifier = buildPurifier;
+    else current.integrations.purifierEnabled = purifierEnabled;
+    current.buildId = id;
+    migrated = true;
+  }
+#endif
+  storageReady = readable && (!migrated || writeConfig(storage, current));
 }
 
 const DeviceConfig& deviceConfig() {
-  return current;
+  return current.device;
 }
 
 const PurifierConfig& purifierConfig() {
-  return purifier;
+  return current.purifier;
 }
+
+const IntegrationConfig& integrationConfig() {
+  return current.integrations;
+}
+
+bool saveDeviceConfig(const DeviceConfig& device, const PurifierConfig& purifier,
+                      const IntegrationConfig& integrations) {
+  if (!valid(device) || !valid(purifier) || !valid(integrations)) return false;
+  const auto next = std::unique_ptr<StoredConfig>(new (std::nothrow) StoredConfig{
+      device, purifier, integrations, current.buildId});
+  Preferences storage;
+  // The network and weather tasks keep using the immutable boot snapshot until reboot.
+  return next && storage.begin(storageNamespace, false) && writeConfig(storage, *next);
+}
+
+bool deviceConfigReady() { return storageReady; }
 
 bool deviceConfigAllowsGithubOta() {
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)

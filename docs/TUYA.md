@@ -37,8 +37,7 @@ nguội dần (đầu in 118 °C, bàn 56 °C, target 0).
 
 ## Lưu ý
 
-- Đặt IP tĩnh (DHCP reservation) cho cả 4 thiết bị trên router. IP đổi là
-  Desk Buddy mất kết nối tới thiết bị đó, phải sửa `config.h`.
+- Đặt DHCP reservation cho các thiết bị. Khi IP hoặc khóa thay đổi, mở **DeskBuddy devices** từ cổng Wi-Fi setup, cập nhật các mục tương ứng của Tuya rồi lưu và khởi động lại.
 - LynkTuyaLocal mở TCP 6668, handshake lấy session key rồi mới gửi lệnh.
   Mỗi lần poll là 1 handshake (~1 s) nên code poll xoay vòng 1 thiết bị / 3 s
   để không đơ UI.

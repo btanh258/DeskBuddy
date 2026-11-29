@@ -24,7 +24,9 @@ Bản build cục bộ đọc `include/config.h` cho IP, khóa Tuya, máy in và
 
 Bản ZIP dùng cấu hình mẫu. Build lại trên máy cá nhân để sử dụng khóa riêng. Firmware được build từ cấu hình riêng cũng chứa các khóa ấy.
 
-Trong Wokwi, **Settings → Update → Check update** chỉ hiện thông báo. Kiểm tra và cài bản GitHub thực hiện trên CYD để xác minh được kết nối TLS trong môi trường phần cứng.
+Trong Wokwi, **Settings → Wi-Fi → Connect Wi-Fi** kết nối lại `Wokwi-GUEST`. Tại **Settings → Update**, **Check update** kiểm tra phiên bản phát hành trên GitHub, còn **Web OTA info** giải thích cập nhật trên CYD. Để cài phiên bản khác trong Wokwi, build lại `desk-buddy-wokwi` rồi khởi động lại mô phỏng.
+
+Đồng hồ vẫn thử đồng bộ NTP. Nếu chưa nhận được giờ, bản Wokwi có thể lấy giờ từ phản hồi Open-Meteo hoặc Moonraker. **Waiting for time** xuất hiện khi cả hai đường lấy giờ đều chưa trả dữ liệu. Trang **Settings → Wi-Fi** hiển thị mạng của mô phỏng và trạng thái đồng hồ.
 
 ## Kiểm tra tự động
 

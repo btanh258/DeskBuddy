@@ -1,23 +1,44 @@
 #include "data.h"
 #include "device_config.h"
+#include "printer_power.h"
+#include "sim_clock.h"
 
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
 #include <WiFiClient.h>
+#include <WiFiClientSecure.h>
 #include <ctype.h>
-#ifdef DESKBUDDY_WOKWI
-#include <sys/time.h>
-#include <time.h>
-#endif
 
 namespace {
 
-bool openPrinter(HTTPClient& http, WiFiClient& client, const String& path) {
-  http.useHTTP10(true);
-  http.setConnectTimeout(1800);
-  http.setTimeout(2500);
-  const auto& config = deviceConfig();
-  return http.begin(client, String("http://") + config.printerHost + ":" + String(config.printerPort) + path);
+struct PrinterConnection {
+  WiFiClient plain;
+  WiFiClientSecure secure;
+  HTTPClient http;
+
+  bool open(const String& path) {
+    if (!printerConfigured()) return false;
+    const auto& config = deviceConfig();
+    const auto& access = integrationConfig();
+    http.useHTTP10(true);
+    http.setConnectTimeout(1800);
+    http.setTimeout(2500);
+    const String endpoint = String(config.printerHost) + ":" + String(config.printerPort) + path;
+    if (!access.printerTls) return http.begin(plain, "http://" + endpoint);
+    if (!clockReady()) return false;
+    secure.setHandshakeTimeout(4);
+    if (*access.printerCa) secure.setCACert(access.printerCa);
+    else secure.useBuiltinCACertBundle();
+    if (!http.begin(secure, "https://" + endpoint)) return false;
+    if (*access.printerApiKey) http.addHeader("X-Api-Key", access.printerApiKey);
+    return true;
+  }
+};
+
+bool authFailure(int code, PrinterData& out) {
+  if (code != HTTP_CODE_UNAUTHORIZED && code != HTTP_CODE_FORBIDDEN) return false;
+  out.issue = PrinterIssue::Unauthorized;
+  return true;
 }
 
 float positive(JsonVariantConst value) {
@@ -29,34 +50,6 @@ float fraction(JsonVariantConst value) {
   const float result = positive(value);
   return result <= 1 ? result : -1;
 }
-
-#ifdef DESKBUDDY_WOKWI
-bool leap(int year) {
-  return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-}
-
-void seedSimulatorClock(const String& date) {
-  if (time(nullptr) >= 1700000000 || !date.length()) return;
-  int day, year, hour, minute, second;
-  char name[4], zone[4];
-  if (sscanf(date.c_str(), "%*3s, %d %3s %d %d:%d:%d %3s",
-             &day, name, &year, &hour, &minute, &second, zone) != 7 ||
-      strcmp(zone, "GMT") != 0 || year < 2023 || year > 2099 ||
-      day < 1 || hour < 0 || hour > 23 || minute < 0 || minute > 59 ||
-      second < 0 || second > 59) return;
-  static constexpr const char* months[] =
-      {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-  static constexpr int lengths[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-  int month = 0;
-  while (month < 12 && strcmp(months[month], name) != 0) ++month;
-  if (month == 12 || day > lengths[month] + (month == 1 && leap(year))) return;
-  time_t days = day - 1;
-  for (int y = 1970; y < year; ++y) days += 365 + leap(y);
-  for (int m = 0; m < month; ++m) days += lengths[m] + (m == 1 && leap(year));
-  timeval timestamp{days * 86400 + hour * 3600 + minute * 60 + second, 0};
-  settimeofday(&timestamp, nullptr);
-}
-#endif
 
 String encodePath(const char* path, bool keepSlashes) {
   static constexpr char hex[] = "0123456789ABCDEF";
@@ -82,10 +75,10 @@ struct Metadata {
 };
 
 bool readMetadata(const char* filename, Metadata& meta) {
-  WiFiClient client;
-  HTTPClient http;
+  PrinterConnection connection;
+  auto& http = connection.http;
   const String path = String("/server/files/metadata?filename=") + encodePath(filename, false);
-  if (!openPrinter(http, client, path) || http.GET() != HTTP_CODE_OK) return false;
+  if (!connection.open(path) || http.GET() != HTTP_CODE_OK) return false;
   JsonDocument filter;
   filter["result"]["filament_weight_total"] = true;
   filter["result"]["estimated_time"] = true;
@@ -138,10 +131,10 @@ void readTailLine(const char* line, Metadata& meta) {
 // require a partial response, and scan it in small chunks without storing G-code.
 bool readGcodeTail(const char* filename, Metadata& meta) {
   constexpr int TailBytes = 65536;
-  WiFiClient client;
-  HTTPClient http;
+  PrinterConnection connection;
+  auto& http = connection.http;
   const String path = String("/server/files/gcodes/") + encodePath(filename, true);
-  if (!openPrinter(http, client, path)) return false;
+  if (!connection.open(path)) return false;
   http.addHeader("Range", "bytes=-65536");
   if (http.GET() != 206) return false;
   int remaining = http.getSize();
@@ -215,9 +208,11 @@ bool wiping(const char* message) {
 }
 
 bool printerStatus(PrinterData& out) {
-  WiFiClient client;
-  HTTPClient http;
-  if (!openPrinter(http, client, "/printer/info") || http.GET() != HTTP_CODE_OK) return false;
+  PrinterConnection connection;
+  auto& http = connection.http;
+  if (!connection.open("/printer/info")) return false;
+  const int code = http.GET();
+  if (authFailure(code, out) || code != HTTP_CODE_OK) return false;
   JsonDocument filter, doc;
   filter["result"]["state"] = true;
   filter["result"]["state_message"] = true;
@@ -255,9 +250,9 @@ void fetchPrinterMetadata(const String& path, PrinterData& out, PrinterMetadataS
 }
 
 bool fetchActiveJobId(const String& path, PrinterJobId& out) {
-  WiFiClient client;
-  HTTPClient http;
-  if (!openPrinter(http, client, "/server/history/list?limit=1&order=desc") ||
+  PrinterConnection connection;
+  auto& http = connection.http;
+  if (!connection.open("/server/history/list?limit=1&order=desc") ||
       http.GET() != HTTP_CODE_OK) return false;
   JsonDocument filter, doc;
   const auto entry = filter["result"]["jobs"][0];
@@ -277,14 +272,22 @@ bool fetchActiveJobId(const String& path, PrinterJobId& out) {
   return true;
 }
 
+bool printerConfigured() {
+  return integrationConfig().printerEnabled && *deviceConfig().printerHost;
+}
+
 bool fetchPrinter(PrinterData& out, PrinterFile& file) {
   file = {};
   static constexpr char path[] =
       "/printer/objects/query?print_stats&virtual_sdcard&display_status&webhooks"
       "&idle_timeout&gcode_move&extruder&heater_bed&fan&output_pin%20fan0";
-  WiFiClient client;
-  HTTPClient http;
-  if (!openPrinter(http, client, path)) return false;
+  if (!printerConfigured()) {
+    out.issue = PrinterIssue::NotConfigured;
+    return false;
+  }
+  PrinterConnection connection;
+  auto& http = connection.http;
+  if (!connection.open(path)) return false;
 #ifdef DESKBUDDY_WOKWI
   const char* headers[] = {"Date"};
   http.collectHeaders(headers, 1);
@@ -292,10 +295,10 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) {
   const int code = http.GET();
   if (code != HTTP_CODE_OK) {
     http.end();
-    return code > 0 && printerStatus(out);
+    return !authFailure(code, out) && code > 0 && printerStatus(out);
   }
 #ifdef DESKBUDDY_WOKWI
-  seedSimulatorClock(http.header("Date"));
+  seedSimulatorClock(http.header("Date").c_str());
 #endif
 
   JsonDocument filter;
@@ -338,7 +341,10 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) {
   strlcpy(result.state, result.klippyReady ? job : klippy, sizeof(result.state));
   const bool terminal = strcmp(job, "complete") == 0 || strcmp(job, "cancelled") == 0 ||
                         strcmp(job, "canceled") == 0 || strcmp(job, "error") == 0;
-  const bool busy = strcmp(status["idle_timeout"]["state"] | "", "Printing") == 0;
+  const char* idle = status["idle_timeout"]["state"] | "";
+  const bool busy = strcmp(idle, "Printing") == 0;
+  result.powerOffSafe = printerConfirmedIdle(hooks["state"] | "", job, idle,
+                                             sd["is_active"].is<bool>(), sd["is_active"] | false);
   result.jobActive = result.klippyReady &&
       !terminal && (strcmp(job, "printing") == 0 || strcmp(job, "paused") == 0 ||
                     (sd["is_active"] | false));
@@ -402,16 +408,14 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) {
   return true;
 }
 
-bool printerPost(const char* path) {
+int printerPost(const char* path) {
   if (!path || (strcmp(path, "/printer/print/pause") &&
                 strcmp(path, "/printer/print/resume") &&
                 strcmp(path, "/printer/print/cancel"))) {
-    return false;
+    return 0;
   }
 
-  WiFiClient client;
-  HTTPClient http;
-  if (!openPrinter(http, client, path)) return false;
-  const int status = http.POST("");
-  return status >= 200 && status < 300;
+  PrinterConnection connection;
+  if (!connection.open(path)) return 0;
+  return connection.http.POST("");
 }

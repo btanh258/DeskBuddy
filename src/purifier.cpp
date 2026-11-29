@@ -142,7 +142,7 @@ bool purifierConfigured() {
   const auto& config = purifierConfig();
   IPAddress address;
   uint8_t token[blockSize];
-  return strcmp(config.model, "zhimi.airp.mb5") == 0 && *config.address &&
+  return integrationConfig().purifierEnabled && strcmp(config.model, "zhimi.airp.mb5") == 0 && *config.address &&
          address.fromString(config.address) && decodeToken(config.token, token);
 }
 

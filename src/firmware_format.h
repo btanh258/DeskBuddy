@@ -1,0 +1,43 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+namespace firmware {
+constexpr char SignedAsset[] = "firmware-config-v1-cyd.signed.bin";
+constexpr char Magic[] = "DBOTA001";
+constexpr uint32_t CydBoard = 1;  // JC2432W328C, 4 MB, ST7789
+constexpr size_t ManifestSize = 60;
+constexpr size_t PrefixSize = ManifestSize + 2;  // followed by DER signature and exact image bytes
+constexpr size_t MinSignature = 8, MaxSignature = 72;
+
+struct Version {
+  uint32_t part[3] = {};
+
+  bool parse(const char* version) {
+    if (*version == 'v') ++version;
+    for (int i = 0; i < 3; ++i) {
+      if (*version < '0' || *version > '9') return false;
+      uint32_t value = 0;
+      do {
+        if (value > 99999) return false;
+        value = value * 10 + (*version++ - '0');
+      } while (*version >= '0' && *version <= '9');
+      part[i] = value;
+      if (i < 2 && *version++ != '.') return false;
+    }
+    return *version == '\0';
+  }
+
+  bool newerThan(const Version& other) const {
+    for (int i = 0; i < 3; ++i) {
+      if (part[i] != other.part[i]) return part[i] > other.part[i];
+    }
+    return false;
+  }
+
+  bool operator==(const Version& other) const {
+    return part[0] == other.part[0] && part[1] == other.part[1] && part[2] == other.part[2];
+  }
+};
+}  // namespace firmware

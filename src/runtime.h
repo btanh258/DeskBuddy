@@ -9,7 +9,7 @@ enum class NetworkAction {
   BulbWhite,
   BulbColour,
   SwitchPower,
-  PlugPower,
+  PlugPower,  // a = power on; b = user confirmed power off with the printer offline
   PurifierPower,
   PrinterPause,
   PrinterResume,

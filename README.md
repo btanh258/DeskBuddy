@@ -1,6 +1,6 @@
 # DeskBuddy
 
-DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL dùng tiếng Anh và hiển thị ngang ở độ phân giải 320 × 240. Phiên bản mã nguồn hiện tại là **2.0.1**.
+DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL dùng tiếng Anh và hiển thị ngang ở độ phân giải 320 × 240. Phiên bản mã nguồn hiện tại là **2.1.0**.
 
 ![Sáu màn hình DeskBuddy 320 × 240 với dữ liệu mẫu](docs/preview.png)
 
@@ -29,19 +29,19 @@ pio run -e desk-buddy-cyd -t upload
 pio device monitor -b 115200
 ```
 
-Nạp lần đầu qua USB để PlatformIO ghi bootloader và bảng phân vùng. Kết nối mạng **DeskBuddy-Setup** khi thiết bị mở trang cấu hình Wi-Fi. Sau lần nạp đầu, có thể cập nhật qua Web OTA hoặc GitHub OTA. [Thiết lập Wi-Fi và cập nhật firmware](docs/SETUP.md)
+Nạp lần đầu qua USB để PlatformIO ghi bootloader và bảng phân vùng. Khi **DeskBuddy-Setup** xuất hiện, dùng khóa đang hiện trên màn hình CYD để vào mạng. Web OTA và GitHub OTA cần bản firmware có khóa công khai và gói cập nhật cùng chữ ký. [Thiết lập Wi-Fi và cập nhật firmware](docs/SETUP.md)
 
 ## Cấu hình thiết bị và dịch vụ
 
-Sao chép `include/config.h.example` thành `include/config.h` khi cần cấu hình riêng. Bản build có file riêng lưu các thiết lập lên ESP32 khi khởi động. Bản GitHub tương thích đọc cấu hình đã lưu và dùng cấu hình mẫu khi thiết bị chưa có bản lưu. Giữ `include/config.h` và firmware tạo từ file đó trên máy cá nhân vì binary có thể chứa thông tin đăng nhập. [Cấu hình mẫu](include/config.h.example)
+Mở **Settings → Wi-Fi → Wi-Fi setup**, vào mạng **DeskBuddy-Setup** và chọn **DeskBuddy devices** để cấu hình Moonraker, Tuya, máy lọc Xiaomi hoặc múi giờ dự báo. Thiết bị lưu cài đặt và khởi động lại. Có thể dùng `include/config.h` để cài sẵn cấu hình lúc nạp USB. Giữ file riêng và binary tương ứng trên máy cá nhân vì chúng có thể chứa thông tin đăng nhập. [Cấu hình mẫu](include/config.h.example)
 
 | Tích hợp | Cấu hình |
 | --- | --- |
-| **Thời tiết** | Điều chỉnh `WEATHER_LAT`, `WEATHER_LON`, `WEATHER_LOCATION` và `WEATHER_TZ`. Giá trị mặc định dùng vị trí Tân Phú, Đồng Nai. |
-| **Tuya LAN** | Đặt địa chỉ IP và khóa cục bộ của từng thiết bị. [Hướng dẫn Tuya](docs/TUYA.md) |
-| **Xiaomi Purifier 4** | Đặt `PURIFIER_IP` và `PURIFIER_TOKEN` trong `include/config.h`. Thiết bị đọc qua LAN và lưu cấu hình máy lọc riêng để giữ sau OTA. [Thiết lập máy lọc](docs/SETUP.md#máy-lọc-không-khí-xiaomi) |
-| **Moonraker** | Đặt `PRINTER_HOST` và `PRINTER_PORT`. DeskBuddy cần truy cập được API máy in qua LAN. [Hướng dẫn máy in](docs/PRINTER.md) |
-| **GitHub OTA** | **Settings → Update → Check update** mặc định kiểm tra bản phát hành mới nhất tại `btanh258/DeskBuddy`. Thiết bị cần truy cập được kho và bản phát hành công khai có tệp `firmware-config-v1-cyd.bin` cho CYD. [GitHub Releases](https://github.com/btanh258/DeskBuddy/releases) |
+| **Thời tiết** | Điều chỉnh `WEATHER_LAT`, `WEATHER_LON` và `WEATHER_LOCATION` trong cấu hình build. Múi giờ dự báo nhận IANA hoặc `auto` theo tọa độ. Giá trị mặc định dùng vị trí Tân Phú, Đồng Nai. |
+| **Tuya LAN** | Nhập IP và khóa cục bộ của từng thiết bị trong cổng cấu hình. [Hướng dẫn Tuya](docs/TUYA.md) |
+| **Xiaomi Purifier 4** | Chọn Enable và nhập IP, token trong cổng cấu hình. Dùng Disable để tạm dừng hoặc Clear để bỏ cấu hình khỏi thiết bị. [Thiết lập máy lọc](docs/SETUP.md#máy-lọc-không-khí-xiaomi) |
+| **Moonraker** | Đặt host và cổng. Dùng HTTPS nếu cần API key, hoặc HTTP trên mạng nội bộ tin cậy. Khi máy in offline, chạm lần hai để xác nhận cắt điện. DeskBuddy kiểm tra lại trước khi tắt. [Hướng dẫn máy in](docs/PRINTER.md) |
+| **GitHub OTA** | **Settings → Update → Check update** mặc định kiểm tra `btanh258/DeskBuddy` để tìm gói mới hơn `firmware-config-v1-cyd.signed.bin`. [GitHub Releases](https://github.com/btanh258/DeskBuddy/releases) |
 
 Nếu thiết bị đang chạy 1.5.0, hãy nâng cấp lần đầu qua USB hoặc Web OTA. Thiết bị 1.5.0 có cấu hình riêng cần nạp bản mới build với `include/config.h` của chính thiết bị để lưu cấu hình. [Hướng dẫn nâng cấp](docs/SETUP.md)
 
@@ -57,7 +57,7 @@ Trong VS Code, chạy **Wokwi: Start Simulator**. Có thể bấm chạm hoặc 
 
 - Đưa lên mã nguồn, `include/config.h.example`, `.gitignore`, tài liệu, ảnh xem trước, sơ đồ Wokwi và workflow trong `.github/workflows/`. Kiểm tra danh sách file đã stage trước khi commit. Giữ `include/config.h`, `.pio/`, binary build cục bộ và dữ liệu thiết bị riêng ngoài Git.
 - Workflow **Build** biên dịch cả CYD và Wokwi khi push hoặc mở pull request. Workflow **Sim test** tự chạy khi push lên `main` hoặc mở pull request và cần `WOKWI_CLI_TOKEN` trong **GitHub Actions Secrets**.
-- Để phát hành bản mới, dùng tag `vX.Y.Z` khớp với `include/version.h` (ví dụ `v2.0.0`). Workflow **Release** build từ cấu hình mẫu và đính kèm `firmware-config-v1-cyd.bin` cho GitHub OTA và Web OTA.
+- Để phát hành bản mới, dùng tag `vX.Y.Z` khớp với `include/version.h`. Workflow **Release** build từ cấu hình mẫu, ký gói OTA và đính kèm cả gói ký lẫn binary CYD. [Cấu hình khóa phát hành](docs/RUNNER.md)
 
 [Chi tiết GitHub Actions](docs/RUNNER.md)
 

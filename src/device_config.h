@@ -38,7 +38,20 @@ struct PurifierConfig {
 };
 static_assert(sizeof(PurifierConfig) == 112, "Keep the purifier-v1 storage layout");
 
+struct IntegrationConfig {
+    char weatherTimezone[80];
+    char printerApiKey[96];
+    char printerCa[2048];
+    uint8_t printerTls;
+    uint8_t printerEnabled;
+    uint8_t purifierEnabled;
+};
+
 void deviceConfigBegin();
 const DeviceConfig& deviceConfig();
 const PurifierConfig& purifierConfig();
+const IntegrationConfig& integrationConfig();
+bool saveDeviceConfig(const DeviceConfig& device, const PurifierConfig& purifier,
+                      const IntegrationConfig& integrations);
+bool deviceConfigReady();
 bool deviceConfigAllowsGithubOta();

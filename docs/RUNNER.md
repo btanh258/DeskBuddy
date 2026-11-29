@@ -1,8 +1,21 @@
 ﻿# GitHub Actions
 
-- **Build** biên dịch env cho CYD và Wokwi.
+- **Build** chạy bài kiểm thử chính sách ổ cắm, lịch nhắc, chuyển cấu hình NVS và gói OTA, rồi biên dịch CYD và Wokwi với khóa công khai thử nghiệm.
 - **Sim test** dùng `WOKWI_CLI_TOKEN` trong GitHub Actions Secrets để chạy Wokwi CLI, lưu log và chụp màn hình. Kiểm tra log để xác nhận đủ các khối hiển thị phủ 240 hàng.
-- **Release** kiểm tra tag khớp với `include/version.h` rồi đính kèm `firmware-config-v1-cyd.bin` cho CYD. Tệp này dùng được cho cả GitHub OTA giữ cấu hình và Web OTA. Các bản phát hành dùng tên tệp này để firmware cũ yêu cầu `firmware.bin` không tự cài trước bước chuyển cấu hình.
+- **Release** kiểm tra tag khớp với `include/version.h`, nhúng khóa công khai, build CYD và ký gói OTA. Bản phát hành có `firmware-config-v1-cyd.bin` để chuyển từ firmware cũ và `firmware-config-v1-cyd.signed.bin` cho firmware kiểm tra chữ ký.
 - Gói Wokwi miễn phí giới hạn số phút CI mỗi tháng; khi hết, Sim test rớt ở bước Render first frame với lỗi `Wokwi CI quota exhausted`. Chạy lại khi phút được hồi (cửa sổ 30 ngày) hoặc nâng cấp gói Wokwi.
 
 CI dùng cấu hình mẫu. Cấu hình riêng và firmware chứa khóa hoặc mật khẩu được build cục bộ.
+
+## Khóa ký OTA
+
+Tạo khóa ECDSA P-256 bằng OpenSSL, giữ ngoài kho và sao lưu ở nơi hạn chế truy cập. Trước khi đẩy tag phát hành, đặt secret **DESKBUDDY_OTA_SIGNING_KEY** bằng nội dung PEM của khóa riêng. Dùng cùng khóa cho các bản phát hành liên tiếp để firmware đang chạy xác thực được gói mới. Khi đổi khóa, nạp firmware chứa khóa công khai mới qua USB.
+
+```bash
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out /path/to/private/deskbuddy-ota-key.pem
+python tools/firmware_package.py key-header /path/to/private/deskbuddy-ota-key.pem include/ota_public_key.local.h
+pio run -e desk-buddy-cyd
+python tools/firmware_package.py sign .pio/build/desk-buddy-cyd/firmware.bin /path/to/private/deskbuddy-ota-key.pem firmware-config-v1-cyd.signed.bin
+```
+
+Các lệnh trên dùng cho bản build và gói ký cục bộ. Giữ khóa riêng và bản firmware có cấu hình riêng ngoài bản phát hành công khai. Với GitHub Actions, workflow tạo header khóa công khai từ secret trước khi build, rồi tự xác minh gói trước khi tải lên Releases.

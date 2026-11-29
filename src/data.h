@@ -48,12 +48,15 @@ bool setPurifierPower(bool on);
 
 // ---------- Printer (Moonraker, LAN) ----------
 constexpr uint32_t PrinterFreshMs = 15000;
+enum class PrinterIssue : uint8_t { None, NotConfigured, Unauthorized };
 struct PrinterData {
   uint32_t session = 0;  // local generation; zero means no identified active job
   bool cancelReady = false;
   bool ok = false;
   bool klippyReady = false;
   bool jobActive = false;
+  bool powerOffSafe = false;
+  PrinterIssue issue = PrinterIssue::None;
   bool error = false;
   char state[24] = "unknown";
   char phase[24] = "";
@@ -81,10 +84,11 @@ struct PrinterJobId {
   double start = 0;
 };
 bool fetchPrinter(PrinterData &out, PrinterFile& file);
+bool printerConfigured();
 bool fetchActiveJobId(const String& path, PrinterJobId& out);
 enum class PrinterMetadataStep { Lookup, Tail };
 void fetchPrinterMetadata(const String& path, PrinterData& out, PrinterMetadataStep step);
-bool printerPost(const char* path);  // POST /printer/print/pause|resume|cancel
+int printerPost(const char* path);  // HTTP status, or zero if no request could be made
 
 // ---------- Tuya LAN v3.5 (LynkTuyaLocal) ----------
 // DPS map — see config.h.example / docs/TUYA.md. Bulb DPS 20 is the
@@ -131,6 +135,8 @@ struct TimerMgr {
   long swElapsedMs(unsigned long nowMs) const;
 };
 extern TimerMgr g_timer;
+constexpr time_t ClockValidSince = 1700000000;
+bool clockReady();
 int dueAlarm(bool& missed, int& day);
 void alarmScheduleChanged(int slot, bool timeChanged = false);
 
@@ -141,7 +147,13 @@ void alarmScheduleChanged(int slot, bool timeChanged = false);
 #define WORK_WATER_GOAL 8          // glasses per day
 #define WORK_SNOOZE_SEC 600        // snooze a reminder for 10 min
 #define WORK_MED_MAX 4             // up to 4 doses per day
-struct MedDose { int hour=8, minute=0; bool enabled=false; int firedYday=-1; bool taken=false; time_t snoozeUntil=0; };
+struct MedDose {
+  int hour=8, minute=0;
+  bool enabled=false;
+  int firedYday=-1, dismissedDay=-1;
+  bool taken=false;
+  time_t snoozeUntil=0;
+};
 struct WorkMgr {
   // work session (manual Start/Stop; sitSec survives reboot via NVS)
   bool running=false, paused=false;
@@ -149,6 +161,7 @@ struct WorkMgr {
   long sinceWater=0, sinceMove=0, sinceEye=0;  // seconds since last fire
   long snoozeWaterAt=-1, snoozeMoveAt=-1, snoozeEyeAt=-1;  // sitSec values; -1 = none
   int medEventSlot=-1;           // slot of the med reminder being shown
+  bool medEventMissed=false;
   // water counter (per calendar day)
   int waterGlasses=0, waterYday=-1;
   // medication: user picks count (1..4) + time per dose, on this device
@@ -169,6 +182,7 @@ void workSnoozeMove();            // move reminder again in 10 min
 void workSnoozeEye();             // eye reminder again in 10 min
 
 void workMedTaken(int slot);      // mark dose taken, dismiss reminder
+void workMedDismiss(int slot);    // acknowledge a missed reminder without recording it as taken
 void workMedSnooze(int slot);     // medication again in 10 min
 void workSetMedCount(int n);      // 1..4 doses per day
 void workBumpMedTime(int slot);   // legacy dose time +10 min bump (UI now uses the time editor)

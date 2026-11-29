@@ -5,11 +5,13 @@
 TimerMgr g_timer;
 WorkMgr g_work;
 
+bool clockReady() { return time(nullptr) >= ClockValidSince; }
+
 namespace {
 
 bool readClock(struct tm& calendar, time_t& now) {
   now = time(nullptr);
-  return now >= 1577836800 && localtime_r(&now, &calendar);
+  return now >= ClockValidSince && localtime_r(&now, &calendar);
 }
 
 int dayKey(const struct tm& calendar) {
@@ -85,9 +87,14 @@ int medicationTick(bool overlayBusy) {
   int pending = -1;
   for (int i = 0; i < WORK_MED_MAX; ++i) {
     auto& dose = g_work.meds[i];
+    if (overlayBusy && i == g_work.medEventSlot) continue;
     upgradeDay(dose.firedYday, calendar);
-    if (dose.firedYday != today && !dose.snoozeUntil) dose.taken = false;
-    if (i >= g_work.medCount || !dose.enabled || dose.taken) continue;
+    if (dose.firedYday > today) continue;
+    if (dose.firedYday != today) {
+      dose.taken = false;
+      dose.snoozeUntil = 0;
+    }
+    if (i >= g_work.medCount || !dose.enabled || dose.taken || dose.dismissedDay == today) continue;
 
     if (dose.snoozeUntil) {
       if (pending < 0 && now >= dose.snoozeUntil) pending = i;
@@ -95,7 +102,7 @@ int medicationTick(bool overlayBusy) {
     }
 
     const int scheduled = dose.hour * 60 + dose.minute;
-    if (dose.firedYday != today && minute >= scheduled && minute - scheduled < 30) {
+    if (dose.firedYday != today && minute >= scheduled) {
       dose.firedYday = today;
     }
     if (pending < 0 && dose.firedYday == today) pending = i;
@@ -103,6 +110,8 @@ int medicationTick(bool overlayBusy) {
 
   if (overlayBusy || pending < 0) return 0;
   g_work.medEventSlot = pending;
+  const auto& dose = g_work.meds[pending];
+  g_work.medEventMissed = minute - (dose.hour * 60 + dose.minute) >= 30;
   return 4;
 }
 
@@ -232,6 +241,14 @@ void workMedTaken(int slot) {
   g_work.medEventSlot = -1;
 }
 
+void workMedDismiss(int slot) {
+  if (slot < 0 || slot >= WORK_MED_MAX) return;
+  auto& dose = g_work.meds[slot];
+  dose.dismissedDay = dose.firedYday;
+  dose.snoozeUntil = 0;
+  g_work.medEventSlot = -1;
+}
+
 void workMedSnooze(int slot) {
   if (slot < 0 || slot >= WORK_MED_MAX) return;
   g_work.meds[slot].snoozeUntil = time(nullptr) + WORK_SNOOZE_SEC;
@@ -249,5 +266,6 @@ void workBumpMedTime(int slot) {
   dose.minute = minute % 60;
   dose.taken = false;
   dose.firedYday = -1;
+  dose.dismissedDay = -1;
   dose.snoozeUntil = 0;
 }
