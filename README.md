@@ -1,6 +1,6 @@
 # DeskBuddy
 
-DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL dùng tiếng Anh và hiển thị ngang ở độ phân giải 320 × 240. Phiên bản mã nguồn hiện tại là **2.1.0**.
+DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL dùng tiếng Anh và hiển thị ngang ở độ phân giải 320 × 240. Phiên bản mã nguồn hiện tại là **2.1.1**.
 
 ![Sáu màn hình DeskBuddy 320 × 240 với dữ liệu mẫu](docs/preview.png)
 
@@ -12,7 +12,7 @@ Vuốt ngang trên trang chính hoặc chọn **Menu** để chuyển thẳng t�
 | --- | --- |
 | **Home** | Giờ NTP, nhiệt độ, thời tiết và chỉ số kèm mức AQI, ví dụ `AQI 44 • Good`. **Conditions → Weather** mở vị trí, nhiệt độ cảm nhận, khả năng mưa, độ ẩm và gió. **Conditions → Purifier 4** đọc PM2.5 trong nhà, chế độ, nhiệt độ, độ ẩm và tuổi thọ lõi lọc khi đã cấu hình máy lọc. **Forecast** mở dự báo **24 hours** và **7 days**. Chọn **Temp °C** hoặc **Rain mm** để đổi biểu đồ theo giờ. |
 | **Lights** | Bốn ô bật/tắt thiết bị Tuya qua LAN. **Bulb options** có thanh trượt độ sáng, tông trắng và năm chế độ cài sẵn. **Plug details** hiển thị W, A và điện năng ước tính trong ngày. |
-| **Printer** | Trạng thái, tiến độ, lớp in, giờ hoàn tất và **Pause/Resume**. **Details** hiện ngay nhiệt độ đầu in và bàn in, quạt, trục Z, nhựa và thời gian còn lại. Vuốt dọc để xem tên file, thời gian đã in, công suất và điện năng. **Pause** và **Cancel print** cần chạm xác nhận trong 5 giây. |
+| **Printer** | Trạng thái, tiến độ, lớp in, thời gian còn lại (**Time left**) và **Pause/Resume**. **Details** hiển thị nhiệt độ đầu in và bàn in, quạt, trục Z, nhựa và giờ hoàn tất dự kiến (**Finish**). Vuốt dọc để xem tên file, thời gian đã in, công suất và điện năng. **Pause** và **Cancel print** cần chạm xác nhận trong 5 giây. |
 | **Work** | Điều khiển phiên làm việc, theo dõi nhắc vận động và uống nước, ghi thêm cốc nước. **Reminders** có hướng dẫn nghỉ mắt 20-20-20. **Medicine** có lịch từ một đến bốn liều mỗi ngày. |
 | **Timer** | Các chế độ **Timer**, **Stopwatch** và **Alarms**. Chọn **+ Time** để cộng 1, 5, 10 hoặc 15 phút. Hai báo thức lưu trên thiết bị và có thể báo các mốc đã lỡ khi đồng bộ giờ muộn. |
 | **Settings** | **Display & sound** có độ sáng, xoay 180°, âm thanh và thời gian tắt đèn nền. **Wi-Fi** có tên mạng, IP và nút cấu hình. **Update** có phiên bản hiện tại, GitHub OTA và Web OTA. |

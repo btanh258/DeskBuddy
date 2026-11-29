@@ -15,7 +15,9 @@ constexpr int width = 320, height = 240;
 constexpr int margin = 8, contentWidth = width - 2 * margin;
 constexpr int bodyTop = 48;
 constexpr int contentTop = 60, touchHeight = 44, actionHeight = 48, footerY = 184;
-constexpr int finishTextWidth = 114;
+constexpr int printerMetricsCenter = 122;
+constexpr int layerTextWidth = 113;
+constexpr int timeLeftTextWidth = 114;
 
 enum Page { Home, Lights, Printer, Work, Timer, Settings, PageCount };
 enum class View { Main, Menu, Conditions, Purifier, Hourly, Daily, Bulb, Plug, PrintDetails,
@@ -47,7 +49,7 @@ struct Fields {
   lv_obj_t *countdown, *cdButton, *stopwatch, *swButton, *alarm[2], *alarmToggle[2];
   lv_obj_t *device[4], *lightStatus[4], *bright, *tempSlider, *power, *energy, *lightPreset[5];
   lv_obj_t *printerState, *file, *printProgress, *progressBar, *layer, *head, *bed;
-  lv_obj_t *fan, *z, *printTime, *printLeft, *printPower, *printFinish, *printFinishIcon, *printFilament, *printMessage;
+  lv_obj_t *fan, *z, *printTime, *printLeft, *printPower, *printFinish, *printLeftIcon, *printFilament, *printMessage;
   lv_obj_t *pauseButton, *resumeButton, *cancelButton;
   lv_obj_t *wifi, *ip, *wifiDetail, *status, *brightnessValue, *otaUrl, *githubUpdateButton;
   lv_obj_t *workTime, *workState, *workButton, *workPause;
@@ -104,7 +106,7 @@ void interact(lv_event_t* event);
 enum class WeatherGlyph { None, Sun, PartlyCloudy, Cloud, Fog, Rain, Snow, Storm };
 WeatherGlyph dayGlyphs[7] = {};
 WeatherGlyph homeGlyph = WeatherGlyph::None;
-enum class Artwork { House, Lamp, Plant, Fish, Plug, Printer, Layers, Work, Timer, Water };
+enum class Artwork { House, Lamp, Plant, Fish, Plug, Printer, Layers, Work, Timer, Water, Clock };
 
 void color(lv_obj_t* object, uint32_t rgb, lv_style_selector_t selector = 0) {
   lv_style_value_t previous{};
@@ -159,6 +161,33 @@ lv_obj_t* wrappedLabel(lv_obj_t* parent, const char* value, int x, int y, int w,
   lv_label_set_long_mode(object, LV_LABEL_LONG_WRAP);
   lv_obj_set_height(object, LV_SIZE_CONTENT);
   return object;
+}
+
+void centerPrinterMetricLabel(lv_obj_t* label, int textWidth) {
+  if (!label) return;
+  const auto* font = &lv_font_montserrat_14;
+  const auto letterSpace = lv_obj_get_style_text_letter_space(label, LV_PART_MAIN);
+  const int lineStep = font->line_height + lv_obj_get_style_text_line_space(label, LV_PART_MAIN);
+  const char* line = lv_label_get_text(label);
+  int lineTop = 0;
+  int inkTop = height;
+  int inkBottom = 0;
+  while (*line) {
+    const auto length = _lv_txt_get_next_line(line, font, letterSpace, textWidth, nullptr, LV_TEXT_FLAG_NONE);
+    if (!length) break;
+    for (uint32_t offset = 0; offset < length;) {
+      const auto letter = _lv_txt_encoded_next(line, &offset);
+      lv_font_glyph_dsc_t glyph;
+      if (!lv_font_get_glyph_dsc(font, &glyph, letter, 0) || !glyph.box_h) continue;
+      const int bottom = lineTop + font->line_height - font->base_line - glyph.ofs_y;
+      inkTop = min(inkTop, bottom - glyph.box_h);
+      inkBottom = max(inkBottom, bottom);
+    }
+    line += length;
+    lineTop += lineStep;
+  }
+  if (inkTop < inkBottom)
+    lv_obj_set_y(label, printerMetricsCenter - bodyTop - (inkTop + inkBottom) / 2);
 }
 
 void allowVerticalScroll(lv_obj_t* object) {
@@ -467,6 +496,12 @@ void drawArtwork(lv_event_t* event) {
       stroke(14, 12, 14, 16, amber);
       stroke(14, 16, 18, 16, amber);
       break;
+    case Artwork::Clock:
+      shape(4, 4, 20, 20, 10, amber);
+      shape(6, 6, 16, 16, 8, canvas);
+      stroke(14, 9, 14, 14, amber);
+      stroke(14, 14, 18, 14, amber);
+      break;
     case Artwork::Water:
       shape(5, 11, 18, 15, 8, blue);
       stroke(14, 3, 7, 15, blue);
@@ -741,7 +776,7 @@ void buildPrinter() {
     fields.fan = label(metrics, "", 8, 33, 132, &lv_font_montserrat_14);
     fields.z = label(metrics, "", 162, 33, 122, &lv_font_montserrat_14);
     fields.printFilament = label(metrics, "", 8, 58, 132, &lv_font_montserrat_14);
-    fields.printLeft = label(metrics, "", 162, 58, 122, &lv_font_montserrat_14);
+    fields.printFinish = label(metrics, "", 162, 58, 122, &lv_font_montserrat_14);
     fields.printerState = wrappedLabel(rows, "", 0, 0, 286, &lv_font_montserrat_20);
     fields.file = wrappedLabel(rows, "--", 0, 0, 286);
     fields.printMessage = wrappedLabel(rows, "", 0, 0, 286, &lv_font_montserrat_16, muted);
@@ -756,12 +791,14 @@ void buildPrinter() {
   lv_obj_set_height(fields.printerState, 2 * lv_font_montserrat_20.line_height);
   fields.printProgress = label(body, "--", 172, 56, 140, &lv_font_montserrat_48, text, LV_TEXT_ALIGN_RIGHT);
   lv_label_set_long_mode(fields.printProgress, LV_LABEL_LONG_CLIP);
-  illustrate(body, 8, 109, Artwork::Layers);
-  fields.layer = wrappedLabel(body, "", 42, 114, 113, &lv_font_montserrat_14);
-  fields.printFinishIcon = illustrate(body, 167, 109, Artwork::Timer);
-  fields.printFinish = wrappedLabel(body, "", width - margin - finishTextWidth, 114, finishTextWidth,
-                                    &lv_font_montserrat_14);
-  lv_obj_set_style_text_align(fields.printFinish, LV_TEXT_ALIGN_RIGHT, 0);
+  const auto* metricFont = &lv_font_montserrat_14;
+  const int artworkY = printerMetricsCenter - 14;
+  illustrate(body, margin, artworkY, Artwork::Layers);
+  fields.layer = wrappedLabel(body, "", 42, artworkY, layerTextWidth, metricFont);
+  fields.printLeftIcon = illustrate(body, 167, artworkY, Artwork::Clock);
+  fields.printLeft = wrappedLabel(body, "", width - margin - timeLeftTextWidth, artworkY,
+                                    timeLeftTextWidth, metricFont);
+  lv_obj_set_style_text_align(fields.printLeft, LV_TEXT_ALIGN_RIGHT, 0);
   fields.progressBar = lv_bar_create(body);
   auto* bar = fields.progressBar;
   lv_obj_remove_style_all(bar);
@@ -1841,6 +1878,7 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug) {
   else if (hasJob && printer.totalLayer > 0)
     format(fields.layer, "Layer --/%d", printer.totalLayer);
   else put(fields.layer, "Layer --");
+  centerPrinterMetricLabel(fields.layer, layerTextWidth);
 
   const float elapsed = printer.printDuration > 0 ? printer.printDuration : printer.totalDuration;
   constexpr float maxDuration = 31536000;
@@ -1859,10 +1897,24 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug) {
     const auto minutes = static_cast<long>(elapsed / 60);
     format(fields.printTime, "Time %ld:%02ld", minutes / 60, minutes % 60);
   } else put(fields.printTime, "Time --");
-  if (validRemaining) {
-    const auto minutesLeft = static_cast<long>(ceilf(remaining / 60));
-    format(fields.printLeft, "Left %ld:%02ld", minutesLeft / 60, minutesLeft % 60);
-  } else put(fields.printLeft, "Left --");
+  if (fields.printLeft) {
+    constexpr char title[] = "Time left";
+    char timeLeftLabel[32] = "Time left --";
+    if (validRemaining) {
+      const auto minutesLeft = static_cast<long>(ceilf(remaining / 60));
+      snprintf(timeLeftLabel, sizeof(timeLeftLabel), "%s %ld:%02ld", title, minutesLeft / 60, minutesLeft % 60);
+    }
+    const auto* font = &lv_font_montserrat_14;
+    lv_point_t textSize;
+    lv_txt_get_size(&textSize, timeLeftLabel, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    if (textSize.x > timeLeftTextWidth) {
+      timeLeftLabel[sizeof(title) - 1] = '\n';
+      lv_txt_get_size(&textSize, timeLeftLabel, font, 0, 0, timeLeftTextWidth, LV_TEXT_FLAG_NONE);
+    }
+    put(fields.printLeft, timeLeftLabel);
+    centerPrinterMetricLabel(fields.printLeft, timeLeftTextWidth);
+    lv_obj_set_x(fields.printLeftIcon, width - margin - textSize.x - 32);
+  }
 
   char finishLabel[36] = "Finish --";
   const time_t now = time(nullptr);
@@ -1876,11 +1928,6 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug) {
     }
   }
   put(fields.printFinish, finishLabel);
-  if (fields.printFinishIcon) {
-    const int textWidth = lv_txt_get_width(finishLabel, strlen(finishLabel), &lv_font_montserrat_14,
-                                           0, LV_TEXT_FLAG_NONE);
-    lv_obj_set_x(fields.printFinishIcon, width - margin - min(textWidth, finishTextWidth) - 32);
-  }
 
   if (available && printer.nozzle > -999 && printer.nozzleTarget > -999)
     format(fields.head, "Nozzle %.0f/%.0f%s", printer.nozzle, printer.nozzleTarget, Celsius);
