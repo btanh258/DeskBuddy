@@ -29,7 +29,13 @@ XPT2046_Touchscreen resistive(33, 36);
 bool capacitive = false;
 int backlightPin;
 #endif
+// The CYD sends pixels synchronously over SPI. Ten rows fit in RTC slow RAM
+// alongside deep-sleep state, leaving the regular DRAM free for TLS.
+#if defined(CONFIG_IDF_TARGET_ESP32) && !defined(DESKBUDDY_WOKWI)
+RTC_NOINIT_ATTR lv_color_t pixels[width * 10];
+#else
 lv_color_t pixels[width * 12];
+#endif
 lv_disp_draw_buf_t drawBuffer;
 lv_disp_drv_t display;
 lv_indev_drv_t pointer;
@@ -201,7 +207,7 @@ void panelBegin() {
   ledcAttach(backlightPin, 5000, 8);
 #endif
   lv_init();
-  lv_disp_draw_buf_init(&drawBuffer, pixels, nullptr, width * 12);
+  lv_disp_draw_buf_init(&drawBuffer, pixels, nullptr, sizeof(pixels) / sizeof(pixels[0]));
   lv_disp_drv_init(&display);
   display.hor_res = width;
   display.ver_res = height;

@@ -1,3 +1,3 @@
 #pragma once
 
-#define DESKBUDDY_VERSION "2.2.10"
+#define DESKBUDDY_VERSION "2.2.11"
