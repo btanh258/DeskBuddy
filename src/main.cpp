@@ -709,19 +709,29 @@ class NetworkService {
     wifiStatus("Connected");
   }
 
+#ifndef DESKBUDDY_WOKWI
+  void finishPortal(bool cancelled) {
+    network.setupPassword[0] = '\0';
+    if (WiFi.status() == WL_CONNECTED) {
+      connect();
+      if (cancelled) wifiStatus("Setup cancelled. Connected.");
+      return;
+    }
+
+    strlcpy(network.ssid, "Offline", sizeof(network.ssid));
+    strlcpy(network.ip, "--", sizeof(network.ip));
+    publish(WifiChanged);
+    wifiStatus(cancelled ? "Wi-Fi setup cancelled." : "Wi-Fi setup ended. Open Settings to retry.");
+    WiFi.reconnect();
+  }
+#endif
+
   void maintainConnection() {
 #ifndef DESKBUDDY_WOKWI
     if (portalActive()) {
       manager.process();
       if (portalActive()) return;
-      network.setupPassword[0] = '\0';
-      if (WiFi.status() != WL_CONNECTED) {
-        strlcpy(network.ssid, "Offline", sizeof(network.ssid));
-        strlcpy(network.ip, "--", sizeof(network.ip));
-        publish(WifiChanged);
-        wifiStatus("Wi-Fi setup ended. Open Settings to retry.");
-        WiFi.reconnect();
-      }
+      finishPortal(false);
     }
     if (fallbackPending) {
       if (WiFi.status() == WL_CONNECTED) {
@@ -1085,6 +1095,16 @@ class NetworkService {
       openPortal();
       return;
     }
+    if (command.action == Action::WifiCancelSetup) {
+#ifndef DESKBUDDY_WOKWI
+      if (portalActive()) {
+        manager.stopConfigPortal();
+        if (!portalActive()) finishPortal(true);
+        else wifiStatus("Wi-Fi setup could not be closed");
+      }
+#endif
+      return;
+    }
 #ifdef DESKBUDDY_WOKWI
     if (command.action == Action::GithubInstallUpdate || command.action == Action::EnableWebUpdate) {
       updateStatus("Web OTA installs signed firmware on CYD hardware.");
@@ -1243,7 +1263,7 @@ class NetworkService {
         }
         return;
       case Action::EnableWebUpdate: web.open(); return;
-      case Action::WifiSetup: return;
+      case Action::WifiSetup: case Action::WifiCancelSetup: return;
     }
     if (printer) {
       if (printerResponse == HTTP_CODE_UNAUTHORIZED || printerResponse == HTTP_CODE_FORBIDDEN)
@@ -1337,8 +1357,9 @@ void setup() {
   loadUserState();
   uiBegin();
   Serial.println("Display ready");
-  soundBegin();
-  Serial.println("Audio ready");
+  const bool audioReady = soundBegin();
+  Serial.printf("Audio %s, GPIO %u, volume %u%%\n", audioReady ? "ready" : "init failed",
+                static_cast<unsigned>(deviceConfig().speakerPin), soundVolume());
   uiUpdatePrinter(network.printer, network.plug);
   uiUpdatePurifier(network.purifier);
 #ifdef DESKBUDDY_WOKWI

@@ -193,7 +193,7 @@ void workSetMedCount(int n);      // 1..4 doses per day
 void workSetMedTime(int slot, int minuteOfDay);
 
 // ---------- Sound: CYD speaker, GPIO 26 ----------
-void soundBegin();
+bool soundBegin();
 bool soundEnabled();
 unsigned soundVolume();
 void soundCycleVolume();

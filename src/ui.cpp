@@ -80,7 +80,7 @@ struct Fields {
   lv_obj_t *printerState, *file, *printProgress, *progressBar, *layer, *head, *bed;
   lv_obj_t *fan, *z, *printTime, *printLeft, *printPower, *printFinish, *printLeftIcon, *printFilament, *printMessage;
   lv_obj_t *pauseButton, *resumeButton, *cancelButton;
-  lv_obj_t *wifi, *ip, *wifiDetail, *status, *brightnessValue, *otaUrl, *githubUpdateButton;
+  lv_obj_t *wifi, *ip, *wifiDetail, *wifiSetupButton, *status, *brightnessValue, *otaUrl, *githubUpdateButton;
   lv_obj_t *workTime, *workState, *workButton, *workPause;
   lv_obj_t *water, *move, *waterReminder, *medCount, *medRow[WORK_MED_MAX];
   lv_obj_t *medTime[WORK_MED_MAX], *medToggle[WORK_MED_MAX];
@@ -1233,8 +1233,13 @@ void showBrightness(lv_obj_t* field) {
 void updateSettingsWifi() {
   putParagraph(fields.wifi, ssid);
   format(fields.ip, "IP: %s", ip);
-  if (*setupPassword) format(fields.wifiDetail, "Setup key: %s", setupPassword);
+  const bool setupActive = *setupPassword;
+  if (setupActive) format(fields.wifiDetail, "Setup key: %s", setupPassword);
   else put(fields.wifiDetail, clockReady() ? "Time ready" : WaitingForTime);
+  if (fields.wifiSetupButton) {
+    caption(fields.wifiSetupButton, setupActive ? "Cancel setup" : "Wi-Fi setup");
+    buttonColors(fields.wifiSetupButton, setupActive ? danger : green);
+  }
 }
 
 void updateSettingsOtaUrl() {
@@ -1270,7 +1275,7 @@ void buildSettings() {
 #ifdef DESKBUDDY_WOKWI
     button(body, "Connect Wi-Fi", margin, footerY, contentWidth, actionHeight, NetAction, 10, green);
 #else
-    button(body, "Wi-Fi setup", margin, footerY, contentWidth, actionHeight, NetAction, 10, green);
+    fields.wifiSetupButton = button(body, "Wi-Fi setup", margin, footerY, contentWidth, actionHeight, NetAction, 10, green);
 #endif
     updateSettingsWifi();
   } else if (view == View::Update) {
@@ -1666,7 +1671,7 @@ void interact(lv_event_t* event) {
             uiUpdatePurifier(purifierData);
           } else uiShowToast("Network busy. Try again.");
           break;
-        case 10: request(NetworkAction::WifiSetup); break;
+        case 10: request(*setupPassword ? NetworkAction::WifiCancelSetup : NetworkAction::WifiSetup); break;
         case 11: request(NetworkAction::EnableWebUpdate); break;
         case 12:
           request(githubUpdateAvailable ? NetworkAction::GithubInstallUpdate : NetworkAction::GithubCheckUpdate);

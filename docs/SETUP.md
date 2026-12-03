@@ -16,7 +16,7 @@ Nếu board thực tế dùng ILI9341, thay `-DST7789_2_DRIVER=1` bằng `-DILI9
 
 ## Mạng và dữ liệu
 
-Ở lần cài đầu, mở **Settings → Wi-Fi** để xem **Setup key**. Kết nối mạng WPA **DeskBuddy-Setup** bằng khóa đó. Khóa được tạo riêng cho mỗi phiên, cổng tự đóng sau 3 phút. Dùng mục Wi-Fi để chọn mạng của bạn. Wi-Fi đã lưu được dùng lại khi khởi động.
+Ở lần cài đầu, mở **Settings → Wi-Fi** để xem **Setup key**. Kết nối mạng WPA **DeskBuddy-Setup** bằng khóa đó. Khóa được tạo riêng cho mỗi phiên, cổng tự đóng sau 3 phút. Chọn **Cancel setup** trên màn hình DeskBuddy để đóng cổng ngay và thử kết nối lại mạng đã lưu. Dùng mục Wi-Fi của cổng cấu hình để chọn mạng của bạn. Wi-Fi đã lưu được dùng lại khi khởi động.
 
 Để thay đổi tích hợp, chọn **Wi-Fi setup** trên CYD, vào mạng setup rồi chọn **DeskBuddy devices** tại `http://192.168.4.1`. Ô trống giữ giá trị đã lưu. Dùng **Disable** để tạm dừng và giữ cấu hình, hoặc **Clear** để xóa giá trị đang dùng. Nhập IP và khóa cục bộ 16 byte cho Tuya. Chọn **Save and restart** để áp dụng.
 

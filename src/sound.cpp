@@ -1,18 +1,42 @@
 #include "data.h"
 #include "device_config.h"
-#include "sound_wave.h"
 #include <Preferences.h>
 #include <algorithm>
 #include <atomic>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <freertos/task.h>
-#ifndef DESKBUDDY_WOKWI
-#include <driver/dac_continuous.h>
-#endif
-
 namespace {
-using namespace desk_audio;
+
+struct Note {
+  uint16_t hz;
+  uint16_t ms;
+};
+
+struct Pattern {
+  const Note* notes;
+  uint8_t count;
+  uint8_t gain;
+  uint8_t priority;
+  bool printer = false;
+  uint16_t repeatGapMs = 0;
+};
+
+constexpr Note tap[] = {{740, 32}};
+constexpr Note routine[] = {{784, 100}, {0, 55}, {659, 180}};
+constexpr Note medicine[] = {
+    {659, 120}, {0, 65}, {880, 160}, {0, 280}, {659, 120}, {0, 65}, {880, 160}};
+constexpr Note printDone[] = {{523, 95}, {0, 35}, {659, 105}, {0, 35}, {784, 200}};
+constexpr Note alarm[] = {
+    {659, 120}, {0, 65}, {784, 120}, {0, 65}, {988, 160}, {0, 70}, {784, 145}};
+constexpr Note printError[] = {{880, 155}, {0, 95}, {622, 210}, {0, 180}, {622, 145}};
+
+constexpr Pattern tapCue{tap, sizeof(tap) / sizeof(Note), 27, 1};
+constexpr Pattern routineCue{routine, sizeof(routine) / sizeof(Note), 38, 2, false, 5000};
+constexpr Pattern medicineCue{medicine, sizeof(medicine) / sizeof(Note), 45, 4, false, 5000};
+constexpr Pattern printDoneCue{printDone, sizeof(printDone) / sizeof(Note), 44, 2, true};
+constexpr Pattern alarmCue{alarm, sizeof(alarm) / sizeof(Note), 45, 3, false, 2500};
+constexpr Pattern printErrorCue{printError, sizeof(printError) / sizeof(Note), 50, 3, true, 4000};
 
 struct Playback {
   const Pattern* pattern;
@@ -33,75 +57,8 @@ bool commandWaiting(TickType_t wait) {
   return xQueuePeek(commands, &next, wait) == pdTRUE;
 }
 
-#ifndef DESKBUDDY_WOKWI
-dac_continuous_handle_t dac = nullptr;
-
-bool beginDac() {
-  if (speakerPin != 25 && speakerPin != 26) return false;
-  dac_continuous_config_t cfg{};
-  cfg.chan_mask = speakerPin == 26 ? DAC_CHANNEL_MASK_CH1 : DAC_CHANNEL_MASK_CH0;
-  cfg.desc_num = 6;
-  cfg.buf_size = 256;  // 128 samples per DMA descriptor on ESP32
-  cfg.freq_hz = SampleRate;
-  cfg.clk_src = DAC_DIGI_CLK_SRC_DEFAULT;
-  cfg.chan_mode = DAC_CHANNEL_MODE_SIMUL;
-  if (dac_continuous_new_channels(&cfg, &dac) != ESP_OK) return false;
-  if (dac_continuous_enable(dac) == ESP_OK) {
-    // Ease the amplifier up to the PCM midpoint once to avoid a step at the first tap.
-    uint8_t bias[256];
-    for (unsigned i = 0; i < sizeof(bias); ++i) bias[i] = (i + 1) / 2;
-    if (dac_continuous_write(dac, bias, sizeof(bias), nullptr, 30) == ESP_OK) return true;
-    dac_continuous_disable(dac);
-  }
-  dac_continuous_del_channels(dac);
-  dac = nullptr;
-  return false;
-}
-
-// A timeout can still have copied part of the PCM block into DMA.
-bool writeDacSamples(uint8_t* data, size_t count) {
-  unsigned stalls = 0;
-  while (count) {
-    if (commandWaiting(0)) return false;
-    size_t loaded = 0;
-    const auto err = dac_continuous_write(dac, data, count, &loaded, 30);
-    if (err != ESP_OK && err != ESP_ERR_TIMEOUT) return false;
-    data += loaded;
-    count -= loaded;
-    if (loaded) stalls = 0;
-    else if (++stalls == 3) return false;
-  }
-  return true;
-}
-
-bool playDac(const Pattern& pattern) {
-  const uint32_t start = millis();
-  uint32_t duration = 0;
-  uint8_t buffer[128];
-  for (unsigned i = 0; i < pattern.count; ++i) {
-    const Note note = pattern.notes[i];
-    duration += note.ms;
-    const unsigned step = volumeStep.load();
-    const unsigned gain = step ? pattern.gain + (127 - pattern.gain) * (step - 1) / 3 : 0;
-    Voice voice(note, gain);
-    for (uint32_t pos = 0; pos < voice.samples;) {
-      const size_t count = std::min<size_t>(sizeof(buffer), voice.samples - pos);
-      for (size_t j = 0; j < count; ++j) buffer[j] = voice.next();
-      if (!writeDacSamples(buffer, count)) return false;
-      pos += count;
-    }
-  }
-  // DMA may still be draining the last few milliseconds after the final write.
-  const uint32_t elapsed = millis() - start;
-  return elapsed >= duration || !commandWaiting(pdMS_TO_TICKS(duration - elapsed));
-}
-#endif
-
 bool playPattern(const Pattern& pattern) {
   if (commandWaiting(0)) return false;
-#ifndef DESKBUDDY_WOKWI
-  if (dac) return playDac(pattern);
-#endif
   for (unsigned i = 0; i < pattern.count; ++i) {
     const auto& note = pattern.notes[i];
     ledcWriteTone(speakerPin, note.hz);
@@ -136,13 +93,6 @@ void audioTask(void*) {
   for (;;) {
     if (xQueueReceive(commands, &command, portMAX_DELAY) != pdTRUE) continue;
     if (command.pattern) playCue(*command.pattern);
-#ifndef DESKBUDDY_WOKWI
-    if (dac) {
-      // Return to the speaker's idle bias even when a note was interrupted.
-      uint8_t silence[4] = {128, 128, 128, 128};
-      dac_continuous_write(dac, silence, sizeof(silence), nullptr, 30);
-    }
-#endif
     finished.store(command.generation);
   }
 }
@@ -173,7 +123,7 @@ void startLoop(const Pattern& pattern) {
 
 }  // namespace
 
-void soundBegin() {
+bool soundBegin() {
   Preferences settings;
   if (settings.begin("desk-audio", true)) {
     const auto saved = settings.getUChar("volume", settings.getBool("enabled", true) ? 1 : 0);
@@ -182,30 +132,20 @@ void soundBegin() {
   }
   speakerPin = deviceConfig().speakerPin;
   commands = xQueueCreate(1, sizeof(Playback));
-  if (!commands) return;
-#ifndef DESKBUDDY_WOKWI
-  if (!beginDac())
-#endif
-  {
-    if (!ledcAttach(speakerPin, 2000, 10)) {
-      vQueueDelete(commands);
-      commands = nullptr;
-      return;
-    }
-    ledcWrite(speakerPin, 0);
+  if (!commands) return false;
+  if (!ledcAttach(speakerPin, 2000, 10)) {
+    vQueueDelete(commands);
+    commands = nullptr;
+    return false;
   }
+  ledcWrite(speakerPin, 0);
   if (xTaskCreate(audioTask, "desk-audio", 3072, nullptr, 2, nullptr) != pdPASS) {
-#ifndef DESKBUDDY_WOKWI
-    if (dac) {
-      dac_continuous_disable(dac);
-      dac_continuous_del_channels(dac);
-      dac = nullptr;
-    } else
-#endif
     ledcDetach(speakerPin);
     vQueueDelete(commands);
     commands = nullptr;
+    return false;
   }
+  return true;
 }
 
 unsigned soundVolume() { return volumeStep.load() * 25; }

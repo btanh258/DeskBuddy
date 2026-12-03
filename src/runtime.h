@@ -19,7 +19,8 @@ enum class NetworkAction {
   GithubCheckUpdate,
   GithubInstallUpdate,
   EnableWebUpdate,
-  WifiSetup
+  WifiSetup,
+  WifiCancelSetup
 };
 
 inline constexpr int BulbOffDelays[] = {5, 10, 30, 60};
