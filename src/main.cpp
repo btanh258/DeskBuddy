@@ -221,6 +221,8 @@ void paintNetwork(bool render, bool screenVisible, bool quietHours, bool keepAla
     strlcpy(pendingCompletion, view.completedFilename, sizeof(pendingCompletion));
     completionQuiet = view.printCompletedQuiet;
   }
+  if ((changes & PrinterChanged) && view.printer.ok &&
+      (view.printer.jobActive || *view.printer.phase)) pendingCompletion[0] = 0;
   if (changes & PrinterNotice) strlcpy(pendingNotice, view.printerNotice, sizeof(pendingNotice));
 
   errorQuiet = errorQuiet || quietHours;
@@ -682,7 +684,8 @@ class NetworkService {
 #endif
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
       } else if (sleepRequested.load() && !portalActive() && !web.isOpen() &&
-                 !githubInstallPending && !newsRefreshPending && !internetBusy && !observedPrint && !network.printer.jobActive) {
+                 !githubInstallPending && !newsRefreshPending && !internetBusy && !observedPrint &&
+                 !network.printer.jobActive && !*network.printer.phase) {
         // Finish network work before letting the UI task stop Wi-Fi and sleep.
         sleepGranted.store(true);
         while (sleepRequested.load()) delay(5);
@@ -899,13 +902,14 @@ class NetworkService {
 
   void acceptPrinter(PrinterData& current, PrinterFile&& file) {
     uint32_t changes = PrinterChanged;
-    if (observedPrint && strcmp(current.state, "complete") == 0) {
+    const bool sameObservedJob = observedPrint && !strcmp(current.filename, network.printer.filename);
+    if (sameObservedJob && strcmp(current.state, "complete") == 0) {
       strlcpy(network.completedFilename, strcmp(current.filename, "--") != 0
                  ? current.filename : "Print complete", sizeof(network.completedFilename));
       network.printCompletedQuiet = printerQuietHours(time(nullptr));
       changes |= PrintCompleted;
     }
-    observedPrint = current.jobActive;
+    observedPrint = current.jobActive || (current.completionPending && sameObservedJob);
     if (current.jobActive && file.path.length()) {
       const auto& previous = network.printer;
       if (!previous.session || file.path != printerFile.path || file.size != printerFile.size ||

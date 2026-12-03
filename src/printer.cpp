@@ -2,17 +2,125 @@
 #include "background_tls.h"
 #include "device_config.h"
 #include "printer_power.h"
+#include "printer_phase.h"
 #include "sim_clock.h"
 
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
 #include <WiFiClient.h>
 #include <WiFiClientSecure.h>
+#include <esp_random.h>
+#include <mbedtls/base64.h>
+#include <mbedtls/sha1.h>
+#include <strings.h>
 #include <ctype.h>
 #include <new>
 #include <optional>
 
 namespace {
+
+// The LAN service sends a JSON snapshot on connect. Read just that first text
+// frame. The host can send several KiB of unrelated printer settings.
+class CrealitySnapshot {
+ public:
+  const char* phase(const char* host) {
+    if (!client.connect(host, 9999, 650) || !upgrade(host)) return nullptr;
+    // The printer sends one unmasked, unfragmented text frame on connection.
+    if (nextByte() != 0x81) return nullptr;
+    int size = nextByte();
+    if (size == 126) {
+      const int high = nextByte();
+      const int low = nextByte();
+      if (high < 0 || low < 0) return nullptr;
+      size = high * 256 + low;
+    } else if (size >= 127) return nullptr;
+    if (size <= 0 || size > 16384) return nullptr;
+    remaining = size;
+    JsonDocument filter, snapshot;
+    filter["state"] = true;
+    filter["selfTestStep"] = true;
+    if (deserializeJson(snapshot, *this, DeserializationOption::Filter(filter))) return nullptr;
+    return crealityPrintPhase(snapshot["state"] | -1, snapshot["selfTestStep"] | -1);
+  }
+
+  int read() {
+    if (!remaining) return -1;
+    --remaining;
+    return nextByte();
+  }
+
+  size_t readBytes(char* dest, size_t count) {
+    size_t used = 0;
+    while (used < count) {
+      const int byte = read();
+      if (byte < 0) break;
+      dest[used++] = static_cast<char>(byte);
+    }
+    return used;
+  }
+
+ private:
+  WiFiClient client;
+  uint32_t started = millis();
+  uint8_t buffer[256];
+  int offset = 0, count = 0;
+  int remaining = 0;
+
+  int nextByte() {
+    while (offset >= count) {
+      if (millis() - started >= 1500) return -1;
+      count = client.read(buffer, sizeof(buffer));
+      offset = 0;
+      if (count > 0) break;
+      if (!client.connected()) return -1;
+      delay(1);
+    }
+    return buffer[offset++];
+  }
+
+  bool upgrade(const char* host) {
+    uint8_t nonce[16], digest[20];
+    esp_fill_random(nonce, sizeof(nonce));
+    char challenge[64] = {};
+    uint8_t accept[32] = {};
+    size_t length = 0;
+    if (mbedtls_base64_encode(reinterpret_cast<uint8_t*>(challenge), sizeof(challenge),
+                              &length, nonce, sizeof(nonce)) != 0) return false;
+    if (!client.printf("GET / HTTP/1.1\r\nHost: %s:9999\r\nConnection: Upgrade\r\n"
+                       "Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n"
+                       "Sec-WebSocket-Key: %s\r\n\r\n", host, challenge)) return false;
+    strlcat(challenge, "258EAFA5-E914-47DA-95CA-C5AB0DC85B11", sizeof(challenge));
+    if (mbedtls_sha1(reinterpret_cast<const uint8_t*>(challenge), strlen(challenge), digest) ||
+        mbedtls_base64_encode(accept, sizeof(accept), &length, digest, sizeof(digest))) return false;
+    bool first = true, authenticated = false, upgradeHeader = false;
+    char line[256];
+    size_t used = 0;
+    for (unsigned i = 0; i < 2048; ++i) {
+      const int byte = nextByte();
+      if (byte < 0) return false;
+      if (byte == '\r') continue;
+      if (byte != '\n') {
+        if (used + 1 >= sizeof(line)) return false;
+        line[used++] = static_cast<char>(byte);
+        continue;
+      }
+      line[used] = 0;
+      if (first) {
+        if (strncmp(line, "HTTP/1.1 101 ", 13)) return false;
+        first = false;
+      } else if (!used) return authenticated && upgradeHeader;
+      else if (char* value = strchr(line, ':')) {
+        *value++ = 0;
+        while (*value == ' ' || *value == '\t') ++value;
+        if (!strcasecmp(line, "Sec-WebSocket-Accept"))
+          authenticated = !strcmp(value, reinterpret_cast<const char*>(accept));
+        if (!strcasecmp(line, "Upgrade")) upgradeHeader = !strcasecmp(value, "websocket");
+      }
+      used = 0;
+    }
+    return false;
+  }
+};
 
 struct PrinterConnection {
   WiFiClient plain;
@@ -294,7 +402,7 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) try {
   file = {};
   static constexpr char path[] =
       "/printer/objects/query?print_stats&virtual_sdcard&display_status&webhooks"
-      "&idle_timeout&gcode_move&extruder&heater_bed&fan&output_pin%20fan0";
+      "&idle_timeout&gcode_move&extruder&heater_bed&fan&output_pin%20fan0&gcode_macro%20START_PRINT=prepare";
   if (!printerConfigured()) {
     out.issue = PrinterIssue::NotConfigured;
     return false;
@@ -329,6 +437,7 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) try {
   statusFilter["display_status"] = true;
   statusFilter["webhooks"] = true;
   statusFilter["idle_timeout"]["state"] = true;
+  statusFilter["gcode_macro START_PRINT"]["prepare"] = true;
   statusFilter["gcode_move"]["gcode_position"] = true;
   statusFilter["extruder"] = true;
   statusFilter["heater_bed"] = true;
@@ -343,7 +452,7 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) try {
   const auto sd = status["virtual_sdcard"];
   const auto display = status["display_status"];
   const auto hooks = status["webhooks"];
-  const char* klippy = hooks["state"] | "ready";
+  const char* klippy = hooks["state"] | "unknown";
   if (strcmp(klippy, "ready") == 0 && !print["state"].is<const char*>())
     return printerStatus(connection, out);
 
@@ -356,7 +465,21 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) try {
                         strcmp(job, "canceled") == 0 || strcmp(job, "error") == 0;
   const char* idle = status["idle_timeout"]["state"] | "";
   const bool busy = strcmp(idle, "Printing") == 0;
-  result.powerOffSafe = printerConfirmedIdle(hooks["state"] | "", job, idle,
+  const int prepare = status["gcode_macro START_PRINT"]["prepare"] | -1;
+  const bool sdActive = sd["is_active"] | false;
+  const char* vendorPhase = nullptr;
+  if (result.klippyReady && prepare >= 0 && !integrationConfig().printerTls &&
+      (prepare > 0 || !strcmp(job, "complete") || !strcmp(job, "standby") ||
+       (!strcmp(job, "printing") && (print["info"]["current_layer"] | (sd["layer"] | 0)) == 0))) {
+    vendorPhase = CrealitySnapshot().phase(deviceConfig().printerHost);
+  }
+  const char* operation = result.klippyReady ? printerOperation(job, prepare, vendorPhase, busy, sdActive) : nullptr;
+  if (operation) {
+    result.completionPending = !strcmp(operation, "Busy") && !sdActive;
+    strlcpy(result.phase, operation, sizeof(result.phase));
+    if (terminal || !strcmp(job, "standby")) strlcpy(result.state, operation, sizeof(result.state));
+  }
+  result.powerOffSafe = !operation && printerConfirmedIdle(hooks["state"] | "", job, idle,
                                              sd["is_active"].is<bool>(), sd["is_active"] | false);
   result.jobActive = result.klippyReady &&
       !terminal && (strcmp(job, "printing") == 0 || strcmp(job, "paused") == 0 ||
@@ -367,6 +490,11 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) try {
                  printError || (result.jobActive && *error);
   const char* displayMessage = display["message"] | "";
   const char* printMessage = print["message"] | "";
+  if (result.error && result.klippyReady) {
+    result.phase[0] = 0;
+    strlcpy(result.state, "error", sizeof(result.state));
+    result.powerOffSafe = false;
+  }
   const char* message = result.klippyReady
       ? (printError && *printMessage ? printMessage :
          result.error && *error ? error :
@@ -404,12 +532,12 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) try {
   result.bedTarget = bed["target"] | -999.0f;
   result.bedPower = bed["power"] | 0.0f;
 
-  if (!terminal && strcmp(job, "paused") != 0 && (result.jobActive || busy) &&
+  if (!result.error && !operation && !terminal && strcmp(job, "paused") != 0 && (result.jobActive || busy) &&
       (wiping(displayMessage) || wiping(result.message))) {
     strlcpy(result.phase, "Wiping", sizeof(result.phase));
-  } else if (result.jobActive && strcmp(job, "printing") == 0 && result.curLayer == 0) {
+  } else if (!result.error && !operation && result.jobActive && strcmp(job, "printing") == 0 && result.curLayer == 0) {
     strlcpy(result.phase, "Preparing", sizeof(result.phase));
-  } else if (strcmp(job, "standby") == 0 && busy) {
+  } else if (!result.error && !operation && strcmp(job, "standby") == 0 && busy) {
     strlcpy(result.phase, "Busy", sizeof(result.phase));
   }
   if (*filename && result.jobActive) {

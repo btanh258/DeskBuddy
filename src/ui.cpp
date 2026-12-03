@@ -1379,6 +1379,7 @@ void buildPrinter() {
   }
   header(pageNames[Printer]);
   fields.printerState = label(body, "Offline", 12, 62, 152, &lv_font_montserrat_20);
+  lv_label_set_long_mode(fields.printerState, LV_LABEL_LONG_WRAP);
   lv_obj_set_height(fields.printerState, 2 * uiFont(&lv_font_montserrat_20)->line_height);
   fields.printProgress = label(body, "--", 172, 56, 140, &lv_font_montserrat_48, text, LV_TEXT_ALIGN_RIGHT);
   lv_label_set_long_mode(fields.printProgress, LV_LABEL_LONG_CLIP);
@@ -2810,6 +2811,13 @@ void uiUpdateLights(const BulbState& bulb, const SwitchState switches[2], const 
 void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug) {
   printerData = printer;
   plugData = plug;
+  if (printerSampleFresh(printer, millis()) && (printer.jobActive || *printer.phase)) {
+    if (suspendedPrinterReminder.dialog && suspendedPrinterReminder.kind == PrintCompleteReminder) {
+      lv_obj_del_async(suspendedPrinterReminder.dialog);
+      suspendedPrinterReminder = {};
+    }
+    if (reminder && reminderKind == PrintCompleteReminder) hideReminder();
+  }
   if (active == Lights && fields.power) uiUpdateLights(bulbData, switchData, plug);
   if (active != Printer || (!fields.printerState && !fields.cancelButton)) return;
   const uint32_t sampleCheckedAt = millis();
@@ -2858,6 +2866,8 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug) {
   if (fields.printMessage) textColor(fields.printMessage, fresh && printer.error ? danger : muted);
   const float progress = printer.progress >= 0 ? printer.progress : printer.fileProgress;
   const bool hasProgress = hasJob && progress >= 0 && isfinite(progress);
+  if (view == View::Main && fields.printerState)
+    lv_obj_set_width(fields.printerState, hasProgress ? 152 : 244);
   if (hasProgress) format(fields.printProgress, "%.0f%%", constrain(progress, 0.0f, 1.0f) * 100);
   else put(fields.printProgress, "--");
   const int barValue = hasProgress && progress > 0
@@ -2911,7 +2921,7 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug) {
     lv_obj_set_x(fields.printLeftIcon, width - margin - textSize.x - 32);
   }
 
-  char finishLabel[36] = "Finish --";
+  char finishLabel[36] = "";
   const time_t now = time(nullptr);
   if (printing && validRemaining && now >= 1700000000) {
     const time_t finish = now + static_cast<time_t>(remaining);
@@ -2921,10 +2931,10 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug) {
       if (remaining >= 86400)
         snprintf(when, sizeof(when), "%s %02d:%02d", tr(weekdays[clock.tm_wday]), clock.tm_hour, clock.tm_min);
       else strftime(when, sizeof(when), "%H:%M", &clock);
-      snprintf(finishLabel, sizeof(finishLabel), tr("Finish %s"), when);
+      snprintf(finishLabel, sizeof(finishLabel), tr("ETA %s"), when);
     }
   }
-  put(fields.printFinish, finishLabel);
+  putRaw(fields.printFinish, finishLabel);
 
   if (available && printer.nozzle > -999 && printer.nozzleTarget > -999)
     format(fields.head, "Nozzle %.0f/%.0f%s", printer.nozzle, printer.nozzleTarget, Celsius);

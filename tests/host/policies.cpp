@@ -2,6 +2,7 @@
 #include "device_config.h"
 #include "firmware_format.h"
 #include "printer_power.h"
+#include "printer_phase.h"
 #include "cst_touch.h"
 #include "daily_news.h"
 #include "lunar_calendar.h"
@@ -186,6 +187,16 @@ int main() {
   assert(bulbTimerConfirmed(5, false, 0, 5100, 4000));
   assert(!bulbTimerConfirmed(5, true, 0, 5100, 4000));
   assert(printerConfirmedIdle("ready", "standby", "Idle", true, false));
+  const char* detection = crealityPrintPhase(1, 15);
+  assert(detection && !strcmp(detection, "Print Plate Detection"));
+  assert(!strcmp(printerOperation("complete", 2, detection, false, false), detection));
+  assert(!strcmp(printerOperation("standby", 2, nullptr, true, false), "Preparing"));
+  assert(!strcmp(printerOperation("complete", 0, nullptr, true, false), "Busy"));
+  assert(!printerOperation("complete", 0, nullptr, false, false));
+  assert(!printerOperation("paused", 2, detection, true, true));
+  assert(!printerOperation("error", 2, detection, true, false));
+  assert(!crealityPrintPhase(2, 15) && !crealityPrintPhase(1, 100));
+  assert(!strcmp(crealityPrintPhase(9, 7), "Loading filament"));
   assert(printerConfirmedIdle("ready", "complete", "Ready", true, false));
   assert(!printerConfirmedIdle("ready", "printing", "Printing", true, true));
   assert(!printerConfirmedIdle("ready", "paused", "Idle", true, false));

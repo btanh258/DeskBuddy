@@ -56,6 +56,7 @@ struct PrinterData {
   bool klippyReady = false;
   bool jobActive = false;
   bool powerOffSafe = false;
+  bool completionPending = false;  // File ended but the printer still reports motion.
   PrinterIssue issue = PrinterIssue::None;
   bool error = false;
   char state[24] = "unknown";
