@@ -351,7 +351,7 @@ constexpr ColoredIcon menuIcon{LV_SYMBOL_BARS, accent}, backIcon{LV_SYMBOL_LEFT,
 constexpr ColoredIcon soundIcon{LV_SYMBOL_VOLUME_MID, purple}, wifiIcon{LV_SYMBOL_WIFI, blue};
 constexpr ColoredIcon updateIcon{LV_SYMBOL_DOWNLOAD, amber}, bellIcon{LV_SYMBOL_BELL, amber};
 constexpr ColoredIcon eyeIcon{LV_SYMBOL_EYE_OPEN, accent}, waterIcon{LV_SYMBOL_TINT, blue};
-constexpr ColoredIcon languageIcon{LV_SYMBOL_KEYBOARD, accent}, systemIcon{LV_SYMBOL_SETTINGS, accent};
+constexpr ColoredIcon languageIcon{LV_SYMBOL_KEYBOARD, accent};
 
 void iconText(lv_obj_t* field, const char* value, ColoredIcon icon) {
   const auto ink = lv_obj_has_state(lv_obj_get_parent(field), LV_STATE_DISABLED) ? muted : icon.rgb;
@@ -852,7 +852,7 @@ void headerIcon(lv_obj_t* parent, View icon) {
     case View::Display: iconLabel(parent, x, y, soundIcon); break;
     case View::Wifi: iconLabel(parent, x, y, wifiIcon); break;
     case View::Update: iconLabel(parent, x, y, updateIcon); break;
-    case View::System: iconLabel(parent, x, y, systemIcon); break;
+    case View::System: illustrate(parent, x, y, Artwork::System); break;
     case View::Language: iconLabel(parent, x, y, languageIcon); break;
     default: pageIcon(parent, active, x, y); break;
   }
@@ -1849,7 +1849,7 @@ void showTimeEditor(TimeEdit kind, int slot = -1) {
     const bool end = kind == TimeEdit::SleepEnd;
     draftMinute = end ? nightSleepSettings.endMinute : nightSleepSettings.startMinute;
     strlcpy(title, end ? "Sleep end" : "Sleep start", sizeof(title));
-    iconLabel(dialog, 10, 8, systemIcon);
+    illustrate(dialog, 10, 8, Artwork::System);
   }
   label(dialog, title, 44, 10, 248, &lv_font_montserrat_20);
   editTimeLabel = label(dialog, "--:--", 12, 40, 280, &lv_font_montserrat_48, text, LV_TEXT_ALIGN_CENTER);
