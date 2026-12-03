@@ -8,15 +8,25 @@ Cấu hình mặc định là **JC2432W328C**, ESP32-WROOM-32, flash 4 MB, TFT S
 | --- | --- |
 | TFT HSPI | MOSI 13, MISO 12, SCK 14, CS 15, DC 2 |
 | Đèn nền ST7789 | GPIO 27 |
+| Nút BOOT | GPIO 0, gọi dậy thủ công từ Deep Sleep |
 | Cảm ứng I2C | SDA 33, SCL 32, RST 25, địa chỉ 0x15 |
 | Cảm ứng XPT2046 dự phòng | CLK 25, MOSI 32, MISO 39, CS 33, IRQ 36 |
 | Loa | GPIO 26 |
 
 Nếu board thực tế dùng ILI9341, thay `-DST7789_2_DRIVER=1` bằng `-DILI9341_2_DRIVER=1` trong env `desk-buddy-cyd` và bỏ hai dòng `TFT_WIDTH` / `TFT_HEIGHT`. Firmware chọn đèn nền GPIO 21 cho driver này. Nạp qua USB lần đầu để PlatformIO ghi cả bootloader và bảng phân vùng.
 
+## Ngủ sâu ban đêm
+
+Trên bản CYD ST7789, mở **Settings → System** để bật hoặc tắt **Deep sleep** và đặt giờ bắt đầu, kết thúc. Mặc định là 23:00–07:00 theo giờ địa phương. Chọn thời gian tắt đèn nền trong **Settings → Display & sound → Awake** để DeskBuddy có thể vào Deep Sleep sau khi đèn nền tắt đủ 30 phút trong khung giờ đã đặt. Đồng hồ cần có giờ hợp lệ. DeskBuddy hoãn lần vào ngủ khi có bộ đếm ngược đang đặt, stopwatch đang chạy, hộp thoại đang mở, máy in đang in hoặc Pause, hoặc khi cổng cấu hình hay cập nhật đang hoạt động.
+
+- Với một báo thức trong khung giờ ngủ, ESP32 hẹn khởi động trước báo thức 60 giây. Sau khi bạn tắt báo thức và đèn nền tự tắt, DeskBuddy có thể ngủ tiếp ngay đến báo thức kế tiếp hoặc đến giờ kết thúc đã đặt.
+- Nếu không có báo thức trong khung giờ, ESP32 thức ở giờ kết thúc. Nhấn rồi nhả **BOOT** trước mốc đã hẹn sẽ đưa thiết bị trở lại giấc ngủ.
+
+Trong Deep Sleep, DeskBuddy tạm dừng Wi‑Fi, các lời nhắc Work và việc theo dõi máy in. Nhấn **BOOT** để gọi dậy thủ công. Cảm ứng vẫn gọi dậy đèn nền trong trạng thái tắt màn hình thông thường. Thời gian thức thực tế phụ thuộc sai số đồng hồ RTC trên board.
+
 ## Ngôn ngữ
 
-Trong **Settings → Language**, chọn **English** hoặc **Tiếng Việt** cho màn hình DeskBuddy. Thiết bị lưu lựa chọn để dùng lại sau khi khởi động.
+Trong **Settings → System → Language**, chọn **English** hoặc **Tiếng Việt** cho màn hình DeskBuddy. Thiết bị lưu lựa chọn để dùng lại sau khi khởi động.
 
 ## Mạng và dữ liệu
 

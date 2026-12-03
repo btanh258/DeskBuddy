@@ -1,5 +1,6 @@
 #include "local_preferences.h"
 #include "data.h"
+#include "night_sleep.h"
 #include "ui_language.h"
 #include <Preferences.h>
 #include <cstring>
@@ -32,6 +33,11 @@ class LocalPreferences {
                    savedTheme == static_cast<int>(ThemeMode::Night) ? ThemeMode::Night : ThemeMode::Auto;
     savedLanguage = state.getInt("ui_language", 0);
     uiLanguage = savedLanguage == static_cast<int>(UiLanguage::Vietnamese) ? UiLanguage::Vietnamese : UiLanguage::English;
+    constexpr NightSleepSettings defaults;
+    nightSleepSettings.enabled = state.getBool("sleep_on", defaults.enabled);
+    nightSleepSettings.startMinute = constrain(state.getInt("sleep_from", defaults.startMinute), 0, 1439);
+    nightSleepSettings.endMinute = constrain(state.getInt("sleep_until", defaults.endMinute), 0, 1439);
+    savedSleepSettings = nightSleepSettings;
 
     for (int i = 0; i < 2; ++i) {
       auto& alarm = g_timer.alarms[i];
@@ -99,11 +105,14 @@ class LocalPreferences {
     work = g_work;
   }
 
-  void save(uint32_t now) {
+  void save(uint32_t now, bool checkpointWork) {
     if (!ready) return;
     saveInt("display_theme", static_cast<int>(displayTheme), savedTheme);
     saveInt("ui_language", static_cast<int>(uiLanguage), savedLanguage);
     saveInt("display_awake", uiAwakeSeconds(), awakeSeconds);
+    saveBool("sleep_on", nightSleepSettings.enabled, savedSleepSettings.enabled);
+    saveInt("sleep_from", nightSleepSettings.startMinute, savedSleepSettings.startMinute);
+    saveInt("sleep_until", nightSleepSettings.endMinute, savedSleepSettings.endMinute);
     for (int i = 0; i < 2; ++i) {
       const auto& alarm = g_timer.alarms[i];
       auto& saved = alarms[i];
@@ -115,7 +124,7 @@ class LocalPreferences {
 
     const auto current = session();
     const bool sessionChanged = savedSession.running != current.running || savedSession.paused != current.paused;
-    if (sessionChanged || now - lastWorkSave >= 30000) {
+    if (checkpointWork || sessionChanged || now - lastWorkSave >= 30000) {
       lastWorkSave = now;
       if (memcmp(&savedSession, &current, sizeof(current)) != 0 &&
           state.putBytes("work_v1", &current, sizeof(current)) == sizeof(current)) savedSession = current;
@@ -140,6 +149,7 @@ class LocalPreferences {
   char keyBuffer[12];
   int awakeSeconds = 0, savedTheme = 0, savedLanguage = 0;
   TimerMgr::Alarm alarms[2];
+  NightSleepSettings savedSleepSettings;
   WorkMgr work;
   uint32_t lastWorkSave = 0;
   SessionCheckpoint savedSession{};
@@ -173,4 +183,4 @@ LocalPreferences preferences;
 }  // namespace
 
 void loadUserState() { preferences.load(); }
-void persistUserState() { preferences.save(millis()); }
+void persistUserState(bool checkpointWork) { preferences.save(millis(), checkpointWork); }

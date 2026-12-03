@@ -1,10 +1,10 @@
 # DeskBuddy
 
-DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết, lịch âm và tin trong ngày, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL hiển thị ngang ở độ phân giải 320 × 240. Chọn **English** hoặc **Tiếng Việt** trong **Settings → Language**. Phiên bản hiện tại là **2.2.5**.
+DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết, lịch âm và tin trong ngày, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL hiển thị ngang ở độ phân giải 320 × 240. Chọn **English** hoặc **Tiếng Việt** trong **Settings → System → Language**. Phiên bản hiện tại là **2.2.6**.
 
 ![Sáu màn hình của DeskBuddy 2.2.5 với dữ liệu mẫu](docs/preview.png)
 
-[Ảnh giao diện sáng và tối](docs/dark-theme/preview.png) · [Bản phát hành 2.2.5](https://github.com/btanh258/DeskBuddy/releases/tag/v2.2.5)
+[Ảnh giao diện sáng và tối](docs/dark-theme/preview.png) · [Bản phát hành 2.2.6](https://github.com/btanh258/DeskBuddy/releases/tag/v2.2.6)
 
 ## Sáu màn hình
 
@@ -17,7 +17,7 @@ Vuốt ngang trên trang chính hoặc chọn **Menu** để chuyển thẳng t�
 | **3D Printer** | Trạng thái, tiến độ, lớp in, thời gian còn lại và **Pause/Resume**. **Details** có thông số máy, dữ liệu lệnh in và thông báo. Giao diện ẩn dữ liệu Moonraker hết hạn sau 15 giây và công suất ổ cắm hết hạn sau 20 giây. DeskBuddy nhắc tắt nguồn sau 30 phút rảnh khi máy đã nguội. |
 | **Work** | Điều khiển phiên làm việc, theo dõi nhắc vận động và uống nước, ghi thêm cốc nước. **Reminders** có hướng dẫn nghỉ mắt 20-20-20. **Medicine** có lịch từ một đến bốn liều mỗi ngày. |
 | **Timer** | Các chế độ **Timer**, **Stopwatch** và **Alarms**. **Stopwatch** hiển thị đến 1/100 giây. Chọn **+ Time** để cộng 10 giây, 1 phút, 5 phút hoặc 10 phút. **Pause / Resume** giữ thời gian còn lại. Sau **Cancel**, nút **Undo** khôi phục bộ đếm trong 5 giây. Báo thức và đếm ngược đến hạn đánh thức màn hình. Hai báo thức lưu trên thiết bị và có thể báo các mốc đã lỡ khi đồng bộ giờ muộn. |
-| **Settings** | **Display & sound** có độ sáng, xoay 180°, âm lượng và thời gian tắt đèn nền. **Wi-Fi** có nút mở và hủy cấu hình. **Language** chuyển giữa English và Tiếng Việt. **Update** cung cấp GitHub OTA và Web OTA. |
+| **Settings** | **Display & sound** có độ sáng, xoay 180°, âm lượng và thời gian tắt đèn nền. **Wi-Fi** có nút mở và hủy cấu hình. **System** có ngôn ngữ, công tắc ngủ sâu và giờ bắt đầu, kết thúc. **Update** cung cấp GitHub OTA và Web OTA. |
 
 Trong **Settings → Display & sound**, nút **Awake** chuyển giữa **5s**, **10s**, **15s**, **30s** và **Always**. Khi hết thời gian chờ, đèn nền tắt còn bộ đếm và lời nhắc tiếp tục chạy. Chạm một lần để bật lại đèn nền. Lựa chọn được lưu trên thiết bị.
 

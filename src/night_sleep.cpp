@@ -1,0 +1,86 @@
+#include "night_sleep.h"
+
+#if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
+#include <Arduino.h>
+#include <driver/gpio.h>
+#include <driver/rtc_io.h>
+#include <esp_attr.h>
+#include <esp_sleep.h>
+#include <esp_wifi.h>
+
+#include "data.h"
+#include "device_config.h"
+
+namespace {
+constexpr gpio_num_t wakeButton = GPIO_NUM_0;
+RTC_DATA_ATTR NightSleepPlan savedSleep{};
+RTC_DATA_ATTR unsigned long savedStopwatchMs = 0;
+NightSleepPlan previousSleep;
+
+void sleep(const NightSleepPlan& plan, bool stopWifi) {
+  const auto backlight = static_cast<gpio_num_t>(deviceConfig().backlightPin);
+  const time_t now = time(nullptr);
+  if (backlight == wakeButton || digitalRead(wakeButton) == LOW ||
+      plan.wakeAt <= now) return;
+
+  auto result = esp_sleep_enable_ext0_wakeup(wakeButton, LOW);
+  if (result == ESP_OK) result = rtc_gpio_pullup_en(wakeButton);
+  if (result == ESP_OK)
+    result = esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(plan.wakeAt - now) * 1000000);
+  if (result == ESP_OK) result = gpio_hold_en(backlight);
+  if (result == ESP_OK) {
+    gpio_deep_sleep_hold_en();
+    savedSleep = plan;
+    Serial.printf("Deep sleep, wake epoch=%lld\n", static_cast<long long>(plan.wakeAt));
+    Serial.flush();
+    const bool wifiStopped = stopWifi && esp_wifi_stop() == ESP_OK;
+    result = esp_deep_sleep_try_to_start();
+    if (wifiStopped) esp_wifi_start();
+    savedSleep = {};
+    gpio_deep_sleep_hold_dis();
+    gpio_hold_dis(backlight);
+  }
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+  rtc_gpio_deinit(wakeButton);
+  pinMode(wakeButton, INPUT_PULLUP);
+  Serial.printf("Deep sleep not entered: %s\n", esp_err_to_name(result));
+}
+}  // namespace
+
+bool restoreNightSleep() {
+  const auto cause = esp_sleep_get_wakeup_cause();
+  if (cause != ESP_SLEEP_WAKEUP_UNDEFINED) rtc_gpio_deinit(wakeButton);
+  pinMode(wakeButton, INPUT_PULLUP);
+  if (cause == ESP_SLEEP_WAKEUP_UNDEFINED) return false;
+
+  const auto backlight = static_cast<gpio_num_t>(deviceConfig().backlightPin);
+  pinMode(backlight, OUTPUT);
+  digitalWrite(backlight, LOW);
+  gpio_deep_sleep_hold_dis();
+  gpio_hold_dis(backlight);
+
+  previousSleep = savedSleep;
+  savedSleep = {};
+  if (previousSleep.wakeAt) g_timer.swAccumMs = savedStopwatchMs;
+  if (cause == ESP_SLEEP_WAKEUP_EXT0) {
+    const auto pressedAt = millis();
+    while (digitalRead(wakeButton) == LOW && millis() - pressedAt < 2000) delay(10);
+    const auto plan = resumeNightSleep(time(nullptr), previousSleep);
+    if (plan.wakeAt) sleep(plan, false);
+  }
+  return true;
+}
+
+bool resumingSleepAfterAlarm(time_t now) { return inAlarmWakeWindow(now, previousSleep); }
+
+bool nightAlarmImminent(time_t now) {
+  return previousSleep.wakeAt && previousSleep.wakeAt < previousSleep.endAt &&
+         now >= previousSleep.wakeAt - nightAlarmLeadSeconds &&
+         now < previousSleep.wakeAt + 2 * nightAlarmLeadSeconds;
+}
+
+void enterNightSleep(const NightSleepPlan& plan) {
+  savedStopwatchMs = g_timer.swAccumMs;
+  sleep(plan, true);
+}
+#endif

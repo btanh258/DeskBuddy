@@ -5,6 +5,7 @@
 #include "ui_theme.h"
 #include "panel.h"
 #include "local_preferences.h"
+#include "night_sleep.h"
 #include "printer_power.h"
 #include "runtime.h"
 #include "profile.h"
@@ -12,10 +13,12 @@
 #include <time.h>
 #include <math.h>
 
+extern "C" {
 LV_FONT_DECLARE(desk_font_vi_12)
 LV_FONT_DECLARE(desk_font_vi_14)
 LV_FONT_DECLARE(desk_font_vi_16)
 LV_FONT_DECLARE(desk_font_vi_20)
+}
 
 namespace {
 using namespace desk_ui;
@@ -34,7 +37,7 @@ constexpr int timeLeftTextWidth = 114;
 
 enum Page { Home, Lights, Printer, Work, Timer, Settings, PageCount };
 enum class View { Main, Menu, Weather, News, Purifier, Hourly, Daily, Bulb, BulbPresets, BulbTimer, Terrarium, FishTank, Plug, PrintDetails, PrintJob, PrintStatus,
-                  WorkReminders, Medicine, Stopwatch, Alarms, Presets, Display, Wifi, Update, Language };
+                  WorkReminders, Medicine, Stopwatch, Alarms, Presets, Display, Wifi, Update, System, Language };
 constexpr bool isTimerTab(View tab) {
   return tab == View::Main || tab == View::Stopwatch || tab == View::Alarms;
 }
@@ -53,7 +56,8 @@ enum Control {
   LightPreset, BulbOffDelay, Brightness, Temperature, PrinterToggle, PrinterCancel,
   Backlight, FlipDisplay, SoundToggle, WorkToggle, WorkPause, WaterPlus,
   MedCount, MedTime, MedToggle, ReminderDone, ReminderSnooze,
-  TimeEditHour, TimeEditMinute, TimeEditDone, TimeEditCancel, AwakeMode, CycleTheme, SetLanguage, OpenView, OpenPage
+  TimeEditHour, TimeEditMinute, TimeEditDone, TimeEditCancel, AwakeMode, CycleTheme, SetLanguage,
+  SleepToggle, SleepTime, OpenView, OpenPage
 };
 static_assert(OpenPage < 64 && PageCount <= 8);
 enum class PrintConfirm { None, Pause, Cancel };
@@ -153,8 +157,10 @@ bool breakFinished = false;          // countdown reached 0; button shows "Done"
 uint32_t breakStartedAt = 0, breakDurationMs = 0;
 uint32_t breakLastShown = 0;         // last whole second shown on the button
 
-lv_obj_t *timeEditor = nullptr, *editTimeLabel = nullptr;
-int editKind = 0, editSlot = -1;  // 1 = alarm, 2 = medicine dose
+enum class TimeEdit { Alarm, Medicine, SleepStart, SleepEnd };
+lv_obj_t *timeEditor = nullptr, *editTimeLabel = nullptr, *editTimeSave = nullptr;
+TimeEdit editKind = TimeEdit::Alarm;
+int editSlot = -1;
 int draftMinute = 0;
 bool countdownPaused = false, undoRunning = false, undoPaused = false;
 long undoSeconds = 0;
@@ -337,7 +343,7 @@ constexpr ColoredIcon menuIcon{LV_SYMBOL_BARS, accent}, backIcon{LV_SYMBOL_LEFT,
 constexpr ColoredIcon soundIcon{LV_SYMBOL_VOLUME_MID, purple}, wifiIcon{LV_SYMBOL_WIFI, blue};
 constexpr ColoredIcon updateIcon{LV_SYMBOL_DOWNLOAD, accent}, bellIcon{LV_SYMBOL_BELL, amber};
 constexpr ColoredIcon eyeIcon{LV_SYMBOL_EYE_OPEN, accent}, waterIcon{LV_SYMBOL_TINT, blue};
-constexpr ColoredIcon languageIcon{LV_SYMBOL_KEYBOARD, accent};
+constexpr ColoredIcon languageIcon{LV_SYMBOL_KEYBOARD, accent}, systemIcon{LV_SYMBOL_SETTINGS, accent};
 
 void iconText(lv_obj_t* field, const char* value, ColoredIcon icon) {
   const auto ink = lv_obj_has_state(lv_obj_get_parent(field), LV_STATE_DISABLED) ? muted : icon.rgb;
@@ -819,6 +825,7 @@ void headerIcon(lv_obj_t* parent, View icon) {
     case View::Display: iconLabel(parent, x, y, soundIcon); break;
     case View::Wifi: iconLabel(parent, x, y, wifiIcon); break;
     case View::Update: iconLabel(parent, x, y, updateIcon); break;
+    case View::System: iconLabel(parent, x, y, systemIcon); break;
     case View::Language: iconLabel(parent, x, y, languageIcon); break;
     default: pageIcon(parent, active, x, y); break;
   }
@@ -866,6 +873,7 @@ void header(const char* title, bool back = false) {
   const bool weatherDetail = view == View::Hourly || view == View::Daily;
   const View target = !back ? View::Menu : view == View::Menu ? menuReturn :
                       weatherDetail ? View::Weather :
+                      view == View::Language ? View::System :
                       view == View::BulbTimer ? bulbTimerReturn : View::Main;
   const View icon = view == View::Daily ? View::Hourly : view;
   const bool forecastMode = view == View::Hourly;
@@ -1448,6 +1456,15 @@ const char* themeCaption() {
          displayTheme == ThemeMode::Day ? "Day Mode" : "Night Mode";
 }
 
+void sleepTimeButton(const char* title, int x, int minute, bool end) {
+  constexpr int w = (contentWidth - margin) / 2;
+  auto* field = button(body, "", x, 120, w, rowHeight, SleepTime, end);
+  auto* value = lv_obj_get_child(field, 0);
+  format(value, "%02d:%02d", minute / 60, minute % 60);
+  lv_obj_align(value, LV_ALIGN_BOTTOM_MID, 0, -6);
+  label(field, title, 4, 6, w - 8, &lv_font_montserrat_14, muted, LV_TEXT_ALIGN_CENTER);
+}
+
 void buildSettings() {
   if (view == View::Display) {
     header("Display & sound", true);
@@ -1460,6 +1477,15 @@ void buildSettings() {
     updateSoundButton(button(body, "", margin, footerY, 148, actionHeight, SoundToggle));
     button(body, "Rotate", 164, footerY, 148, actionHeight, FlipDisplay, 0, surface, {LV_SYMBOL_REFRESH, green});
     lv_obj_update_layout(body);
+  } else if (view == View::System) {
+    header("System", true);
+    auto* sleep = box(body, margin, contentTop, contentWidth, rowHeight, surface, cardRadius);
+    label(sleep, "Deep sleep", 14, 17, 194);
+    auto* toggle = button(sleep, "", 214, 4, 82, touchHeight, SleepToggle);
+    toggleState(toggle, nightSleepSettings.enabled);
+    sleepTimeButton("Sleep start", margin, nightSleepSettings.startMinute, false);
+    sleepTimeButton("Sleep end", 164, nightSleepSettings.endMinute, true);
+    viewRow("Language", margin, 180, contentWidth, rowHeight, View::Language, languageIcon);
   } else if (view == View::Language) {
     header("Language", true);
     const char* names[] = {"English", "Tiếng Việt"};
@@ -1508,7 +1534,7 @@ void buildSettings() {
     viewRow("Display & sound", margin, contentTop, contentWidth, rowHeight, View::Display, soundIcon);
     viewRow("Wi-Fi", margin, 120, contentWidth, rowHeight, View::Wifi, wifiIcon);
     viewRow("Update", margin, 180, 148, rowHeight, View::Update, updateIcon);
-    viewRow("Language", 164, 180, 148, rowHeight, View::Language, languageIcon);
+    viewRow("System", 164, 180, 148, rowHeight, View::System, systemIcon);
   }
 }
 
@@ -1750,31 +1776,44 @@ void reminderActionTap() {
 
 void refreshEditTime() {
   format(editTimeLabel, "%02d:%02d", draftMinute / 60, draftMinute % 60);
+  const bool sameStart = editKind == TimeEdit::SleepEnd && draftMinute == nightSleepSettings.startMinute;
+  const bool sameEnd = editKind == TimeEdit::SleepStart && draftMinute == nightSleepSettings.endMinute;
+  enabled(editTimeSave, !sameStart && !sameEnd);
 }
 
 void closeTimeEditor() {
   if (timeEditor) lv_obj_del_async(timeEditor);
   timeEditor = nullptr;
   editTimeLabel = nullptr;
-  editKind = 0;
+  editTimeSave = nullptr;
   editSlot = -1;
 }
 
-void showTimeEditor(int kind, int slot) {
+void showTimeEditor(TimeEdit kind, int slot = -1) {
   if (!body || reminder || timeEditor) return;
-  if (kind == 1 && (slot < 0 || slot >= 2)) return;
-  if (kind == 2 && (slot < 0 || slot >= WORK_MED_MAX)) return;
+  if (kind == TimeEdit::Alarm && (slot < 0 || slot >= 2)) return;
+  if (kind == TimeEdit::Medicine && (slot < 0 || slot >= WORK_MED_MAX)) return;
   editKind = kind;
   editSlot = slot;
-  draftMinute = kind == 1 ? g_timer.alarms[slot].hour * 60 + g_timer.alarms[slot].minute
-                          : g_work.meds[slot].hour * 60 + g_work.meds[slot].minute;
-  if (kind == 2 && g_work.meds[slot].nextMinute >= 0) draftMinute = g_work.meds[slot].nextMinute;
   timeEditor = modalBackdrop();
-  auto* dialog = dialogFrame(timeEditor, margin, 12, contentWidth, 216, kind == 1 ? bellIcon.rgb : green);
+  auto* dialog = dialogFrame(timeEditor, margin, 12, contentWidth, 216, kind == TimeEdit::Alarm ? bellIcon.rgb : green);
   char title[32];
-  snprintf(title, sizeof(title), tr(kind == 1 ? "Alarm %d" : "Medicine %d"), slot + 1);
-  if (kind == 1) iconLabel(dialog, 10, 8, bellIcon);
-  else illustrate(dialog, 10, 8, Artwork::Medicine);
+  if (kind == TimeEdit::Alarm) {
+    const auto& alarm = g_timer.alarms[slot];
+    draftMinute = alarm.hour * 60 + alarm.minute;
+    snprintf(title, sizeof(title), tr("Alarm %d"), slot + 1);
+    iconLabel(dialog, 10, 8, bellIcon);
+  } else if (kind == TimeEdit::Medicine) {
+    const auto& dose = g_work.meds[slot];
+    draftMinute = dose.nextMinute >= 0 ? dose.nextMinute : dose.hour * 60 + dose.minute;
+    snprintf(title, sizeof(title), tr("Medicine %d"), slot + 1);
+    illustrate(dialog, 10, 8, Artwork::Medicine);
+  } else {
+    const bool end = kind == TimeEdit::SleepEnd;
+    draftMinute = end ? nightSleepSettings.endMinute : nightSleepSettings.startMinute;
+    strlcpy(title, end ? "Sleep end" : "Sleep start", sizeof(title));
+    iconLabel(dialog, 10, 8, systemIcon);
+  }
   label(dialog, title, 44, 10, 248, &lv_font_montserrat_20);
   editTimeLabel = label(dialog, "--:--", 12, 40, 280, &lv_font_montserrat_48, text, LV_TEXT_ALIGN_CENTER);
   button(dialog, "-1 h", 12, 102, 64, 50, TimeEditHour, -1);
@@ -1782,7 +1821,7 @@ void showTimeEditor(int kind, int slot) {
   button(dialog, "-5 m", 156, 102, 64, 50, TimeEditMinute, -5);
   button(dialog, "+5 m", 228, 102, 64, 50, TimeEditMinute, 5);
   button(dialog, "Cancel", 12, 160, 136, actionHeight, TimeEditCancel);
-  button(dialog, "Save", 156, 160, 136, actionHeight, TimeEditDone, 0, green);
+  editTimeSave = button(dialog, "Save", 156, 160, 136, actionHeight, TimeEditDone, 0, green);
   refreshEditTime();
 }
 
@@ -1856,7 +1895,7 @@ void interact(lv_event_t* event) {
       g_timer.swRunning = !g_timer.swRunning;
       break;
     case StopwatchClear: g_timer.swRunning = false; g_timer.swAccumMs = 0; break;
-    case AlarmTime: showTimeEditor(1, argument); break;
+    case AlarmTime: showTimeEditor(TimeEdit::Alarm, argument); break;
     case AlarmToggle:
       g_timer.alarms[argument].enabled = !g_timer.alarms[argument].enabled;
       alarmScheduleChanged(argument);
@@ -1926,6 +1965,12 @@ void interact(lv_event_t* event) {
       }
       break;
     }
+    case SleepToggle:
+      nightSleepSettings.enabled = !nightSleepSettings.enabled;
+      toggleState(source, nightSleepSettings.enabled);
+      persistUserState();
+      break;
+    case SleepTime: showTimeEditor(argument ? TimeEdit::SleepEnd : TimeEdit::SleepStart); break;
     case Backlight: uiBacklight(lv_slider_get_value(source)); break;
     case AwakeMode:
       awakeMode = (awakeMode + 1) % AwakeModeCount;
@@ -1949,7 +1994,7 @@ void interact(lv_event_t* event) {
       workSetMedCount(g_work.medCount % WORK_MED_MAX + 1);
       persistUserState();
       break;
-    case MedTime: showTimeEditor(2, argument); break;
+    case MedTime: showTimeEditor(TimeEdit::Medicine, argument); break;
     case MedToggle:
       g_work.meds[argument].enabled = !g_work.meds[argument].enabled;
       persistUserState();
@@ -1962,16 +2007,20 @@ void interact(lv_event_t* event) {
       }
       break;
     case TimeEditDone:
-      if (!timeEditor) break;
-      if (editKind == 1) {
+      if (!timeEditor || lv_obj_has_state(editTimeSave, LV_STATE_DISABLED)) break;
+      if (editKind == TimeEdit::Alarm) {
         auto& alarm = g_timer.alarms[editSlot];
         const bool changed = draftMinute != alarm.hour * 60 + alarm.minute;
         alarm.hour = draftMinute / 60;
         alarm.minute = draftMinute % 60;
         if (changed) alarmScheduleChanged(editSlot, true);
-      } else {
+      } else if (editKind == TimeEdit::Medicine) {
         workSetMedTime(editSlot, draftMinute);
         if (g_work.meds[editSlot].nextMinute >= 0) uiShowToast("New time starts tomorrow");
+      } else {
+        int& minute = editKind == TimeEdit::SleepEnd ? nightSleepSettings.endMinute : nightSleepSettings.startMinute;
+        minute = draftMinute;
+        rebuild = true;
       }
       persistUserState();
       closeTimeEditor();

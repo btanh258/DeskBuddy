@@ -5,12 +5,14 @@
 #include "cst_touch.h"
 #include "daily_news.h"
 #include "lunar_calendar.h"
+#include "night_sleep.h"
 #include "runtime.h"
 #include "local_preferences.h"
 #include "ui_language.h"
 #include <Preferences.h>
 
 #include <cassert>
+#include <cstdlib>
 #include <cstring>
 
 namespace {
@@ -30,6 +32,63 @@ bool testLocalTime(const time_t* value, tm* out) {
 }
 
 int main() {
+#ifdef _WIN32
+  _putenv_s("TZ", "UTC0");
+  _tzset();
+#else
+  setenv("TZ", "UTC0", 1);
+  tzset();
+#endif
+  constexpr time_t evening = Day + 22 * 3600;
+  constexpr time_t alarm = Day + 29 * 3600;
+  constexpr time_t morning = Day + 31 * 3600;
+  nightSleepSettings = {true, 22 * 60, 7 * 60};
+  assert(!planNightSleep(0).wakeAt);
+  assert(!planNightSleep(evening - 1).wakeAt);
+  assert(!planNightSleep(morning).wakeAt);
+  const auto morningWake = planNightSleep(evening);
+  assert(morningWake.wakeAt == morning && morningWake.endAt == morning);
+  assert(resumeNightSleep(evening + 600, morningWake).wakeAt == morning);
+  assert(!resumeNightSleep(morning, morningWake).wakeAt);
+  assert(!inAlarmWakeWindow(morning - 120, morningWake));
+  assert(planNightSleep(evening + 86400).wakeAt == morning + 86400);
+
+  g_timer.alarms[0] = {6, 30, true, "Alarm 1", 126090};
+  g_timer.alarms[1] = {5, 0, true, "Alarm 2", 126090};
+  const auto alarmWake = planNightSleep(evening);
+  assert(alarmWake.wakeAt == alarm - 60 && alarmWake.endAt == morning);
+  assert(resumeNightSleep(evening + 600, alarmWake).wakeAt == alarmWake.wakeAt);
+  assert(!resumeNightSleep(alarmWake.wakeAt, alarmWake).wakeAt);
+  assert(inAlarmWakeWindow(alarm, alarmWake));
+  assert(!inAlarmWakeWindow(morning, alarmWake));
+  assert(!planNightSleep(alarmWake.wakeAt).wakeAt);
+  assert(!planNightSleep(alarm).wakeAt);  // Wait until the alarm has been shown.
+  bool sleepAlarmMissed = false;
+  int sleepAlarmDay = -1;
+  now = alarm - 1;
+  assert(dueAlarm(sleepAlarmMissed, sleepAlarmDay) == -1);
+  now = alarm;
+  assert(dueAlarm(sleepAlarmMissed, sleepAlarmDay) == 1 && !sleepAlarmMissed);
+  g_timer.alarms[1].firedDay = sleepAlarmDay;
+  const auto secondWake = planNightSleep(alarm + 20);
+  assert(secondWake.wakeAt == morning - 1800 - 60 && secondWake.endAt == morning);
+  g_timer.alarms[0].firedDay = 126091;
+  assert(planNightSleep(morning - 1780).wakeAt == morning);
+  g_timer.alarms[0] = {8, 0, true, "Alarm 1", 126090};
+  g_timer.alarms[1].enabled = false;
+  assert(planNightSleep(evening).wakeAt == morning);
+  g_timer = {};
+  nightSleepSettings = {true, 13 * 60, 14 * 60 + 30};
+  assert(!planNightSleep(Day + 12 * 3600).wakeAt);
+  assert(planNightSleep(Day + 13 * 3600).wakeAt == Day + 14 * 3600 + 1800);
+  assert(!planNightSleep(evening).wakeAt);
+  nightSleepSettings.endMinute = nightSleepSettings.startMinute;
+  assert(!planNightSleep(Day + 13 * 3600).wakeAt);
+  nightSleepSettings = {false, 22 * 60, 7 * 60};
+  assert(!planNightSleep(evening).wakeAt && !resumeNightSleep(evening + 600, morningWake).wakeAt);
+  nightSleepSettings = {};
+  now = 0;
+
   std::tm civil{};
   civil.tm_year = 126;
   civil.tm_yday = 47;  // 2026-02-17, Tết.
@@ -337,5 +396,14 @@ int main() {
   storage.putInt("ui_language", 99);
   loadUserState();
   assert(uiLanguage == UiLanguage::English);
+
+  assert(nightSleepSettings.enabled && nightSleepSettings.startMinute == 23 * 60 &&
+         nightSleepSettings.endMinute == 7 * 60);
+  nightSleepSettings = {false, 22 * 60, 6 * 60 + 30};
+  persistUserState();
+  nightSleepSettings = {};
+  loadUserState();
+  assert(!nightSleepSettings.enabled && nightSleepSettings.startMinute == 22 * 60 &&
+         nightSleepSettings.endMinute == 6 * 60 + 30);
 
 }

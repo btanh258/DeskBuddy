@@ -1,4 +1,4 @@
 #pragma once
 
 void loadUserState();
-void persistUserState();
+void persistUserState(bool checkpointWork = false);

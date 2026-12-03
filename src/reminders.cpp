@@ -1,5 +1,7 @@
 #include "data.h"
+#include "night_sleep.h"
 
+#include <algorithm>
 #include <limits.h>
 
 TimerMgr g_timer;
@@ -16,6 +18,15 @@ bool readClock(struct tm& calendar, time_t& now) {
 
 int dayKey(const struct tm& calendar) {
   return calendar.tm_year * 1000 + calendar.tm_yday;
+}
+
+time_t localTimeAt(struct tm day, int hour, int minute, int dayOffset = 0) {
+  day.tm_mday += dayOffset;
+  day.tm_hour = hour;
+  day.tm_min = minute;
+  day.tm_sec = 0;
+  day.tm_isdst = -1;
+  return mktime(&day);
 }
 
 void upgradeDay(int& key, const struct tm& calendar) {
@@ -121,6 +132,42 @@ int medicationTick(bool overlayBusy) {
 }
 
 }  // namespace
+
+NightSleepPlan planNightSleep(time_t now) {
+  const auto& settings = nightSleepSettings;
+  if (!settings.enabled || settings.startMinute == settings.endMinute) return {};
+  struct tm local{};
+  if (now < ClockValidSince || !localtime_r(&now, &local)) return {};
+  const int minute = local.tm_hour * 60 + local.tm_min;
+  const bool overnight = settings.startMinute > settings.endMinute;
+  const bool afterStart = minute >= settings.startMinute;
+  const bool beforeEnd = minute < settings.endMinute;
+  if (!(overnight ? afterStart || beforeEnd : afterStart && beforeEnd)) return {};
+  const auto end = localTimeAt(local, settings.endMinute / 60, settings.endMinute % 60,
+                               overnight && afterStart ? 1 : 0);
+  if (end <= now) return {};
+
+  time_t wake = end;
+  for (const auto& alarm : g_timer.alarms) {
+    if (!alarm.enabled) continue;
+    auto at = localTimeAt(local, alarm.hour, alarm.minute);
+    if (at <= now || alarm.firedDay >= dayKey(local)) {
+      if (at <= now && alarm.firedDay < dayKey(local)) return {};  // Today's alarm is still due.
+      at = localTimeAt(local, alarm.hour, alarm.minute, 1);
+    }
+    if (at <= now) return {};
+    wake = std::min(wake, at - nightAlarmLeadSeconds);
+  }
+  return wake > now ? NightSleepPlan{wake, end} : NightSleepPlan{};
+}
+
+NightSleepPlan resumeNightSleep(time_t now, const NightSleepPlan& previous) {
+  return nightSleepSettings.enabled && now >= ClockValidSince && now < previous.wakeAt ? previous : NightSleepPlan{};
+}
+
+bool inAlarmWakeWindow(time_t now, const NightSleepPlan& previous) {
+  return previous.wakeAt >= ClockValidSince && now >= previous.wakeAt && now < previous.endAt;
+}
 
 bool printerQuietHours(time_t now) {
   struct tm calendar{};

@@ -21,6 +21,7 @@
 #include "local_preferences.h"
 #include "firmware_verify.h"
 #include "integration_portal.h"
+#include "night_sleep.h"
 #include "printer_power.h"
 #include "data.h"
 #include "runtime.h"
@@ -51,6 +52,9 @@ std::atomic<bool> networkStarted{false};
 bool brownoutRecovery = false;
 std::atomic<DisplayActivity> displayActivity{DisplayActivity::Visible};
 std::atomic<UiLanguage> newsLanguage{UiLanguage::English};
+#if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
+std::atomic<bool> sleepRequested{false}, sleepGranted{false};
+#endif
 
 struct Command {
   NetworkAction action;
@@ -169,7 +173,7 @@ void notify(const char* message) {
   publish(ToastChanged);
 }
 
-void paintNetwork(bool render, bool screenVisible, bool quietHours) {
+void paintNetwork(bool render, bool screenVisible, bool quietHours, bool keepAlarmClear) {
   static Snapshot view;
   static uint32_t pendingPaint = 0;
   static char pendingError[96], pendingCompletion[72], pendingNotice[96];
@@ -214,11 +218,11 @@ void paintNetwork(bool render, bool screenVisible, bool quietHours) {
 
   errorQuiet = errorQuiet || quietHours;
   completionQuiet = completionQuiet || quietHours;
-  if (*pendingError) {
+  if (!keepAlarmClear && *pendingError) {
     if ((screenVisible || !errorQuiet) &&
         uiShowReminder(PrinterErrorReminder, -1, "Printer error", pendingError, !errorQuiet))
       pendingError[0] = 0;
-  } else if (*pendingCompletion && (screenVisible || !completionQuiet) &&
+  } else if (!keepAlarmClear && *pendingCompletion && (screenVisible || !completionQuiet) &&
              uiShowReminder(PrintCompleteReminder, -1, "Print complete", pendingCompletion, !completionQuiet)) {
     pendingCompletion[0] = 0;
   }
@@ -237,7 +241,7 @@ void paintNetwork(bool render, bool screenVisible, bool quietHours) {
   const bool canOfferPowerOff = view.idlePowerPrompt &&
       plugSampleFresh(view.plug, now, PlugIdleFreshMs) && view.plug.on &&
       canTurnPlugOff(view.printer, printerFresh);
-  uiSyncIdlePowerPrompt(canOfferPowerOff ? view.idlePowerPrompt : 0, screenVisible);
+  uiSyncIdlePowerPrompt(canOfferPowerOff ? view.idlePowerPrompt : 0, screenVisible && !keepAlarmClear);
 }
 
 bool due(uint32_t now, uint32_t deadline) {
@@ -598,6 +602,14 @@ class NetworkService {
         handle(command);
 #ifdef DESKBUDDY_PROFILE
         profileCommand(waited, profileClock() - started);
+#endif
+#if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
+      } else if (sleepRequested.load() && !portalActive() && !web.isOpen() &&
+                 !githubInstallPending && !internetBusy && !observedPrint && !network.printer.jobActive) {
+        // Finish network work before letting the UI task stop Wi-Fi and sleep.
+        sleepGranted.store(true);
+        while (sleepRequested.load()) delay(5);
+        sleepGranted.store(false);
 #endif
       } else if (online && !portalActive()) {
         if (githubCheckPending && !internetBusy) {
@@ -1374,7 +1386,32 @@ bool networkReplyToIdlePower(bool turnOff, uint32_t prompt) {
 
 namespace {
 uint32_t lastSecond = 0;
-void updateReminders() {
+#if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
+void updateNightSleep(DisplayActivity activity, time_t wallTime, uint32_t now, bool periodic) {
+  static NightSleepPlan plan;
+  static uint32_t retryAt = 0;
+  const bool canSleep = activity == DisplayActivity::ExtendedDark ||
+                        (activity == DisplayActivity::Dark && resumingSleepAfterAlarm(wallTime));
+  if (!nightSleepSettings.enabled || !canSleep || uiModalBusy() ||
+      g_timer.cdLeftSec > 0 || g_timer.cdDone || g_timer.swRunning || (retryAt && !due(now, retryAt))) {
+    sleepRequested.store(false);
+    return;
+  }
+  retryAt = 0;
+  if (periodic) {
+    plan = planNightSleep(wallTime);
+    sleepRequested.store(plan.wakeAt != 0);
+  }
+  if (sleepRequested.load() && sleepGranted.load()) {
+    persistUserState(true);
+    enterNightSleep(plan);
+    sleepRequested.store(false);
+    retryAt = millis() + 30 * Second;
+  }
+}
+#endif
+
+void updateReminders(bool keepAlarmClear) {
   if (!uiModalBusy() || uiQuietPrinterReminderShowing() || uiIdlePowerReminderShowing()) {
     bool missed = false;
     int day = -1;
@@ -1387,7 +1424,7 @@ void updateReminders() {
       if (uiShowReminder(6, slot, label, timeStr)) alarm.firedDay = day;
     }
   }
-  switch (workTick1s(uiModalBusy() && !uiIdlePowerReminderShowing())) {
+  switch (workTick1s(keepAlarmClear || (uiModalBusy() && !uiIdlePowerReminderShowing()))) {
     case 1:
       uiShowReminder(1, -1, "Drink water", "1 glass - 250 ml");
       break;
@@ -1428,6 +1465,11 @@ void setup() {
   setenv("TZ", deviceConfig().timeZone, 1);
   tzset();
   loadUserState();
+#if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
+  const bool nightWake = restoreNightSleep();
+#else
+  const bool nightWake = false;
+#endif
   uiBegin();
   Serial.println("Display ready");
   const bool audioReady = soundBegin();
@@ -1443,7 +1485,7 @@ void setup() {
   uiUpdateTimer();
   uiUpdateWork();
   uiTick();
-  if (!brownoutRecovery) beepTouch();
+  if (!brownoutRecovery && !nightWake) beepTouch();
 
   snapshotLock = xSemaphoreCreateMutex();
   newsMailbox = new (std::nothrow) DailyNews;
@@ -1498,6 +1540,11 @@ void loop() {
   const bool darkPaint = activity == DisplayActivity::Dark && now - lastDarkPaint >= DarkUiInterval;
   if (darkPaint) lastDarkPaint = now;
   const time_t wallTime = time(nullptr);
+#if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
+  const bool keepAlarmClear = nightAlarmImminent(wallTime) || (!screenVisible && resumingSleepAfterAlarm(wallTime));
+#else
+  const bool keepAlarmClear = false;
+#endif
   if (wallTime != lastQuietCheck) {
     lastQuietCheck = wallTime;
     quietHours = printerQuietHours(wallTime);
@@ -1516,7 +1563,7 @@ void loop() {
   }
   if (periodic) {
     lastSecond = now;
-    updateReminders();
+    updateReminders(keepAlarmClear);
     persistUserState();
   }
   if (becameVisible || (screenVisible && periodic) || darkPaint) {
@@ -1524,7 +1571,10 @@ void loop() {
     uiUpdateTimer();
     uiUpdateWork();
   }
-  if (snapshotLock) paintNetwork(screenVisible || darkPaint, screenVisible, quietHours);
+  if (snapshotLock) paintNetwork(screenVisible || darkPaint, screenVisible, quietHours, keepAlarmClear);
+#if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
+  updateNightSleep(uiDisplayActivity(millis()), wallTime, now, periodic);
+#endif
 #ifdef DESKBUDDY_WOKWI
   static uint32_t lastReport = 0;
   if (now - lastReport >= 5 * Second) {
