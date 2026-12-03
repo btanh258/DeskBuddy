@@ -261,6 +261,14 @@ int main() {
   assert(firmware::downloadSize(otaPackage, otaPackage + 1, otaSlot) == 0);
   assert(firmware::downloadSize(otaPackage, -1, 0) == 0);
   assert(firmware::downloadSize(otaSlot + firmware::TrailerSize + 1, -1, otaSlot) == 0);
+  assert(firmware::matchesResumeRange("bytes 1024-2047/2048", 1024, 2048, 1024));
+  assert(firmware::matchesResumeRange("bytes 1024-2047/2048", 1024, 2048, -1));
+  assert(!firmware::matchesResumeRange("bytes 1023-2047/2048", 1024, 2048, -1));
+  assert(!firmware::matchesResumeRange("bytes 1024-1535/2048", 1024, 2048, 512));
+  assert(!firmware::matchesResumeRange("bytes 1024-2047/4096", 1024, 2048, -1));
+  assert(!firmware::matchesResumeRange("bytes 1024-2047/2048", 1024, 2048, 1023));
+  assert(!firmware::matchesResumeRange("", 1024, 2048, -1));
+  assert(!firmware::matchesResumeRange("bytes 0-2047/2048", 0, 2048, 2048));
 
   auto& dose = g_work.meds[0];
   dose.enabled = true;

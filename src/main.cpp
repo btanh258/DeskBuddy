@@ -418,19 +418,18 @@ struct ReleaseAsset {
   String url;
   firmware::Version version;
   size_t size = 0;
+  String apiUrl;
 };
 
-int githubGet(WiFiClientSecure& client, HTTPClient& http, const String& url) {
-  if (!url.startsWith("https://")) return 0;
+bool beginGithubGet(WiFiClientSecure& client, HTTPClient& http, const String& url) {
+  if (!url.startsWith("https://")) return false;
   client.useBuiltinCACertBundle();
-  client.setHandshakeTimeout(10);
+  client.setHandshakeTimeout(20);
   http.useHTTP10(true);
-  http.setConnectTimeout(4000);
-  http.setTimeout(8000);
+  http.setConnectTimeout(12000);
+  http.setTimeout(15000);
   http.setUserAgent("DeskBuddy/" DESKBUDDY_VERSION);
-  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  http.setRedirectLimit(4);
-  return http.begin(client, url) ? http.GET() : 0;
+  return http.begin(client, url);
 }
 
 ReleaseAsset githubAsset(String& version) {
@@ -439,7 +438,9 @@ ReleaseAsset githubAsset(String& version) {
   const auto& config = deviceConfig();
   String api = String("https://api.github.com/repos/") + config.githubOwner + "/" +
                config.githubRepo + "/releases/latest";
-  const int responseCode = githubGet(client, http, api);
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  http.setRedirectLimit(4);
+  const int responseCode = beginGithubGet(client, http, api) ? http.GET() : 0;
   if (responseCode != HTTP_CODE_OK) {
     updateStatus(responseCode == HTTP_CODE_NOT_FOUND ? "No public GitHub release" : "GitHub release unavailable");
     return {};
@@ -448,6 +449,7 @@ ReleaseAsset githubAsset(String& version) {
   filter["tag_name"] = true;
   filter["assets"][0]["name"] = true;
   filter["assets"][0]["browser_download_url"] = true;
+  filter["assets"][0]["url"] = true;
   filter["assets"][0]["size"] = true;
   JsonDocument response;
   if (deserializeJson(response, http.getStream(), DeserializationOption::Filter(filter))) {
@@ -473,7 +475,8 @@ ReleaseAsset githubAsset(String& version) {
   }
   for (JsonObjectConst asset : response["assets"].as<JsonArrayConst>()) {
     if (strcmp(asset["name"] | "", firmware::SignedAsset) == 0) {
-      return {String(asset["browser_download_url"] | ""), latest, asset["size"] | 0U};
+      return {String(asset["browser_download_url"] | ""), latest, asset["size"] | 0U,
+              String(asset["url"] | "")};
     }
   }
   updateStatus("No compatible firmware in this release");
@@ -508,53 +511,109 @@ ReleaseAsset checkGithubUpdate() {
   return asset;
 }
 
-void installGithubUpdate(const ReleaseAsset& asset) {
-  updateStatus("Downloading firmware...");
-  WiFiClientSecure client;
-  HTTPClient http;
-  if (githubGet(client, http, asset.url) != HTTP_CODE_OK) {
-    updateStatus("Firmware download failed");
-    return;
+struct FirmwareDownload {
+  SignedFirmware image;
+  size_t received = 0;
+  size_t total = 0;
+  ~FirmwareDownload() { image.abort(); }
+};
+
+// A 200 response to a Range request starts a new image. A 206 may only append at the exact offset.
+const char* receiveGithubFirmware(HTTPClient& http, int code, const ReleaseAsset& asset,
+                                  FirmwareDownload& download, bool& retry) {
+  if (code == HTTP_CODE_PARTIAL_CONTENT) {
+    if (!firmware::matchesResumeRange(http.header("Content-Range").c_str(), download.received,
+                                      download.total, http.getSize())) return "Firmware size rejected";
+  } else {
+    const auto* slot = esp_ota_get_next_update_partition(nullptr);
+    download.total = firmware::downloadSize(asset.size, http.getSize(), slot ? slot->size : 0);
+    if (!download.total || !http.getSize()) return "Firmware size rejected";
+    download.received = 0;
+    download.image.begin(download.total, &asset.version);
   }
-  const auto* slot = esp_ota_get_next_update_partition(nullptr);
-  const size_t slotSize = slot ? slot->size : 0;
-  const int contentLength = http.getSize();
-  const size_t length = firmware::downloadSize(asset.size, contentLength, slotSize);
-  if (!length) {
-    Serial.printf("GitHub OTA size rejected: asset=%u HTTP=%d slot=%u\n",
-                  static_cast<unsigned>(asset.size), contentLength, static_cast<unsigned>(slotSize));
-    updateStatus("Firmware size rejected");
-    return;
-  }
+  Serial.printf("GitHub OTA HTTP=%d start=%u total=%u\n", code,
+                static_cast<unsigned>(download.received), static_cast<unsigned>(download.total));
   auto& stream = http.getStream();
   uint8_t buffer[1024];
-  int remaining = static_cast<int>(length);
-  SignedFirmware image;
-  image.begin(length, &asset.version);
   const uint32_t deadline = millis() + 3 * 60 * Second;
-  uint32_t idleDeadline = millis() + 10 * Second;
-  while (remaining && !due(millis(), deadline) && !due(millis(), idleDeadline)) {
+  uint32_t idleDeadline = millis() + 15 * Second;
+  while (download.received < download.total && !due(millis(), deadline) && !due(millis(), idleDeadline)) {
     const int available = stream.available();
-    if (!available) {
+    if (available <= 0) {
       if (!stream.connected()) break;
       delay(10);
       continue;
     }
-    const int limit = min(remaining, min(available, static_cast<int>(sizeof(buffer))));
+    const int limit = min(static_cast<int>(download.total - download.received),
+                          min(available, static_cast<int>(sizeof(buffer))));
     const int count = stream.read(buffer, limit);
-    if (count <= 0 || !image.write(buffer, count)) break;
-    remaining -= count;
-    idleDeadline = millis() + 10 * Second;
+    if (count <= 0) break;
+    if (!download.image.write(buffer, count)) return download.image.error();
+    download.received += count;
+    idleDeadline = millis() + 15 * Second;
     delay(1);
   }
-  if (remaining || !image.finish()) {
-    image.abort();
-    updateStatus(image.error() ? image.error() : "Firmware download incomplete");
-    return;
+  if (download.received != download.total) {
+    Serial.printf("GitHub OTA interrupted at %u bytes\n", static_cast<unsigned>(download.received));
+    retry = true;
+    return "Firmware download incomplete";
   }
-  updateStatus("Update installed. Rebooting...");
-  delay(500);
-  ESP.restart();
+  return download.image.finish() ? nullptr : download.image.error();
+}
+
+const char* downloadGithubFirmware(const ReleaseAsset& asset, String url, FirmwareDownload& download, bool& retry) {
+  for (unsigned hop = 0; hop <= 4; ++hop) {
+    WiFiClientSecure client;
+    HTTPClient http;
+    if (!beginGithubGet(client, http, url)) break;
+    http.addHeader("Accept", "application/octet-stream");
+    http.addHeader("Cache-Control", "no-cache");
+    if (download.received) {
+      http.addHeader("Range", String("bytes=") + download.received + "-");
+      const char* headers[] = {"Content-Range"};
+      http.collectHeaders(headers, 1);
+    }
+    const int code = http.GET();
+    if (code == HTTP_CODE_OK || code == HTTP_CODE_PARTIAL_CONTENT)
+      return receiveGithubFirmware(http, code, asset, download, retry);
+    if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+      // GitHub signs the complete CDN query string. Start a new TLS session for
+      // each host, releasing the preceding connection before the next handshake.
+      url = http.getLocation();
+      if (url.startsWith("https://")) continue;
+      break;
+    }
+    char detail[100] = {};
+    const int tlsError = client.lastError(detail, sizeof(detail));
+    Serial.printf("GitHub OTA host=%s HTTP=%d TLS=%d (%s) free=%u largest=%u\n",
+                  url.substring(8, url.indexOf('/', 8)).c_str(), code, tlsError, detail,
+                  ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+    retry = code <= 0 || code == 403 || code == 404 || code == 408 || code == 429 || code >= 500;
+    return "Firmware download failed";
+  }
+  Serial.println("GitHub OTA refused an invalid or excessive redirect");
+  return "Firmware download failed";
+}
+
+void installGithubUpdate(const ReleaseAsset& asset) {
+  updateStatus("Downloading firmware...");
+  FirmwareDownload download;
+  for (unsigned attempt = 0; attempt < 3; ++attempt) {
+    bool retry = false;
+    const bool useApi = attempt != 1 && asset.apiUrl.length();
+    const char* error = downloadGithubFirmware(asset, useApi ? asset.apiUrl : asset.url, download, retry);
+    if (!error) {
+      updateStatus("Update installed. Rebooting...");
+      delay(500);
+      ESP.restart();
+      return;
+    }
+    if (!retry || attempt == 2) {
+      updateStatus(error);
+      return;
+    }
+    delay((attempt + 1) * 500);
+  }
 }
 class NetworkService {
  public:

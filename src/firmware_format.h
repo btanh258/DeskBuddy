@@ -2,6 +2,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 
 namespace firmware {
 constexpr char SignedAsset[] = "firmware-config-v1-cyd.signed.bin";
@@ -19,6 +21,14 @@ constexpr size_t downloadSize(size_t assetSize, int contentLength, size_t slotSi
   if (assetSize && responseSize && assetSize != responseSize) return 0;
   const size_t size = assetSize ? assetSize : responseSize;
   return slotSize && size > PrefixSize + MinSignature && size <= slotSize + TrailerSize ? size : 0;
+}
+
+inline bool matchesResumeRange(const char* range, size_t received, size_t total, int contentLength) {
+  if (!received || received >= total ||
+      (contentLength >= 0 && static_cast<size_t>(contentLength) != total - received)) return false;
+  char expected[80];
+  std::snprintf(expected, sizeof(expected), "bytes %zu-%zu/%zu", received, total - 1, total);
+  return range && std::strcmp(range, expected) == 0;
 }
 
 struct Version {
