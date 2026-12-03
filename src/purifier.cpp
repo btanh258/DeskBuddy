@@ -10,7 +10,7 @@
 
 namespace {
 constexpr uint16_t port = 54321;
-constexpr uint32_t responseTimeoutMs = 300;
+constexpr uint32_t responseTimeoutMs = 1000;
 constexpr size_t headerSize = 32, blockSize = 16, maxPacket = 1024;
 
 enum class Field { Power, Mode, Humidity, Pm25, Temperature, Filter };
@@ -217,8 +217,12 @@ bool fetchPurifier(PurifierData& out) {
     object["siid"] = prop.service;
     object["piid"] = prop.property;
   }
-  if (!exchange("get_properties", request, response)) return false;
-  return parseReading(response.as<JsonObjectConst>(), out);
+  for (unsigned attempt = 0; attempt < 2; ++attempt) {
+    response.clear();
+    if (exchange("get_properties", request, response) &&
+        parseReading(response.as<JsonObjectConst>(), out)) return true;
+  }
+  return false;
 }
 
 bool setPurifierPower(bool on) {

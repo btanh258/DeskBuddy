@@ -1,7 +1,15 @@
 # Giao diện 320 × 240
 
-Sáu màn hình dùng nền kem, thẻ bo góc, chữ nâu, nút hổ phách và công tắc dạng gạt. Vuốt ngang để đổi trang.
+[Xem thử giao diện ngày và đêm](dark-theme/index.html) · [Ảnh đối chiếu](dark-theme/preview.png)
 
-Home dành hàng trên cho đồng hồ và nhiệt độ. Ô chất lượng không khí hiển thị nhãn AQI và số trên nền màu tương ứng, cùng hàng với bốn chỉ số thời tiết. Bên dưới là tám mốc dự báo cách nhau ba giờ và dự báo bảy ngày với biểu tượng thời tiết và nhiệt độ cao nhất. Chạm nút trên biểu đồ để đổi giữa nhiệt độ và lượng mưa.
+Trong **Settings → Display & sound**, bấm nút chế độ để chuyển lần lượt **Theme Auto → Day Mode → Night Mode → Theme Auto**. Chọn **Day Mode** để dùng nền kem, chữ nâu và điểm nhấn xanh lá, hoặc **Night Mode** để dùng nền tím than với điểm nhấn hổ phách. DeskBuddy lưu lựa chọn trên thiết bị. **Theme Auto** theo giờ địa phương, chuyển sang ngày lúc 05:00 và sang đêm lúc 18:00, cùng mốc với icon thời tiết. Auto dùng giao diện đêm khi đang chờ đồng bộ giờ. Cả hai chế độ dùng độ sáng đã chọn trong **Display & sound** (10–100%). Tiếng chạm ở cả hai giao diện theo nút Sound On/Mute. Báo thức và lời nhắc theo cài đặt âm thanh của chúng.
 
-Timer đặt đếm ngược cạnh đồng hồ bấm giờ. Lights chia bốn thiết bị thành bốn thẻ. Printer nhóm tiến độ và các thao tác in trong một thẻ. Work đặt phiên làm việc, nước, mắt và lịch thuốc trên cùng màn hình. Settings tập hợp Wi-Fi, độ sáng và cập nhật firmware.
+Các nút điều hướng dùng ký hiệu LVGL của bản kem. Biểu tượng thiết bị và ứng dụng dùng lại các hình khối tô màu của bộ cũ. Sáu vạch dưới tiêu đề cho biết vị trí khi vuốt ngang giữa các trang chính.
+
+Home đặt đồng hồ và ngày ở thẻ trái, nhiệt độ, tình trạng thời tiết và AQI ở thẻ phải. Chạm thẻ thời tiết để mở **Weather** với icon mặt trời và mây ở tiêu đề. Weather hiển thị vị trí, tình trạng, nhiệt độ, cảm giác thực, khả năng mưa, độ ẩm và gió. Thẻ **24 hours** tóm tắt nhiệt độ và lượng mưa tại ba mốc, còn thẻ **7 days** hiển thị biểu tượng thời tiết của hôm nay và hai ngày kế tiếp. Chạm từng thẻ để xem dự báo đầy đủ. Icon theo tình trạng thời tiết trên Home, Weather và Forecast dùng bộ ngày từ 05:00 đến 17:59 và bộ đêm từ 18:00 đến 04:59 theo giờ địa phương.
+
+Hai tab Forecast dùng khung cùng kích thước và icon lịch thời tiết. Tab **24 hours** có tám mốc cách nhau ba giờ, dùng hổ phách cho nhiệt độ và xanh dương cho lượng mưa. Tab **7 days** căn biểu tượng thời tiết theo phần số nhiệt độ. Details của máy in dùng icon tài liệu và kính lúp, Medicine dùng icon viên nang.
+
+Timer đặt đếm ngược, bấm giờ và báo thức trong ba tab. Devices xếp bốn thiết bị Tuya thành hai hàng và dành hàng cuối cho máy lọc. Chạm thẻ để bật/tắt thiết bị hoặc nhấn giữ để xem tùy chọn. 3D Printer đặt tiến độ và các thao tác in trên cùng màn hình. Work nhóm phiên làm việc, nước và các lối tắt nhắc nhở. Settings dùng các hàng có icon và nhãn căn trái, cùng một lưới với Menu. Hộp thoại dùng chung bố cục, với viền cùng màu icon để nhận biết loại thông báo.
+
+**Bedroom options** chia thanh trượt và chế độ cài sẵn thành hai màn hình nối bằng nút **Presets** và **Adjust**. **Print details** có ba tab **Metrics**, **Job** và **Status**, với nút hủy lệnh in ở hàng cuối. Weather, Wi-Fi, Firmware update và hộp thoại dùng bố cục cố định.

@@ -47,6 +47,10 @@ nguội dần (đầu in 118 °C, bàn 56 °C, target 0).
 - Bóng: công tắc là DPS **20**, không phải DPS 1 như công tắc/ổ cắm.
   Đổi màu phải set DPS 21 = `colour` trước, rồi DPS 24 = chuỗi hex 12 ký tự `hhhhssssvvvv` (không phải JSON — bóng này báo DPS 24 dạng hex trong snapshot thực tế).
 
-## Điện năng hôm nay
+## Hẹn tắt bóng Bedroom
 
-Mục **kWh today** trên thẻ **Plug i7** hiển thị điện năng ước tính từ các mẫu công suất DPS 19 trong ngày theo giờ địa phương. DeskBuddy lưu kết quả vào NVS mỗi phút và bỏ qua các khoảng thiếu mẫu. DPS 17 có thể lặp lại bản tin tăng điện năng gần nhất. [Tài liệu Tuya](https://developer.tuya.com/en/docs/iot/product-standard-function-introduction?id=K9tp15ceh63gr)
+Nhấn giữ thẻ **Bedroom** trong **Devices**, mở **Off timer** và chọn **5 s**, **10 s**, **30 s** hoặc **60 s** khi bóng đang bật. Chọn một mốc khác để đặt lại, hoặc **Cancel timer** để hủy. DeskBuddy đọc lại công tắc và bộ đếm DPS 26 để xác nhận. Nếu lần đọc đầu chưa khớp, thiết bị thử đọc thêm một lần. Khi màn hình hiện **Checking bulb...**, DeskBuddy đang chờ trạng thái thực tế ở cuối bộ đếm. Sau khi bóng nhận lệnh, bộ đếm chạy trên bóng và tiếp tục khi DeskBuddy mất Wi-Fi hoặc tắt màn hình.
+
+## Công suất tức thời
+
+Nhấn giữ thẻ **Plug i7** trong **Devices** để xem công suất (W, DPS 19) và dòng điện (A, DPS 18). Trang **Print details** hiển thị công suất của ổ cắm.

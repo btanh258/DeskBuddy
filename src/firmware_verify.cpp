@@ -51,20 +51,24 @@ void SignedFirmware::begin(size_t packageSize, const firmware::Version* expected
   trustedSize = packageSize;
   hasExpectedVersion = expected != nullptr;
   if (expected) expectedVersion = *expected;
-  collected = remaining = 0;
+  collected = remaining = written = 0;
+  format = Format::Unknown;
   headerSize = firmware::PrefixSize;
   failure = nullptr;
 }
 
-bool SignedFirmware::verifyManifest() {
-  const auto signatureSize = headerSize - firmware::PrefixSize;
+bool SignedFirmware::verifyManifest(size_t signatureSize) {
   if (!authentic(header, signatureSize)) return fail("Firmware signature invalid");
   if (read32(header + 8) != firmware::CydBoard) return fail("Firmware for a different board");
   const firmware::Version incoming{{read32(header + 12), read32(header + 16), read32(header + 20)}};
   firmware::Version current;
   if (!current.parse(DESKBUDDY_VERSION) || !incoming.newerThan(current) ||
       (hasExpectedVersion && !(incoming == expectedVersion))) return fail("Firmware version rejected");
+  return true;
+}
 
+bool SignedFirmware::beginLegacy() {
+  if (!verifyManifest(headerSize - firmware::PrefixSize)) return false;
   remaining = read32(header + 24);
   const auto* partition = esp_ota_get_next_update_partition(nullptr);
   if (!partition || !remaining || remaining > partition->size ||
@@ -84,6 +88,13 @@ bool SignedFirmware::verifyManifest() {
 
 bool SignedFirmware::write(uint8_t* bytes, size_t size) {
   if (failure) return false;
+  if (!size) return true;
+  if (format == Format::Unknown) {
+    if (bytes[0] == firmware::Magic[0]) format = Format::Legacy;
+    else if (bytes[0] == 0xe9) format = Format::Universal;
+    else return fail("Signed firmware is required");
+  }
+  if (format == Format::Universal) return writeUniversal(bytes, size);
   while (collected < headerSize && size) {
     const auto count = min(size, headerSize - collected);
     memcpy(header + collected, bytes, count);
@@ -98,7 +109,7 @@ bool SignedFirmware::write(uint8_t* bytes, size_t size) {
         return fail("Invalid signature encoding");
       headerSize += signatureSize;
     }
-    if (collected == headerSize && !verifyManifest()) return false;
+    if (collected == headerSize && !beginLegacy()) return false;
   }
   if (size > remaining) return fail("Unexpected data after firmware");
   if (size && Update.write(bytes, size) != size) return fail("Firmware write failed");
@@ -106,8 +117,69 @@ bool SignedFirmware::write(uint8_t* bytes, size_t size) {
   return true;
 }
 
+bool SignedFirmware::stageBytes(uint8_t* bytes, size_t size) {
+  if (!size) return true;
+  if (!started) {
+    const auto* partition = esp_ota_get_next_update_partition(nullptr);
+    if (!partition || partition->size <= firmware::TrailerSize ||
+        (trustedSize && trustedSize > partition->size)) return fail("Firmware size rejected");
+    remaining = partition->size - firmware::TrailerSize;
+    if (!Update.begin(remaining)) return fail("Firmware size rejected");
+    started = true;
+    mbedtls_sha256_init(&digest);
+    if (mbedtls_sha256_starts(&digest, 0) != 0) return fail("Could not verify firmware hash");
+  }
+  if (size > remaining) return fail("Firmware size rejected");
+  if (mbedtls_sha256_update(&digest, bytes, size) != 0) return fail("Could not verify firmware hash");
+  if (Update.write(bytes, size) != size) return fail("Firmware write failed");
+  written += size;
+  remaining -= size;
+  return true;
+}
+
+bool SignedFirmware::writeUniversal(uint8_t* bytes, size_t size) {
+  // Keep the last TrailerSize bytes in RAM. Update holds the bootable image
+  // header back until end(), which is called only after signature verification.
+  const size_t pending = collected + size;
+  if (pending > firmware::TrailerSize) {
+    size_t imageBytes = pending - firmware::TrailerSize;
+    const size_t buffered = min(imageBytes, collected);
+    if (!stageBytes(header, buffered)) return false;
+    collected -= buffered;
+    memmove(header, header + buffered, collected);
+    imageBytes -= buffered;
+    if (!stageBytes(bytes, imageBytes)) return false;
+    bytes += imageBytes;
+    size -= imageBytes;
+  }
+  memcpy(header + collected, bytes, size);
+  collected += size;
+  return true;
+}
+
+bool SignedFirmware::finishUniversal() {
+  if (!started || collected != firmware::TrailerSize ||
+      memcmp(header, firmware::TrailerMagic, sizeof(firmware::TrailerMagic) - 1) != 0)
+    return fail("Signed firmware is required");
+  const size_t signatureSize = (size_t(header[firmware::ManifestSize]) << 8) | header[firmware::ManifestSize + 1];
+  if (signatureSize < firmware::MinSignature || signatureSize > firmware::MaxSignature)
+    return fail("Invalid signature encoding");
+  for (size_t i = firmware::PrefixSize + signatureSize; i < firmware::TrailerSize; ++i)
+    if (header[i] != 0) return fail("Invalid signed firmware trailer");
+  if (!verifyManifest(signatureSize)) return false;
+  if (written <= 24 || written != read32(header + 24) ||
+      (trustedSize && trustedSize != written + collected)) return fail("Firmware size rejected");
+  uint8_t actual[32];
+  if (mbedtls_sha256_finish(&digest, actual) != 0 || memcmp(actual, header + 28, sizeof(actual)) != 0)
+    return fail("Firmware SHA-256 rejected");
+  if (!Update.end(true)) return fail("Firmware image rejected");
+  abort();
+  return true;
+}
+
 bool SignedFirmware::finish() {
   if (failure) return false;
+  if (format == Format::Universal) return finishUniversal();
   if (!started || remaining) return fail("Firmware download incomplete");
   if (!Update.end()) return fail("Firmware image or SHA-256 rejected");
   started = false;
@@ -122,6 +194,7 @@ bool SignedFirmware::fail(const char* reason) {
 
 void SignedFirmware::abort() {
   if (started && Update.isRunning()) Update.abort();
+  mbedtls_sha256_free(&digest);
   started = false;
 }
 

@@ -1,4 +1,5 @@
 #include "panel.h"
+#include "cst_touch.h"
 #include "profile.h"
 #include "ui.h"
 #include "device_config.h"
@@ -13,12 +14,12 @@ constexpr int width = 320, height = 240;
 #ifdef DESKBUDDY_WOKWI
 constexpr uint8_t touchAddress = 0x38;
 constexpr bool defaultFlipped = true;
-bool simBacklightOn = true;
 #else
 constexpr uint8_t touchAddress = 0x15;
 constexpr bool defaultFlipped = false;
 #endif
 bool flipped = defaultFlipped;
+bool backlightOn = true;
 constexpr char preferenceNamespace[] = "deskbuddy";
 constexpr char rotationKey[] = "display_flip";
 TFT_eSPI tft;
@@ -34,7 +35,6 @@ lv_disp_drv_t display;
 lv_indev_drv_t pointer;
 uint32_t flushes = 0, maxY = 0;
 
-enum class TouchSample { Pressed, Released, ReadError };
 #ifdef DESKBUDDY_WOKWI
 uint32_t touchPresses = 0, touchErrors = 0, touchSwipes = 0;
 #endif
@@ -43,10 +43,6 @@ void flush(lv_disp_drv_t* driver, const lv_area_t* area, lv_color_t* colors) {
   ++flushes;
   if (area->y2 > static_cast<int>(maxY)) maxY = area->y2;
 #ifdef DESKBUDDY_WOKWI
-  if (!simBacklightOn) {
-    lv_disp_flush_ready(driver);
-    return;
-  }
   if (flushes <= 24) Serial.printf("flush #%lu\n", static_cast<unsigned long>(flushes));
 #endif
   const int w = area->x2 - area->x1 + 1;
@@ -91,13 +87,7 @@ TouchSample getCapacitivePoint(int& x, int& y) {
   if (Wire.endTransmission(false) != 0 || Wire.requestFrom(touchAddress, uint8_t{7}) != 7) return TouchSample::ReadError;
   uint8_t bytes[7];
   for (auto& byte : bytes) byte = Wire.read();
-  if ((bytes[1] & 0x0F) == 0 || (bytes[2] >> 6) == 1) return TouchSample::Released;
-  int px = ((bytes[2] & 0x0F) << 8) | bytes[3];
-  int py = ((bytes[4] & 0x0F) << 8) | bytes[5];
-  if (px >= height || py >= width) return TouchSample::ReadError;
-  x = py;
-  y = height - 1 - px;
-  return TouchSample::Pressed;
+  return decodeCstTouch(bytes, width, height, x, y);
 }
 #endif
 
@@ -209,7 +199,6 @@ void panelBegin() {
   backlightPin = deviceConfig().backlightPin;
 #endif
   ledcAttach(backlightPin, 5000, 8);
-  panelBacklight(90);
 #endif
   lv_init();
   lv_disp_draw_buf_init(&drawBuffer, pixels, nullptr, width * 12);
@@ -237,14 +226,24 @@ void panelBegin() {
 void panelBacklight(int percent) {
 #ifndef DESKBUDDY_WOKWI
   ledcWrite(backlightPin, map(constrain(percent, 0, 100), 0, 100, 0, 255));
-#else
-  const bool on = percent > 0;
-  if (simBacklightOn == on) return;
-  simBacklightOn = on;
-  // The simulated ILI9341 has no controllable backlight.
-  if (on) uiForceRedraw();
-  else tft.fillScreen(TFT_BLACK);
 #endif
+  const bool on = percent > 0;
+  if (backlightOn == on) return;
+  backlightOn = on;
+  // LVGL invalidations resume the refresh timer, so pause both while dark.
+  lv_disp_enable_invalidation(nullptr, on);
+  auto* refresh = _lv_disp_get_refr_timer(nullptr);
+  if (on) {
+    uiForceRedraw();
+    lv_timer_resume(refresh);
+    lv_timer_ready(refresh);
+  } else {
+    lv_timer_pause(refresh);
+#ifdef DESKBUDDY_WOKWI
+    // The simulated ILI9341 has no controllable backlight.
+    tft.fillScreen(TFT_BLACK);
+#endif
+  }
 }
 
 bool panelFlipped() {

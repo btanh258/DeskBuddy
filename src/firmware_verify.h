@@ -1,6 +1,7 @@
 #pragma once
 
 #include "firmware_format.h"
+#include <mbedtls/sha256.h>
 
 bool signedFirmwareAvailable();
 const char* firmwareBoardMarker();
@@ -16,9 +17,17 @@ class SignedFirmware {
 
  private:
   bool fail(const char* reason);
-  bool verifyManifest();
+  bool verifyManifest(size_t signatureSize);
+  bool beginLegacy();
+  bool writeUniversal(uint8_t* bytes, size_t size);
+  bool stageBytes(uint8_t* bytes, size_t size);
+  bool finishUniversal();
 
-  uint8_t header[firmware::PrefixSize + firmware::MaxSignature] = {};
+  uint8_t header[firmware::TrailerSize] = {};
+  mbedtls_sha256_context digest{};
+  enum class Format { Unknown, Legacy, Universal };
+  Format format = Format::Unknown;
+  size_t written = 0;
   firmware::Version expectedVersion;
   size_t trustedSize = 0, collected = 0, headerSize = firmware::PrefixSize, remaining = 0;
   bool started = false, hasExpectedVersion = false;

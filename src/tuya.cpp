@@ -1,5 +1,6 @@
 #include "data.h"
 #include "device_config.h"
+#include "runtime.h"
 
 #include <ArduinoJson.h>
 #include <WiFiClient.h>
@@ -68,6 +69,9 @@ bool tuyaGetBulb(BulbState& out) {
   result.on = dps["20"].as<bool>();
   result.bright = dps["22"] | 0;
   result.temp = dps["23"] | 0;
+  const int countdown = dps["26"].is<int>() ? dps["26"].as<int>() : -1;
+  if (countdown >= 0 && countdown <= 86400) result.countdownSeconds = countdown;
+  result.sampledMs = millis();
   strlcpy(result.mode, dps["21"] | "white", sizeof(result.mode));
   result.ok = true;
   out = result;
@@ -75,6 +79,11 @@ bool tuyaGetBulb(BulbState& out) {
 }
 
 bool tuyaSetBulb(bool on) { return setSwitch(Bulb, "20", on); }
+
+bool tuyaSetBulbOffTimer(int seconds) {
+  auto& device = devices[Bulb];
+  return device && validBulbOffDelay(seconds) && device->setDps("26", seconds);
+}
 
 bool tuyaSetBulbBright(int percent) {
   auto& device = devices[Bulb];

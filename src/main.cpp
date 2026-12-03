@@ -2,7 +2,6 @@
 #include <ArduinoJson.h>
 #include <ESPmDNS.h>
 #include <HTTPClient.h>
-#include <Preferences.h>
 #include <WebServer.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -17,6 +16,7 @@
 #include <atomic>
 #include <utility>
 #include "device_config.h"
+#include "local_preferences.h"
 #include "firmware_verify.h"
 #include "integration_portal.h"
 #include "printer_power.h"
@@ -39,15 +39,20 @@ constexpr uint32_t InternetRetry = 30 * Second;
 constexpr uint32_t PrinterInterval = 5 * Second;
 constexpr uint32_t TuyaInterval = 3 * Second;
 constexpr uint32_t PurifierInterval = 15 * Second, PurifierRetry = 60 * Second;
+constexpr uint32_t DarkUiInterval = 5 * Second;
+constexpr uint32_t DarkTuyaInterval = 15 * Second, DarkPurifierInterval = 60 * Second;
 constexpr uint32_t PurifierConfirmDelay = 350;
 constexpr unsigned PurifierConfirmAttempts = 3;
 std::atomic<bool> networkStarted{false};
+bool brownoutRecovery = false;
+std::atomic<DisplayActivity> displayActivity{DisplayActivity::Visible};
 
 struct Command {
   NetworkAction action;
   int a, b, c;
   uint32_t queuedAt;
   uint32_t printerSession = 0;
+  uint32_t idlePowerPrompt = 0;
 };
 
 enum Change : uint32_t {
@@ -64,6 +69,8 @@ enum Change : uint32_t {
   PurifierChanged = 1 << 10,
   PurifierCommandDone = 1 << 11,
   UpdateStatusChanged = 1 << 12,
+  IdlePowerPromptChanged = 1 << 13,
+  TuyaDoneBase = 1 << 14,  // Four consecutive bits, one per device.
 };
 
 struct Snapshot {
@@ -82,8 +89,11 @@ struct Snapshot {
   char updateMessage[80] = "";
   char toast[80] = "";
   char printerAlert[96] = "";
+  bool printerAlertQuiet = false;
   char printerNotice[96] = "";
   char completedFilename[72] = "";
+  bool printCompletedQuiet = false;
+  uint32_t idlePowerPrompt = 0;
 };
 
 QueueHandle_t commands = nullptr;
@@ -108,6 +118,7 @@ void internetLoop(void*) {
     profileNetworkPoll(kind == InternetPoll::Weather ? "weather" : "aqi", profileClock() - started);
     profileInternetReport();
 #endif
+    if (kind == InternetPoll::Weather) Serial.println(result.success ? "Forecast received" : "Forecast failed");
     xQueueSend(internetResults, &result, portMAX_DELAY);
   }
 }
@@ -139,9 +150,11 @@ void notify(const char* message) {
   publish(ToastChanged);
 }
 
-void paintNetwork() {
+void paintNetwork(bool render, bool screenVisible, bool quietHours) {
   static Snapshot view;
+  static uint32_t pendingPaint = 0;
   static char pendingError[96], pendingCompletion[72], pendingNotice[96];
+  static bool errorQuiet = false, completionQuiet = false;
 
   if (xSemaphoreTake(snapshotLock, 0) != pdTRUE) return;
   const uint32_t changes = mailbox.changes;
@@ -150,33 +163,47 @@ void paintNetwork() {
     mailbox.changes = 0;
   }
   xSemaphoreGive(snapshotLock);
-  if (changes & WeatherChanged) uiUpdateWeather(view.weather);
-  if (changes & PurifierChanged) uiUpdatePurifier(view.purifier);
-  if (changes & PurifierCommandDone) uiPurifierPowerDone();
-  if (changes & (PrinterChanged | LightsChanged)) {
-    g_printerCache = view.printer;
-    uiUpdatePrinter(g_printerCache, view.plug);
+  pendingPaint |= changes;
+  if (changes & PrinterChanged) g_printerCache = view.printer;
+  if (render) {
+    if (pendingPaint & WeatherChanged) uiUpdateWeather(view.weather);
+    if (pendingPaint & PurifierChanged) uiUpdatePurifier(view.purifier);
+    if (pendingPaint & PurifierCommandDone) uiPurifierPowerDone();
+    if (pendingPaint & (PrinterChanged | LightsChanged)) uiUpdatePrinter(g_printerCache, view.plug);
+    uiTuyaDone((pendingPaint >> 14) & 15);
+    if (pendingPaint & LightsChanged) uiUpdateLights(view.bulb, view.switches, view.plug);
+    if (pendingPaint & WifiChanged) uiSetWifi(view.ssid, view.ip, view.setupPassword);
+    if (pendingPaint & WifiStatusChanged) uiSetWifiStatus(view.wifiMessage);
+    if (pendingPaint & UpdateStatusChanged) uiSetUpdateStatus(view.updateMessage);
+    if (pendingPaint & UpdateAvailableChanged) uiSetUpdateAvailable(view.updateAvailable);
+    if (pendingPaint & ToastChanged) uiShowToast(view.toast);
+    pendingPaint = 0;
   }
-  if (changes & LightsChanged) uiUpdateLights(view.bulb, view.switches, view.plug);
-  if (changes & WifiChanged) uiSetWifi(view.ssid, view.ip, view.setupPassword);
-  if (changes & WifiStatusChanged) uiSetWifiStatus(view.wifiMessage);
-  if (changes & UpdateStatusChanged) uiSetUpdateStatus(view.updateMessage);
-  if (changes & UpdateAvailableChanged) uiSetUpdateAvailable(view.updateAvailable);
-  if (changes & ToastChanged) uiShowToast(view.toast);
-  if (changes & PrinterAlert) strlcpy(pendingError, view.printerAlert, sizeof(pendingError));
-  if (changes & PrintCompleted) strlcpy(pendingCompletion, view.completedFilename, sizeof(pendingCompletion));
+  if (changes & PrinterAlert) {
+    strlcpy(pendingError, view.printerAlert, sizeof(pendingError));
+    errorQuiet = view.printerAlertQuiet;
+  }
+  if (changes & PrintCompleted) {
+    strlcpy(pendingCompletion, view.completedFilename, sizeof(pendingCompletion));
+    completionQuiet = view.printCompletedQuiet;
+  }
   if (changes & PrinterNotice) strlcpy(pendingNotice, view.printerNotice, sizeof(pendingNotice));
 
-  if (*pendingError && uiShowReminder(7, -1, "Printer error", pendingError)) {
-    pendingError[0] = 0;
-  } else if (!*pendingError && *pendingCompletion &&
-             uiShowReminder(PrintCompleteReminder, -1, "Print complete", pendingCompletion)) {
+  errorQuiet = errorQuiet || quietHours;
+  completionQuiet = completionQuiet || quietHours;
+  if (*pendingError) {
+    if ((screenVisible || !errorQuiet) &&
+        uiShowReminder(PrinterErrorReminder, -1, "Printer error", pendingError, !errorQuiet))
+      pendingError[0] = 0;
+  } else if (*pendingCompletion && (screenVisible || !completionQuiet) &&
+             uiShowReminder(PrintCompleteReminder, -1, "Print complete", pendingCompletion, !completionQuiet)) {
     pendingCompletion[0] = 0;
   }
-  if (!uiModalBusy() && *pendingNotice) {
+  if (render && !uiModalBusy() && *pendingNotice) {
     uiShowToast(pendingNotice);
     pendingNotice[0] = 0;
   }
+  uiSyncIdlePowerPrompt(view.idlePowerPrompt, screenVisible);
 }
 
 bool due(uint32_t now, uint32_t deadline) {
@@ -223,6 +250,8 @@ class WebUpdate {
     server.on("/update", HTTP_POST, [this] { finish(); }, [this] { receive(); });
   }
 
+  bool isOpen() const { return windowOpen; }
+
   void stop() {
     image.abort();
     if (windowOpen) server.stop();
@@ -240,7 +269,7 @@ class WebUpdate {
     if (!windowOpen) server.begin();
     windowOpen = true;
     char message[80];
-    snprintf(message, sizeof(message), "Web update code: %s (5 min)", code);
+    snprintf(message, sizeof(message), "Username: %s\nPassword: %s (5 min)", username, code);
     // Status line only: the code already shows on the Settings page,
     // so no toast popup for it.
     updateStatus(message);
@@ -266,12 +295,13 @@ class WebUpdate {
   }
 
  private:
+  static constexpr const char* username = "deskbuddy";
   WebServer server{80};
   SignedFirmware image;
   uint32_t deadline = 0;
   bool windowOpen = false;
   bool sawFile = false, writing = false, complete = false;
-  char code[17] = "";
+  char code[6] = "";
   char token[17] = "";
 
   bool unlocked() const {
@@ -280,7 +310,7 @@ class WebUpdate {
 
   bool authorized() {
     return unlocked() && localClient() && server.header("Authorization").startsWith("Digest ") &&
-           server.authenticate("deskbuddy", code);
+           server.authenticate(username, code);
   }
 
   bool localClient() {
@@ -312,6 +342,8 @@ class WebUpdate {
         if (writing && !image.write(upload.buf, upload.currentSize)) {
           writing = false;
         }
+        // The multipart parser can keep core 0 busy for the entire upload.
+        delay(1);
         break;
       case UPLOAD_FILE_END:
         if (writing && upload.totalSize > 0) complete = true;
@@ -484,9 +516,9 @@ class NetworkService {
   void run() {
     web.begin();
     WiFi.mode(WIFI_STA);
+    if (brownoutRecovery) WiFi.setTxPower(WIFI_POWER_8_5dBm);
     WiFi.setAutoReconnect(true);
     tuyaBegin();
-    dailyEnergyBegin();
 #ifdef DESKBUDDY_WOKWI
     WiFi.begin("Wokwi-GUEST", "");
 #else
@@ -514,11 +546,7 @@ class NetworkService {
     networkStarted.store(true);
     for (;;) {
       maintainConnection();
-      const uint32_t now = millis();
-      if (now - lastEnergyRefresh >= Second) {
-        lastEnergyRefresh = now;
-        if (dailyEnergyRefresh(network.plug)) publish(LightsChanged);
-      }
+      refreshIdlePowerPrompt(millis());
       collectInternet();
       Command command;
       if (xQueueReceive(commands, &command, 0) == pdTRUE) {
@@ -556,12 +584,13 @@ class NetworkService {
 
  private:
   WebUpdate web;
+  PrinterIdlePowerPrompt idlePower;
   bool online = false, observedPrint = false;
   bool lastPrinterError = false;
   char lastPrinterMessage[sizeof(network.printer.message)] = "";
-  bool timeStarted = false, clockWasValid = false, mdns = false;
+  bool clockWasValid = false, mdns = false;
   uint32_t polls[5] = {};
-  uint32_t lastEnergyRefresh = 0;
+  DisplayActivity pollingActivity = DisplayActivity::Visible;
   unsigned nextPoll = 0, nextTuya = 0;
   uint32_t purifierConfirmAt = 0;
   unsigned purifierConfirmLeft = 0;
@@ -574,7 +603,23 @@ class NetworkService {
     network.updateAvailable = available;
     publish(UpdateAvailableChanged);
   }
-  uint8_t lightReadbacks = 0;
+
+  void refreshIdlePowerPrompt(uint32_t now) {
+    const auto& printer = network.printer;
+    const bool fresh = printer.ok && now - printer.updatedMs < PrinterFreshMs;
+    const bool idle = online && !portalActive() && network.plug.ok && network.plug.on &&
+                      plugOffState(printer, fresh) == PlugOffState::Idle;
+    const auto prompt = idlePower.update(now, idle, printerCooledForPowerOff(printer));
+    if (prompt != network.idlePowerPrompt) {
+      network.idlePowerPrompt = prompt;
+      publish(IdlePowerPromptChanged);
+    }
+  }
+  uint8_t lightReadbacks = 0, tuyaInFlight = 0, powerTargetsKnown = 0, powerTargetsOn = 0;
+  int bulbTimerTarget = -1;
+  uint32_t bulbTimerSentAt = 0, bulbTimerReplyAt = 0, bulbTimerRetryAt = 0;
+  uint32_t lastBulbExpiryPoll = 0;
+  bool bulbTimerRetry = false;
   PrinterFile printerFile;
   PrinterJobId printerJob;
   uint32_t printerGeneration = 0, nextHistory = 0, nextMetadata = 0;
@@ -625,6 +670,10 @@ class NetworkService {
     githubCandidate = {};
     setUpdateAvailable(false);
     lightReadbacks = 0;
+    if (tuyaInFlight) publish(TuyaDoneBase * tuyaInFlight);
+    tuyaInFlight = powerTargetsKnown = powerTargetsOn = 0;
+    bulbTimerTarget = -1;
+    bulbTimerRetry = false;
     web.stop();
     updateStatus("");
     if (mdns) {
@@ -634,7 +683,6 @@ class NetworkService {
     network.printer.ok = false;
     network.printer.issue = printerConfigured() ? PrinterIssue::None : PrinterIssue::NotConfigured;
     network.bulb.ok = network.switches[0].ok = network.switches[1].ok = network.plug.ok = false;
-    dailyEnergySample(network.plug);
     strlcpy(network.ssid, "Offline", sizeof(network.ssid));
     strlcpy(network.ip, "--", sizeof(network.ip));
     network.purifier.online = false;
@@ -656,11 +704,8 @@ class NetworkService {
     strlcpy(network.ip, WiFi.localIP().toString().c_str(), sizeof(network.ip));
     publish(WifiChanged);
     mdns = MDNS.begin("deskbuddy");
-    if (!timeStarted) {
-      const auto& config = deviceConfig();
-      configTzTime(config.timeZone, config.ntpServer);
-      timeStarted = true;
-    }
+    const auto& config = deviceConfig();
+    configTzTime(config.timeZone, config.ntpServer, "162.159.200.1", "time.google.com");
     wifiStatus("Connected");
   }
 
@@ -710,6 +755,7 @@ class NetworkService {
     if (observedPrint && strcmp(current.state, "complete") == 0) {
       strlcpy(network.completedFilename, strcmp(current.filename, "--") != 0
                  ? current.filename : "Print complete", sizeof(network.completedFilename));
+      network.printCompletedQuiet = printerQuietHours(time(nullptr));
       changes |= PrintCompleted;
     }
     observedPrint = current.jobActive;
@@ -733,6 +779,7 @@ class NetworkService {
     if (current.error && (messageChanged || !lastPrinterError)) {
       strlcpy(network.printerAlert, *current.message ? current.message : "Error",
               sizeof(network.printerAlert));
+      network.printerAlertQuiet = printerQuietHours(time(nullptr));
       changes |= PrinterAlert;
     } else if (!current.error && *current.message && (messageChanged || lastPrinterError)) {
       snprintf(network.printerNotice, sizeof(network.printerNotice), "Printer: %.85s", current.message);
@@ -868,8 +915,7 @@ class NetworkService {
       case 3: {
         PlugState next;
         tuyaGetPlug(next);
-        dailyEnergySample(next);
-        if (next.ok || network.plug.ok || next.todayKwh != network.plug.todayKwh) {
+        if (next.ok || network.plug.ok) {
           network.plug = next;
           publish(LightsChanged);
         }
@@ -886,6 +932,11 @@ class NetworkService {
     return sample;
   }
 
+  uint32_t purifierPollInterval() const {
+    if (!network.purifier.online) return PurifierRetry;
+    return pollingActivity == DisplayActivity::Visible ? PurifierInterval : DarkPurifierInterval;
+  }
+
   bool pollOne() {
     if (printerReadback) {
       printerReadback = false;
@@ -896,12 +947,40 @@ class NetworkService {
     if (lightReadbacks) {
       for (unsigned device = 0; device < 4; ++device) {
         if (!(lightReadbacks & (1U << device))) continue;
+        const uint32_t readAt = millis();
+        if (device == 0 && bulbTimerRetry && !due(readAt, bulbTimerRetryAt)) continue;
         lightReadbacks &= ~(1U << device);
         pollLight(device);
+        finishTuyaReadback(device, readAt);
         return true;
       }
     }
     const uint32_t now = millis();
+    const auto& bulb = network.bulb;
+    if (!(lightReadbacks & 1) && bulb.ok && bulb.countdownSeconds > 0 &&
+        now - lastBulbExpiryPoll >= TuyaInterval &&
+        now - bulb.sampledMs >= static_cast<uint32_t>(bulb.countdownSeconds) * Second) {
+      lastBulbExpiryPoll = now;
+      const bool expectedOff = bulb.on;
+      pollLight(0);
+      if (expectedOff && bulb.ok && bulb.on && bulb.countdownSeconds == 0)
+        notify("Timer ended; bulb still on");
+      return true;
+    }
+    const auto activity = displayActivity.load(std::memory_order_relaxed);
+    if (activity != pollingActivity) {
+      if (activity == DisplayActivity::Visible) {
+        polls[3] = polls[4] = now;
+        nextTuya = 0;
+      } else if (activity == DisplayActivity::Dark) {
+        polls[3] = now + DarkTuyaInterval;
+        polls[4] = now + DarkPurifierInterval;
+      } else {
+        // Keep the printer's smart plug sampled without polling the lights.
+        nextTuya = 3;
+      }
+      pollingActivity = activity;
+    }
     if (purifierConfirmLeft && due(now, purifierConfirmAt)) {
       const auto sample = readPurifier();
       --purifierConfirmLeft;
@@ -909,16 +988,22 @@ class NetworkService {
       if (confirmed || !purifierConfirmLeft) {
         purifierConfirmLeft = 0;
         network.purifier = sample;
-        polls[4] = millis() + (network.purifier.online ? PurifierInterval : PurifierRetry);
+        polls[4] = millis() + purifierPollInterval();
         publish(PurifierChanged | PurifierCommandDone);
         if (!confirmed) notify("Purifier power not confirmed");
       } else purifierConfirmAt = millis() + PurifierConfirmDelay;
       return true;
     }
     const bool clockValid = clockReady();
-    if (clockValid && !clockWasValid) polls[0] = polls[1] = now;
+    if (clockValid && !clockWasValid) {
+      Serial.println("Clock synchronized");
+      polls[0] = polls[1] = now;
+      publish(WifiChanged);
+    }
     clockWasValid = clockValid;
-    constexpr uint32_t intervals[] = {WeatherInterval, AirInterval, PrinterInterval, TuyaInterval, PurifierInterval};
+    const uint32_t tuyaInterval = activity == DisplayActivity::Visible ? TuyaInterval :
+                                  activity == DisplayActivity::Dark ? DarkTuyaInterval : 4 * DarkTuyaInterval;
+    const uint32_t intervals[] = {WeatherInterval, AirInterval, PrinterInterval, tuyaInterval, purifierPollInterval()};
     constexpr unsigned count = sizeof(intervals) / sizeof(intervals[0]);
     for (unsigned offset = 0; offset < count; ++offset) {
       const unsigned index = (nextPoll + offset) % count;
@@ -935,20 +1020,66 @@ class NetworkService {
         pollPrinter();
       } else if (index == 3) {
         pollLight(nextTuya);
-        nextTuya = (nextTuya + 1) % 4;
+        if (activity != DisplayActivity::ExtendedDark) nextTuya = (nextTuya + 1) % 4;
       } else {
-        if (!network.purifier.configured || purifierConfirmLeft) continue;
+        if (activity == DisplayActivity::ExtendedDark || !network.purifier.configured || purifierConfirmLeft) continue;
         network.purifier = readPurifier();
         publish(PurifierChanged);
       }
       nextPoll = (index + 1) % count;
-      polls[index] = millis() + (index == 4 && !network.purifier.online ? PurifierRetry : intervals[index]);
+      polls[index] = millis() + (index == 4 ? purifierPollInterval() : intervals[index]);
       return true;
     }
     return false;
   }
 
+  void finishTuyaReadback(unsigned device, uint32_t readAt) {
+    const uint8_t bit = 1U << device;
+    if (!(tuyaInFlight & bit)) return;
+    const bool onlineNow[] = {network.bulb.ok, network.switches[0].ok, network.switches[1].ok, network.plug.ok};
+    const bool on[] = {network.bulb.on, network.switches[0].on, network.switches[1].on, network.plug.on};
+    if (device == 0 && bulbTimerTarget >= 0) {
+      const auto& bulb = network.bulb;
+      const bool confirmed = bulb.ok && bulbTimerConfirmed(bulbTimerTarget, bulb.on, bulb.countdownSeconds,
+                                                            bulb.sampledMs - bulbTimerSentAt,
+                                                            readAt - bulbTimerReplyAt);
+      if (!confirmed && !bulbTimerRetry) {
+        bulbTimerRetry = true;
+        bulbTimerRetryAt = millis() + 400;
+        lightReadbacks |= bit;
+        return;
+      }
+      if (bulb.ok && !confirmed) notify("Off timer not confirmed");
+      bulbTimerTarget = -1;
+      bulbTimerRetry = false;
+    }
+    if (!onlineNow[device]) notify("Device did not respond");
+    else if ((powerTargetsKnown & bit) && on[device] != bool(powerTargetsOn & bit))
+      notify("Power change not confirmed");
+    tuyaInFlight &= ~bit;
+    powerTargetsKnown &= ~bit;
+    publish((TuyaDoneBase << device) | LightsChanged);
+  }
+
   void handle(const Command& command) {
+    const int device = tuyaCommandDevice(command.action, command.a);
+    handleAction(command);
+    if (device < 0) return;
+    const uint8_t bit = 1U << device;
+    if (!(lightReadbacks & bit)) {
+      publish((TuyaDoneBase << device) | LightsChanged);
+      return;
+    }
+    tuyaInFlight |= bit;
+    const bool isSwitch = command.action == NetworkAction::SwitchPower;
+    if (isSwitch || command.action == NetworkAction::BulbPower || command.action == NetworkAction::PlugPower) {
+      powerTargetsKnown |= bit;
+      if (isSwitch ? command.b : command.a) powerTargetsOn |= bit;
+      else powerTargetsOn &= ~bit;
+    }
+  }
+
+  void handleAction(const Command& command) {
     using Action = NetworkAction;
     if (command.action == Action::WifiSetup) {
       openPortal();
@@ -974,6 +1105,33 @@ class NetworkService {
     int printerResponse = 0;
     switch (command.action) {
       case Action::BulbPower: success = tuyaSetBulb(command.a != 0); light = 0; break;
+      case Action::BulbOffTimer:
+        if (!validBulbOffDelay(command.a) || millis() - command.queuedAt >= 5 * Second) {
+          notify("Off timer request expired or invalid");
+          return;
+        }
+        pollLight(0);
+        if (!network.bulb.ok) {
+          notify("Bulb did not respond");
+          return;
+        }
+        if (network.bulb.countdownSeconds < 0 || (command.a > 0 && !network.bulb.on)) {
+          notify(network.bulb.countdownSeconds < 0 ? "Bulb timer unavailable" : "Turn on the bulb first");
+          return;
+        }
+        if (millis() - command.queuedAt >= 5 * Second) {
+          notify("Off timer request expired");
+          return;
+        }
+        bulbTimerSentAt = millis();
+        // A lost write reply can still mean the timer was applied. Verify by
+        // reading back, never resend a write that would restart the timer.
+        tuyaSetBulbOffTimer(command.a);
+        bulbTimerReplyAt = millis();
+        bulbTimerTarget = command.a;
+        bulbTimerRetry = false;
+        lightReadbacks |= 1;
+        return;
       case Action::BulbBrightness: success = tuyaSetBulbBright(command.a); light = 0; break;
       case Action::BulbTemperature: success = tuyaSetBulbTemp(command.a); light = 0; break;
       case Action::BulbWhite: success = tuyaSetBulbWhite(command.a); light = 0; break;
@@ -990,10 +1148,8 @@ class NetworkService {
         }
         if (command.a == 0) {
           const bool fresh = pollPrinter();
-          const auto state = plugOffState(network.printer, fresh);
-          if (!canTurnPlugOff(state, command.b != 0)) {
-            notify(state == PlugOffState::Offline ? "Printer offline. Confirm again to cut power." :
-                                                    "Plug stays on: printer not confirmed idle");
+          if (!canTurnPlugOff(network.printer, fresh)) {
+            notify("Power kept on: idle and cool readings required");
             return;
           }
           if (plugCommandExpired(millis(), command.queuedAt)) {
@@ -1004,6 +1160,40 @@ class NetworkService {
         success = tuyaSetPlug(command.a != 0);
         light = 3;
         break;
+      case Action::PrinterIdlePowerReply: {
+        if (!command.idlePowerPrompt || command.idlePowerPrompt != network.idlePowerPrompt) {
+          if (command.a) notify("Plug stays on: idle status changed");
+          return;
+        }
+        if (!command.a) {
+          idlePower.defer(command.idlePowerPrompt, millis());
+          refreshIdlePowerPrompt(millis());
+          notify("Will remind again after 30 min idle");
+          return;
+        }
+        if (plugCommandExpired(millis(), command.queuedAt)) {
+          idlePower.defer(command.idlePowerPrompt, millis());
+          refreshIdlePowerPrompt(millis());
+          notify("Plug command expired");
+          return;
+        }
+        const bool fresh = pollPrinter();
+        const auto now = millis();
+        refreshIdlePowerPrompt(now);
+        if (!fresh || !idlePower.defer(command.idlePowerPrompt, now)) {
+          notify("Plug stays on: printer not idle or still hot");
+          return;
+        }
+        refreshIdlePowerPrompt(now);
+        if (plugCommandExpired(now, command.queuedAt)) {
+          notify("Plug command expired");
+          return;
+        }
+        success = tuyaSetPlug(false);
+        if (success) notify("Printer power off requested");
+        light = 3;
+        break;
+      }
       case Action::PurifierPower:
         if (!network.purifier.configured) {
           publish(PurifierCommandDone);
@@ -1073,7 +1263,7 @@ void networkLoop(void*) {
 
 bool networkRequest(NetworkAction action, int a, int b, int c) {
   if (action == NetworkAction::PrinterPause || action == NetworkAction::PrinterCancel ||
-      action == NetworkAction::PrinterResume) return false;
+      action == NetworkAction::PrinterResume || action == NetworkAction::PrinterIdlePowerReply) return false;
   const Command command{action, a, b, c, millis()};
   return commands && xQueueSend(commands, &command, 0) == pdTRUE;
 }
@@ -1084,119 +1274,15 @@ bool networkRequestForPrint(NetworkAction action, uint32_t session) {
   return session && commands && xQueueSend(commands, &command, 0) == pdTRUE;
 }
 
+bool networkReplyToIdlePower(bool turnOff, uint32_t prompt) {
+  const Command command{NetworkAction::PrinterIdlePowerReply, turnOff, 0, 0, millis(), 0, prompt};
+  return prompt && commands && xQueueSend(commands, &command, 0) == pdTRUE;
+}
+
 namespace {
-class LocalPreferences {
- public:
-  void load() {
-    ready = state.begin("deskbuddy", false);
-    if (!ready) return;
-    uiLoadAwakeSeconds(state.getInt("display_awake", 0));
-    awakeSeconds = uiAwakeSeconds();
-
-    for (int i = 0; i < 2; ++i) {
-      auto& alarm = g_timer.alarms[i];
-      alarm.hour = constrain(state.getInt(key("al", i, "h"), i == 0 ? 7 : 22), 0, 23);
-      alarm.minute = constrain(state.getInt(key("al", i, "m"), 0), 0, 59);
-      alarm.enabled = state.getBool(key("al", i, "en"), false);
-      alarm.firedDay = state.getInt(key("al", i, "day"), -1);
-      snprintf(alarm.label, sizeof(alarm.label), "Alarm %d", i + 1);
-      alarms[i] = alarm;
-    }
-
-    g_work.running = state.getBool("wk_run", false);
-    g_work.paused = g_work.running && state.getBool("wk_pause", false);
-    g_work.sitSec = max<int32_t>(0, state.getInt("wk_sit", 0));
-    g_work.sinceWater = max<int32_t>(0, state.getInt("wk_sw", 0));
-    g_work.sinceMove = max<int32_t>(0, state.getInt("wk_sm", 0));
-    g_work.sinceEye = max<int32_t>(0, state.getInt("wk_se", 0));
-    g_work.waterGlasses = max<int32_t>(0, state.getInt("wk_wtr", 0));
-    g_work.waterYday = state.getInt("wk_wyd", -1);
-    g_work.medCount = constrain(state.getInt("wk_medn", 2), 1, WORK_MED_MAX);
-    for (int i = 0; i < WORK_MED_MAX; ++i) {
-      auto& dose = g_work.meds[i];
-      dose.hour = constrain(state.getInt(key("md", i, "h"), (8 + i * 6) % 24), 0, 23);
-      dose.minute = constrain(state.getInt(key("md", i, "m"), 0), 0, 59);
-      dose.enabled = state.getBool(key("md", i, "e"), i < 2);
-      dose.firedYday = state.getInt(key("md", i, "f"), -1);
-      dose.dismissedDay = state.getInt(key("md", i, "d"), -1);
-      dose.taken = state.getBool(key("md", i, "t"), false);
-      dose.snoozeUntil = state.getLong64(key("md", i, "s"), 0);
-    }
-    work = g_work;
-  }
-
-  void save(uint32_t now) {
-    if (!ready) return;
-    saveInt("display_awake", uiAwakeSeconds(), awakeSeconds);
-    for (int i = 0; i < 2; ++i) {
-      const auto& alarm = g_timer.alarms[i];
-      auto& saved = alarms[i];
-      saveInt(key("al", i, "h"), alarm.hour, saved.hour);
-      saveInt(key("al", i, "m"), alarm.minute, saved.minute);
-      saveBool(key("al", i, "en"), alarm.enabled, saved.enabled);
-      saveInt(key("al", i, "day"), alarm.firedDay, saved.firedDay);
-    }
-
-    const bool sessionChanged = work.running != g_work.running || work.paused != g_work.paused;
-    if (sessionChanged || now - lastWorkSave >= 30 * Second) {
-      lastWorkSave = now;
-      saveLong("wk_sit", g_work.sitSec, work.sitSec);
-      saveLong("wk_sw", g_work.sinceWater, work.sinceWater);
-      saveLong("wk_sm", g_work.sinceMove, work.sinceMove);
-      saveLong("wk_se", g_work.sinceEye, work.sinceEye);
-    }
-    saveBool("wk_run", g_work.running, work.running);
-    saveBool("wk_pause", g_work.paused, work.paused);
-    saveInt("wk_wtr", g_work.waterGlasses, work.waterGlasses);
-    saveInt("wk_wyd", g_work.waterYday, work.waterYday);
-    saveInt("wk_medn", g_work.medCount, work.medCount);
-    for (int i = 0; i < WORK_MED_MAX; ++i) {
-      const auto& dose = g_work.meds[i];
-      auto& saved = work.meds[i];
-      saveInt(key("md", i, "h"), dose.hour, saved.hour);
-      saveInt(key("md", i, "m"), dose.minute, saved.minute);
-      saveBool(key("md", i, "e"), dose.enabled, saved.enabled);
-      saveInt(key("md", i, "f"), dose.firedYday, saved.firedYday);
-      saveInt(key("md", i, "d"), dose.dismissedDay, saved.dismissedDay);
-      saveBool(key("md", i, "t"), dose.taken, saved.taken);
-      if (dose.snoozeUntil != saved.snoozeUntil &&
-          state.putLong64(key("md", i, "s"), dose.snoozeUntil)) {
-        saved.snoozeUntil = dose.snoozeUntil;
-      }
-    }
-  }
-
- private:
-  Preferences state;
-  bool ready = false;
-  char keyBuffer[12];
-  int awakeSeconds = 0;
-  TimerMgr::Alarm alarms[2];
-  WorkMgr work;
-  uint32_t lastWorkSave = 0;
-
-  const char* key(const char* prefix, int slot, const char* field) {
-    snprintf(keyBuffer, sizeof(keyBuffer), "%s%d%s", prefix, slot, field);
-    return keyBuffer;
-  }
-
-  void saveInt(const char* name, int value, int& saved) {
-    if (value != saved && state.putInt(name, value)) saved = value;
-  }
-
-  void saveLong(const char* name, long value, long& saved) {
-    if (value != saved && state.putInt(name, value)) saved = value;
-  }
-
-  void saveBool(const char* name, bool value, bool& saved) {
-    if (value != saved && state.putBool(name, value)) saved = value;
-  }
-};
-
-LocalPreferences preferences;
 uint32_t lastSecond = 0;
 void updateReminders() {
-  if (!uiModalBusy()) {
+  if (!uiModalBusy() || uiQuietPrinterReminderShowing() || uiIdlePowerReminderShowing()) {
     bool missed = false;
     int day = -1;
     const int slot = dueAlarm(missed, day);
@@ -1208,7 +1294,7 @@ void updateReminders() {
       if (uiShowReminder(6, slot, label, timeStr)) alarm.firedDay = day;
     }
   }
-  switch (workTick1s(uiModalBusy())) {
+  switch (workTick1s(uiModalBusy() && !uiIdlePowerReminderShowing())) {
     case 1:
       uiShowReminder(1, -1, "Drink water", "1 glass - 250 ml");
       break;
@@ -1235,6 +1321,7 @@ void updateReminders() {
 void setup() {
   Serial.begin(115200);
   const auto resetReason = esp_reset_reason();
+  brownoutRecovery = resetReason == ESP_RST_BROWNOUT;
   const bool watchdogReset = resetReason == ESP_RST_TASK_WDT ||
                              resetReason == ESP_RST_INT_WDT || resetReason == ESP_RST_WDT;
   Serial.printf("DeskBuddy " DESKBUDDY_VERSION " reset=%d watchdog=%s\n",
@@ -1247,9 +1334,11 @@ void setup() {
     strlcpy(network.purifier.name, purifierConfig().name, sizeof(network.purifier.name));
   setenv("TZ", deviceConfig().timeZone, 1);
   tzset();
-  preferences.load();
-  soundBegin();
+  loadUserState();
   uiBegin();
+  Serial.println("Display ready");
+  soundBegin();
+  Serial.println("Audio ready");
   uiUpdatePrinter(network.printer, network.plug);
   uiUpdatePurifier(network.purifier);
 #ifdef DESKBUDDY_WOKWI
@@ -1260,7 +1349,7 @@ void setup() {
   uiUpdateTimer();
   uiUpdateWork();
   uiTick();
-  beepTouch();
+  if (!brownoutRecovery) beepTouch();
 
   snapshotLock = xSemaphoreCreateMutex();
   commands = xQueueCreate(8, sizeof(Command));
@@ -1283,6 +1372,10 @@ void setup() {
 }
 
 void loop() {
+  static DisplayActivity previousActivity = DisplayActivity::Visible;
+  static bool quietHours = true;
+  static time_t lastQuietCheck = -1;
+  static uint32_t lastDarkPaint = 0;
 #ifdef DESKBUDDY_WOKWI
   simButtonsTick();
 #endif
@@ -1295,9 +1388,28 @@ void loop() {
   profileUiReport();
 #endif
   verifyFirmwareBoot(deviceConfigReady() && networkStarted.load() && internetRequests && uiFlushCount());
-  soundTick();
-  if (snapshotLock) paintNetwork();
   const uint32_t now = millis();
+  const auto activity = uiDisplayActivity(now);
+  const bool becameVisible = activity == DisplayActivity::Visible && activity != previousActivity;
+  if (activity != previousActivity) {
+    displayActivity.store(activity, std::memory_order_relaxed);
+    previousActivity = activity;
+    lastDarkPaint = now;
+  }
+  const bool screenVisible = activity == DisplayActivity::Visible;
+  const bool periodic = now - lastSecond >= Second;
+  const bool darkPaint = activity == DisplayActivity::Dark && now - lastDarkPaint >= DarkUiInterval;
+  if (darkPaint) lastDarkPaint = now;
+  const time_t wallTime = time(nullptr);
+  if (wallTime != lastQuietCheck) {
+    lastQuietCheck = wallTime;
+    quietHours = printerQuietHours(wallTime);
+    if (quietHours) {
+      soundMutePrinter();
+      uiMutePrinterReminder();
+    }
+  }
+  soundTick();
   g_timer.tick(now);
 
   if (g_timer.cdDone) {
@@ -1305,14 +1417,17 @@ void loop() {
     // finishes while another dialog is showing is not lost.
     if (uiShowReminder(5, -1, "Countdown done", "Time is up")) g_timer.cdDone = false;
   }
-  if (now - lastSecond >= Second) {
+  if (periodic) {
     lastSecond = now;
     updateReminders();
+    persistUserState();
+  }
+  if (becameVisible || (screenVisible && periodic) || darkPaint) {
     uiUpdateClock();
     uiUpdateTimer();
     uiUpdateWork();
-    preferences.save(now);
   }
+  if (snapshotLock) paintNetwork(screenVisible || darkPaint, screenVisible, quietHours);
 #ifdef DESKBUDDY_WOKWI
   static uint32_t lastReport = 0;
   if (now - lastReport >= 5 * Second) {

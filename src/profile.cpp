@@ -43,17 +43,22 @@ class Latency {
 Latency uiTickTime, inputToFlush, frameTime, commandWait, commandRun;
 uint32_t frames = 0, framePixelsTotal = 0, framePixelsMax = 0;
 uint64_t inputAt = 0;
+uint32_t lateFlushes = 0, mergedInputs = 0;
 uint32_t uiReportAt = 0, netReportAt = 0;
 }  // namespace
 
 uint64_t profileClock() { return esp_timer_get_time(); }
 void profileUiTick(uint32_t elapsedUs) { uiTickTime.add(elapsedUs); }
-void profileInput() { inputAt = profileClock(); }
+void profileInput() {
+  if (inputAt) ++mergedInputs;
+  else inputAt = profileClock();
+}
 
 void profileFlush() {
   if (!inputAt) return;
   const uint64_t elapsed = profileClock() - inputAt;
-  if (elapsed <= 500000) inputToFlush.add(elapsed);
+  if (elapsed > 500000) ++lateFlushes;
+  inputToFlush.add(elapsed > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(elapsed));
   inputAt = 0;
 }
 
@@ -80,6 +85,9 @@ void profileUiReport() {
   uiReportAt = now;
   uiTickTime.print("ui_tick");
   inputToFlush.print("ui_event_to_flush");
+  Serial.printf("[perf] flush_over_500ms=%u merged_inputs=%u pending_ms=%llu\n",
+                lateFlushes, mergedInputs, inputAt ? (profileClock() - inputAt) / 1000 : 0ULL);
+  lateFlushes = mergedInputs = 0;
   frameTime.print("display_frame");
   if (frames) {
     Serial.printf("[perf] frame_pixels_avg=%lu frame_pixels_max=%lu\n",

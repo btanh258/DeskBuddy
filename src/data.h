@@ -1,4 +1,4 @@
-// Desk Buddy — shared data models: weather, printer, Tuya, timer, sound.
+// Desk Buddy â€” shared data models: weather, printer, Tuya, timer, sound.
 // Device configuration is kept in the private configuration header.
 #pragma once
 #include <Arduino.h>
@@ -63,8 +63,8 @@ struct PrinterData {
   char filename[72] = "--";
   float progress = -1;             // display_status.progress, 0..1, -1 = unknown
   float fileProgress = -1;         // virtual_sdcard.progress
-  float nozzle = -999, nozzleTarget = 0, nozzlePower = 0;
-  float bed = -999, bedTarget = 0, bedPower = 0;
+  float nozzle = -999, nozzleTarget = -999, nozzlePower = 0;
+  float bed = -999, bedTarget = -999, bedPower = 0;
   float fan = -1;                  // 0..1
   float z = -1;
   float estTime = -1, modelGrams = -1;
@@ -91,23 +91,27 @@ void fetchPrinterMetadata(const String& path, PrinterData& out, PrinterMetadataS
 int printerPost(const char* path);  // HTTP status, or zero if no request could be made
 
 // ---------- Tuya LAN v3.5 (LynkTuyaLocal) ----------
-// DPS map — see config.h.example / docs/TUYA.md. Bulb DPS 20 is the
+// DPS map â€” see config.h.example / docs/TUYA.md. Bulb DPS 20 is the
 // switch (not DPS 1 like the switches/plug). Plug power DPS are scaled:
-//   17 add_ele /1000 = kWh, 18 cur_current = mA, 19 cur_power /10 = W,
+//   18 cur_current = mA, 19 cur_power /10 = W,
 //   20 cur_voltage /10 = V  (snapshot: 965 -> 96.5 W, 2309 -> 230.9 V).
-struct BulbState { bool on=false; int bright=0; int temp=0; char mode[12]="white"; bool ok=false; };
+struct BulbState {
+  bool on = false;
+  int bright = 0, temp = 0;
+  char mode[12] = "white";
+  bool ok = false;
+  int countdownSeconds = -1;  // Negative when the bulb does not report a countdown.
+  uint32_t sampledMs = 0;
+};
 struct SwitchState { bool on=false; bool ok=false; };
 struct PlugState {
   bool on = false, ok = false;
   float watts = -1, amps = -1;   // negative when the corresponding DPS is unavailable
-  float todayKwh = -1;          // estimate from observed power, negative when unavailable
 };
-void dailyEnergyBegin();
-void dailyEnergySample(PlugState& sample);
-bool dailyEnergyRefresh(PlugState& sample);  // publishes the current date's stored estimate
 void tuyaBegin();
 bool tuyaGetBulb(BulbState &s);
 bool tuyaSetBulb(bool on);
+bool tuyaSetBulbOffTimer(int seconds);  // 0 cancels the timer.
 bool tuyaSetBulbBright(int pct);       // 0..100 -> DPS 22, 10..1000
 bool tuyaSetBulbTemp(int pct);         // 0..100 warm..cool -> DPS 23, 0..1000
 bool tuyaSetBulbWhite(int tempPct);  // DPS 21=white + DPS 23 temp
@@ -152,6 +156,7 @@ struct MedDose {
   bool enabled=false;
   int firedYday=-1, dismissedDay=-1;
   bool taken=false;
+  int nextMinute=-1;  // New schedule waiting for the acknowledged day to end.
   time_t snoozeUntil=0;
 };
 struct WorkMgr {
@@ -185,18 +190,30 @@ void workMedTaken(int slot);      // mark dose taken, dismiss reminder
 void workMedDismiss(int slot);    // acknowledge a missed reminder without recording it as taken
 void workMedSnooze(int slot);     // medication again in 10 min
 void workSetMedCount(int n);      // 1..4 doses per day
-void workBumpMedTime(int slot);   // legacy dose time +10 min bump (UI now uses the time editor)
+void workSetMedTime(int slot, int minuteOfDay);
 
 // ---------- Sound: CYD speaker, GPIO 26 ----------
 void soundBegin();
 bool soundEnabled();
-void soundSetEnabled(bool enabled);
-void soundTick();  // advance the nonblocking tone sequence from the UI task
+unsigned soundVolume();
+void soundCycleVolume();
+void soundTick();  // dispatch pending cues and re-arm repeating alerts
 void beepTouch();
-void beepAlarm();   // countdown / alarm pattern
-void alarmLoopStart();  // repeat the alarm pattern until alarmLoopStop()
-void alarmLoopStop();   // stop a looping alarm (no-op if none is looping)
+void alarmLoopStart();  // repeat the alarm pattern until the reminder is dismissed
+void soundStopReminder();  // dismiss the current dialog's sound, including one-shot cues
+void soundMutePrinter();
+void printerErrorLoopStart();
+bool printerQuietHours(time_t now);
+enum class ThemeMode { Auto, Day, Night };
+inline ThemeMode displayTheme = ThemeMode::Auto;
+constexpr bool nightWeatherAt(int hour) { return hour < 5 || hour >= 18; }
 
-void beepEye();     // brief eye-break chime
-void beepPrintComplete();  // four quick beeps
-void beepMed();     // distinct 2-tone pattern for medication
+inline bool useNightTheme(time_t now) {
+  if (displayTheme != ThemeMode::Auto) return displayTheme == ThemeMode::Night;
+  struct tm local{};
+  return now < ClockValidSince || !localtime_r(&now, &local) || nightWeatherAt(local.tm_hour);
+}
+
+void workReminderLoopStart();  // water, movement and eye breaks
+void beepPrintComplete();
+void medicineReminderStart(bool missed);

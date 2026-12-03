@@ -30,15 +30,18 @@ jobs:
           openssl pkey -in "$RUNNER_TEMP/deskbuddy-ota-private.pem" -pubout -out "$RUNNER_TEMP/deskbuddy-ota-public.pem"
           python tools/firmware_package.py key-header "$RUNNER_TEMP/deskbuddy-ota-private.pem" include/ota_public_key.local.h
       - run: pio run -e desk-buddy-cyd
+        env:
+          DESKBUDDY_OTA_KEY_FILE: ${{ runner.temp }}/deskbuddy-ota-private.pem
       - name: Prepare release assets
         run: |
-          cp .pio/build/desk-buddy-cyd/firmware.bin firmware-config-v1-cyd.bin
-          python tools/firmware_package.py sign firmware-config-v1-cyd.bin "$RUNNER_TEMP/deskbuddy-ota-private.pem" firmware-config-v1-cyd.signed.bin
+          cp .pio/build/desk-buddy-cyd/firmware.bin firmware.bin
+          python tools/firmware_package.py verify firmware.bin "$RUNNER_TEMP/deskbuddy-ota-public.pem" --version "$GITHUB_REF_NAME"
+          python tools/firmware_package.py sign firmware.bin "$RUNNER_TEMP/deskbuddy-ota-private.pem" firmware-config-v1-cyd.signed.bin
           python tools/firmware_package.py verify firmware-config-v1-cyd.signed.bin "$RUNNER_TEMP/deskbuddy-ota-public.pem" --version "$GITHUB_REF_NAME"
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            firmware-config-v1-cyd.bin
+            firmware.bin
             firmware-config-v1-cyd.signed.bin
           fail_on_unmatched_files: true
           generate_release_notes: true

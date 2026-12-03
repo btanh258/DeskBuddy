@@ -15,13 +15,55 @@ inline PlugOffState plugOffState(const PrinterData& printer, bool fresh) {
   return printer.powerOffSafe ? PlugOffState::Idle : PlugOffState::Blocked;
 }
 
-inline bool canTurnPlugOff(PlugOffState state, bool confirmedOffline) {
-  return state == PlugOffState::Idle || (state == PlugOffState::Offline && confirmedOffline);
-}
-
 inline bool plugCommandExpired(uint32_t now, uint32_t queuedAt) {
   return now - queuedAt >= PlugCommandLifetimeMs;
 }
+
+inline bool printerCooledForPowerOff(const PrinterData& printer) {
+  constexpr float cooled = 40.0f;
+  return printer.nozzleTarget == 0 && printer.bedTarget == 0 &&
+         printer.nozzle >= 0 && printer.nozzle <= cooled &&
+         printer.bed >= 0 && printer.bed <= cooled;
+}
+
+inline bool canTurnPlugOff(const PrinterData& printer, bool fresh) {
+  return plugOffState(printer, fresh) == PlugOffState::Idle && printerCooledForPowerOff(printer);
+}
+
+class PrinterIdlePowerPrompt {
+ public:
+  static constexpr uint32_t IntervalMs = 30 * 60 * 1000;
+
+  uint32_t update(uint32_t now, bool idle, bool cooled) {
+    if (!idle) {
+      counting = false;
+      offered = 0;
+      return offered;
+    }
+    if (!counting) {
+      counting = true;
+      idleSince = now;
+    }
+    if (!cooled) {
+      offered = 0;
+    } else if (!offered && now - idleSince >= IntervalMs) {
+      if (++lastOffer == 0) ++lastOffer;
+      offered = lastOffer;
+    }
+    return offered;
+  }
+
+  bool defer(uint32_t prompt, uint32_t now) {
+    if (!prompt || prompt != offered) return false;
+    offered = 0;
+    idleSince = now;
+    return true;
+  }
+
+ private:
+  bool counting = false;
+  uint32_t idleSince = 0, lastOffer = 0, offered = 0;
+};
 
 inline bool printerConfirmedIdle(const char* klippy, const char* job, const char* idle,
                                  bool sdActivityKnown, bool sdActive) {

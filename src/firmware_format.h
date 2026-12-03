@@ -6,10 +6,12 @@
 namespace firmware {
 constexpr char SignedAsset[] = "firmware-config-v1-cyd.signed.bin";
 constexpr char Magic[] = "DBOTA001";
+constexpr char TrailerMagic[] = "DBOTA002";
 constexpr uint32_t CydBoard = 1;  // JC2432W328C, 4 MB, ST7789
 constexpr size_t ManifestSize = 60;
 constexpr size_t PrefixSize = ManifestSize + 2;  // followed by DER signature and exact image bytes
 constexpr size_t MinSignature = 8, MaxSignature = 72;
+constexpr size_t TrailerSize = PrefixSize + MaxSignature;
 
 struct Version {
   uint32_t part[3] = {};

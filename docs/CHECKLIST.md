@@ -3,12 +3,12 @@
 | Phần | Cách kiểm tra |
 | --- | --- |
 | Khởi động | Nạp qua USB. Mở serial 115200, cấp nguồn lại, kiểm tra màn hình hiển thị và đúng chiều. |
-| Cảm ứng và loa | Vuốt hai chiều, thử các nút và công tắc, chỉnh độ sáng, chạy đếm ngược đến hết. |
+| Cảm ứng và loa | Chạm tâm và bốn góc ở cả hai hướng xoay, vuốt ngang và giữ nút. Khi màn hình ngủ, lần chạm đánh thức không được kích hoạt nút. Cho Timer hết giờ khi đang ngủ, kiểm tra màn hình sáng và có thể bấm Stop bằng một tay trên bàn. |
 | Mạng lỗi | Ngắt Wi-Fi hoặc tắt máy in trong khi đang chạy đếm ngược. Thử vuốt và bấm nút, rồi khôi phục mạng. Ngắt NTP lúc khởi động và kiểm tra trạng thái chờ, sau đó cho đồng bộ muộn trong ngày. |
 | Home | Khi NTP và Internet hoạt động, đối chiếu giờ, AQI, dự báo theo giờ và bảy ngày. Dùng cấu hình `auto` và một múi giờ IANA khác để kiểm tra mốc giờ. |
 | Timer | Thử tạm dừng, tiếp tục, hủy và reset. Đặt báo thức gần giờ hiện tại. Khởi động lại để kiểm tra lịch đã lưu. |
-| Lights | Đổi trạng thái từ thiết bị và từ app Tuya. Kiểm tra bóng, công tắc và số điện trên ổ cắm, bao gồm khi thiết bị offline. |
-| Printer | Dùng bản in thử và ổ cắm thử để kiểm tra Pause/Resume/Cancel. Xác nhận lệnh tắt bị chặn khi máy đang in, đang Pause hoặc lệnh đã hết hạn. Khi máy in offline nhưng ổ cắm còn online, chạm hai lần để tắt. Kiểm tra 401/403 và HTTPS với CA nội bộ. |
+| Lights | Đổi trạng thái từ thiết bị và từ app Tuya. Kiểm tra bóng, công tắc và số điện trên ổ cắm, bao gồm khi thiết bị offline. Trên bóng Bedroom đang bật, thử bốn mốc Off timer, hủy lịch, rồi đặt lại một mốc và ngắt Wi-Fi của DeskBuddy sau khi bóng xác nhận. |
+| Printer | Dùng bản in thử và ổ cắm thử để kiểm tra Pause/Resume/Cancel. Xác nhận lệnh tắt bị chặn khi máy đang in, đang Pause hoặc lệnh đã hết hạn. Thử đầu in 180°C, dữ liệu nhiệt thiếu và mất Moonraker khi ổ cắm còn online. Trong cả ba ca, ổ cắm phải giữ điện từ mọi đường điều khiển. Kiểm tra 401/403 và HTTPS với CA nội bộ. |
 | Work | Chạy và dừng phiên. Kiểm tra nhắc đến hạn, snooze, báo muộn với nút Dismiss và số cốc sau reboot. Kiểm tra thêm khi đổi ngày trong lúc hoãn. |
 | Cổng cấu hình | Mở Wi-Fi setup, xác nhận WPA và key trên màn hình. Đổi IP hoặc khóa, thử lưu và reboot. Thử Disable, bật lại rồi Clear cấu hình Xiaomi. |
 | OTA | Dùng board dự phòng. Kiểm tra Web OTA trong cửa sổ 5 phút và GitHub OTA. Thử gói hợp lệ, sai chữ ký, sai board, tải dở và mất nguồn trước xác nhận boot. Kiểm tra cấu hình sau khi thử một vòng rollback. |

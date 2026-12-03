@@ -24,9 +24,9 @@ Nếu muốn cài sẵn lúc build, sao chép `include/config.h.example` thành 
 
 ## Cập nhật
 
-Release có `firmware-config-v1-cyd.bin` là binary ứng dụng thô và `firmware-config-v1-cyd.signed.bin` là gói OTA cho CYD. Dùng PlatformIO qua USB để nạp lần đầu, thay bootloader hoặc bảng phân vùng. Bản Wokwi dành cho mô phỏng.
+Từ 2.1.3, Release có `firmware.bin` dùng chung cho USB và Web OTA. Bản cục bộ cũng tạo file này khi đã cấu hình khóa ký. Nạp firmware qua USB một lần nếu mạch đang dùng định dạng cũ hoặc khóa công khai khác. Dùng PlatformIO qua USB để nạp lần đầu, thay bootloader hoặc bảng phân vùng. Bản Wokwi dành cho mô phỏng.
 
-- **Web OTA**. Mở **Settings → Update → Open web OTA**. Trong 5 phút, vào `http://<IP>/update` từ cùng subnet. Đăng nhập Digest bằng tên `deskbuddy` và mã hiện trên CYD, rồi tải gói `.signed.bin` có phiên bản mới hơn. Dùng Web OTA trong mạng quản trị tin cậy vì trình duyệt kết nối qua HTTP.
+- **Web OTA**. Mở **Settings → Update → Open web OTA**. Trong 5 phút, vào `http://<IP>/update` từ cùng subnet. Đăng nhập Digest bằng tên `deskbuddy` và mã hiện trên CYD, rồi tải `firmware.bin` đã ký bằng khóa mà mạch đang tin cậy và có phiên bản mới hơn. Dùng Web OTA trong mạng quản trị tin cậy vì trình duyệt kết nối qua HTTP.
 - **GitHub OTA**. Chọn **Settings → Update → Check update** rồi **Install update**. Firmware kiểm tra chữ ký ECDSA P-256, board, phiên bản, độ dài và SHA-256 trước khi kích hoạt slot mới. Bootloader giữ bản cũ trong lúc bản mới kiểm tra NVS, giao diện và tác vụ nền. [GitHub Releases](https://github.com/btanh258/DeskBuddy/releases)
 - **Chuyển từ firmware cũ**. Với 1.5.2–2.0.1 đã dùng bảng phân vùng tương thích, trình cập nhật cũ có thể cài binary thô của bản phát hành mới một lần để nhận khóa công khai. Nạp qua USB nếu bootloader cũ thiếu rollback hoặc khi cần đường phục hồi. Bản 1.5.0 cần USB hoặc Web OTA cũ. Khi 1.5.0 có cấu hình riêng chưa lưu lên NVS, hãy build bản mới từ `include/config.h` riêng của board. Xóa toàn bộ flash sẽ xóa cấu hình đã lưu.
 - Bản build từ source cần khóa công khai để mở OTA. [Chuẩn bị khóa và ký gói](RUNNER.md)
@@ -34,6 +34,6 @@ Release có `firmware-config-v1-cyd.bin` là binary ứng dụng thô và `firmw
 
 ## Máy lọc không khí Xiaomi
 
-**Conditions → Purifier 4** đọc dữ liệu qua LAN từ Xiaomi Smart Air Purifier 4 (model `zhimi.airp.mb5`). **On · Auto** nghĩa là máy đang bật ở chế độ tự động. Chạm ô trạng thái để bật hoặc tắt nguồn. DeskBuddy đọc lại cả trạng thái nguồn lẫn chế độ sau khi gửi lệnh.
+Trong **Devices**, chạm thẻ máy lọc để bật hoặc tắt nguồn, hoặc nhấn giữ để xem dữ liệu của Xiaomi Smart Air Purifier 4 (model `zhimi.airp.mb5`). **On · Auto** nghĩa là máy đang bật ở chế độ tự động. DeskBuddy đọc lại cả trạng thái nguồn lẫn chế độ sau khi gửi lệnh.
 
 Trong **DeskBuddy devices**, chọn **Enable**, nhập IP và token gồm 32 chữ số hex. **Disable** giữ thông tin để bật lại. **Clear** xóa cấu hình máy lọc đang dùng, kể cả khi bản ghi v1 được giữ để phục hồi firmware cũ. Có thể đặt `PURIFIER_NAME` và `PURIFIER_DEVICE_ID` trong cấu hình build riêng, với ID bằng 0 nếu chưa biết. PM2.5 cảm biến trong nhà hiển thị riêng với AQI ngoài trời.

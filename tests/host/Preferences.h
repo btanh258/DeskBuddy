@@ -26,6 +26,18 @@ class Preferences {
     return bytes.size();
   }
 
+  template <typename T>
+  T readNumber(const char* key, T fallback) const {
+    T value;
+    return getBytesLength(key) == sizeof(value) && getBytes(key, &value, sizeof(value)) == sizeof(value)
+             ? value : fallback;
+  }
+  int32_t getInt(const char* key, int32_t fallback) const { return readNumber(key, fallback); }
+  bool getBool(const char* key, bool fallback) const { return readNumber(key, fallback); }
+  int64_t getLong64(const char* key, int64_t fallback) const { return readNumber(key, fallback); }
+  size_t putInt(const char* key, int32_t v) { return putBytes(key, &v, sizeof(v)); }
+  size_t putBool(const char* key, bool v) { return putBytes(key, &v, sizeof(v)); }
+
   size_t putBytes(const char* key, const void* source, size_t size) {
     if (!writable) return 0;
     const auto* bytes = static_cast<const uint8_t*>(source);

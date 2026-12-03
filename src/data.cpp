@@ -161,7 +161,7 @@ bool fillHourly(JsonObjectConst hourly, const char* currentTime, WeatherData& re
       if (hourAt(times[next].as<const char*>()) != (hour + static_cast<int>(offset)) % 24) {
         return false;
       }
-      if (isNumber(precipitation)) precipitationTotal += precipitation.as<float>();
+      precipitationTotal += isNumber(precipitation) ? precipitation.as<float>() : NAN;
     }
     result.hourlyHour[i] = hour;
     result.hourlyTemp[i] = temp.as<float>();
@@ -181,7 +181,7 @@ bool fillDaily(JsonObjectConst daily, WeatherData& result) {
     auto high = daily["temperature_2m_max"][i];
     auto low = daily["temperature_2m_min"][i];
     if (sscanf(date, "%4d-%2d-%2d", &year, &month, &day) != 3 ||
-        !code.is<int>() || !isNumber(high) || !isNumber(low)) {
+        !code.is<int>() || !isNumber(high)) {
       return false;
     }
 
@@ -196,8 +196,8 @@ bool fillDaily(JsonObjectConst daily, WeatherData& result) {
     strlcpy(result.dailyDay[i], days[calendar.tm_wday], sizeof(result.dailyDay[i]));
     result.dailyCode[i] = code.as<int>();
     result.dailyMax[i] = high.as<float>();
-    result.dailyMin[i] = low.as<float>();
-    result.dailyPrecip[i] = daily["precipitation_probability_max"][i] | 0;
+    result.dailyMin[i] = isNumber(low) ? low.as<float>() : NAN;
+    result.dailyPrecip[i] = daily["precipitation_probability_max"][i] | -1;
   }
 
   const char* sunrise = daily["sunrise"][0] | "";
@@ -236,10 +236,10 @@ bool fetchWeather(WeatherData& out) {
     return false;
   }
   result.temp = current["temperature_2m"].as<float>();
-  result.feels = current["apparent_temperature"] | result.temp;
-  result.humidity = current["relative_humidity_2m"] | 0.0f;
-  result.precipProb = current["precipitation_probability"] | 0.0f;
-  result.wind = current["wind_speed_10m"] | 0.0f;
+  result.feels = current["apparent_temperature"] | static_cast<float>(NAN);
+  result.humidity = current["relative_humidity_2m"] | static_cast<float>(NAN);
+  result.precipProb = current["precipitation_probability"] | static_cast<float>(NAN);
+  result.wind = current["wind_speed_10m"] | static_cast<float>(NAN);
   result.code = current["weather_code"].as<int>();
   result.aqiUpdatedMs = out.aqiUpdatedMs;
   result.aqi = out.aqi;
@@ -268,7 +268,7 @@ bool fetchAirQuality(WeatherData& out) {
 
   out.aqi = doc["current"]["us_aqi"].as<int>();
   out.aqiUpdatedMs = millis();
-  out.pm25 = doc["current"]["pm2_5"] | 0.0f;
+  out.pm25 = doc["current"]["pm2_5"] | static_cast<float>(NAN);
   strlcpy(out.aqiText, airQualityLabel(out.aqi), sizeof(out.aqiText));
   return true;
 }

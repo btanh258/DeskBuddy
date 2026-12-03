@@ -2,6 +2,9 @@
 #include "device_config.h"
 #include "firmware_format.h"
 #include "printer_power.h"
+#include "cst_touch.h"
+#include "runtime.h"
+#include "local_preferences.h"
 #include <Preferences.h>
 
 #include <cassert>
@@ -13,6 +16,8 @@ constexpr time_t Day = 1775001600;  // 2026-04-01 00:00 UTC
 }
 
 unsigned long millis() { return 0; }
+void uiLoadAwakeSeconds(int) {}
+int uiAwakeSeconds() { return 0; }
 time_t testTime(time_t* out) { if (out) *out = now; return now; }
 
 bool testLocalTime(const time_t* value, tm* out) {
@@ -22,6 +27,27 @@ bool testLocalTime(const time_t* value, tm* out) {
 }
 
 int main() {
+  assert(useNightTheme(0));
+  for (int minute = 0; minute < 24 * 60; ++minute) {
+    const time_t instant = Day + 60 * minute;
+    const bool night = minute < 5 * 60 || minute >= 18 * 60;
+    assert(nightWeatherAt(minute / 60) == night);
+    assert(useNightTheme(instant) == night);
+    assert(printerQuietHours(instant) == (minute < 6 * 60 || minute >= 22 * 60));
+  }
+  assert(nightWeatherAt(4) && !nightWeatherAt(5) && !nightWeatherAt(17) && nightWeatherAt(18));
+  for (const int delay : {0, 5, 10, 30, 60}) assert(validBulbOffDelay(delay));
+  for (const int delay : {-1, 1, 15, 59, 61}) assert(!validBulbOffDelay(delay));
+  assert(tuyaCommandDevice(NetworkAction::BulbOffTimer, 60) == 0);
+  assert(bulbTimerConfirmed(0, true, 0, 500, 0));
+  assert(!bulbTimerConfirmed(0, true, 4, 500, 0));
+  assert(bulbTimerConfirmed(60, true, 59, 1100, 100));
+  assert(!bulbTimerConfirmed(60, false, 0, 500, 0));
+  assert(!bulbTimerConfirmed(60, true, 60, 7000, 6000));
+  assert(!bulbTimerConfirmed(30, true, -1, 10, 0));
+  assert(!bulbTimerConfirmed(30, true, 4, 100, 0));
+  assert(bulbTimerConfirmed(5, false, 0, 5100, 4000));
+  assert(!bulbTimerConfirmed(5, true, 0, 5100, 4000));
   assert(printerConfirmedIdle("ready", "standby", "Idle", true, false));
   assert(printerConfirmedIdle("ready", "complete", "Ready", true, false));
   assert(!printerConfirmedIdle("ready", "printing", "Printing", true, true));
@@ -32,24 +58,72 @@ int main() {
   PrinterData printer;
   const auto offline = plugOffState(printer, false);
   assert(offline == PlugOffState::Offline);
-  assert(!canTurnPlugOff(offline, false));
-  assert(canTurnPlugOff(offline, true));
+  assert(!canTurnPlugOff(printer, false));
   strcpy(printer.state, "disconnected");
-  assert(plugOffState(printer, true) == PlugOffState::Offline);
-  strcpy(printer.state, "standby");
+  assert(!canTurnPlugOff(printer, true));
+  strcpy(printer.state, "complete");
   printer.powerOffSafe = true;
-  assert(canTurnPlugOff(plugOffState(printer, true), false));
-  printer.powerOffSafe = false;
-  for (const char* state : {"printing", "paused"}) {
-    strcpy(printer.state, state);
-    printer.jobActive = true;
-    assert(!canTurnPlugOff(plugOffState(printer, true), true));
-  }
+  printer.nozzle = printer.bed = 30;
+  assert(!canTurnPlugOff(printer, true));  // No target readings yet.
+  printer.nozzleTarget = printer.bedTarget = 0;
+  printer.nozzle = 180; printer.bed = 60;
+  assert(!canTurnPlugOff(printer, true));
+  printer.nozzle = printer.bed = 40;
+  assert(canTurnPlugOff(printer, true));
+  printer.jobActive = true;
+  assert(!canTurnPlugOff(printer, true));
+  printer.jobActive = false;
   printer.issue = PrinterIssue::Unauthorized;
-  assert(!canTurnPlugOff(plugOffState(printer, false), true));
+  assert(!canTurnPlugOff(printer, true));
+
+  uint8_t touch[7] = {0, 0, 1, 0, 120, 0, 160};
+  int x = -1, y = -1;
+  assert(decodeCstTouch(touch, 320, 240, x, y) == TouchSample::Pressed && x == 160 && y == 119);
+  touch[3] = 0x80;
+  assert(decodeCstTouch(touch, 320, 240, x, y) == TouchSample::Pressed);
+  touch[3] = 0x40;
+  assert(decodeCstTouch(touch, 320, 240, x, y) == TouchSample::Released);
+  touch[2] = 0;
+  assert(decodeCstTouch(touch, 320, 240, x, y) == TouchSample::Released);
+  touch[2] = 1; touch[3] = 0; touch[4] = 240;
+  assert(decodeCstTouch(touch, 320, 240, x, y) == TouchSample::ReadError);
   assert(!plugCommandExpired(5499, 500));
   assert(plugCommandExpired(5500, 500));
   assert(!plugCommandExpired(100, UINT32_MAX - 100));
+
+  PrinterData temperatures;
+  assert(!printerCooledForPowerOff(temperatures));
+  temperatures.nozzleTarget = temperatures.bedTarget = 0;
+  temperatures.nozzle = temperatures.bed = 40;
+  assert(printerCooledForPowerOff(temperatures));
+  temperatures.bed = 41;
+  assert(!printerCooledForPowerOff(temperatures));
+  temperatures.bed = 30;
+  temperatures.nozzleTarget = 180;
+  assert(!printerCooledForPowerOff(temperatures));
+  temperatures.nozzleTarget = 0;
+  temperatures.nozzle = NAN;
+  assert(!printerCooledForPowerOff(temperatures));
+
+  PrinterIdlePowerPrompt idlePrompt;
+  const auto interval = PrinterIdlePowerPrompt::IntervalMs;
+  const uint32_t idleStart = UINT32_MAX - 100;
+  assert(idlePrompt.update(idleStart, true, true) == 0);
+  assert(idlePrompt.update(idleStart + interval - 1, true, true) == 0);
+  const uint32_t first = idlePrompt.update(idleStart + interval, true, true);
+  assert(first && idlePrompt.update(idleStart + interval + 1, true, true) == first);
+  const uint32_t replyAt = idleStart + interval + 60000;
+  assert(idlePrompt.defer(first, replyAt));
+  assert(!idlePrompt.defer(first, replyAt));
+  assert(idlePrompt.update(replyAt + interval - 1, true, true) == 0);
+  assert(idlePrompt.update(replyAt + interval, true, false) == 0);
+  const uint32_t second = idlePrompt.update(replyAt + interval + 1, true, true);
+  assert(second && second != first && !idlePrompt.defer(first, replyAt + interval + 1));
+  assert(idlePrompt.update(replyAt + interval + 2, false, true) == 0);
+  assert(!idlePrompt.defer(second, replyAt + interval + 2));
+  assert(idlePrompt.update(replyAt + interval + 3, true, true) == 0);
+  assert(idlePrompt.update(replyAt + interval * 2 + 2, true, true) == 0);
+  assert(idlePrompt.update(replyAt + interval * 2 + 3, true, true) != 0);
 
   firmware::Version oldVersion, newVersion;
   assert(oldVersion.parse("2.0.1") && newVersion.parse("v2.0.2"));
@@ -74,8 +148,14 @@ int main() {
   assert(workTick1s(false) == 4 && !g_work.medEventMissed);
   workMedTaken(0);
   assert(dose.taken && workTick1s(false) == 0);
+  workSetMedTime(0, 9 * 60);
+  now += 3600;
+  assert(dose.hour == 8 && dose.nextMinute == 9 * 60 && dose.taken && workTick1s(false) == 0);
+  now = Day + 2 * 86400 + 9 * 3600;
+  assert(workTick1s(false) == 4 && dose.hour == 9 && dose.nextMinute == -1);
+  workMedTaken(0);
 
-  now = Day + 2 * 86400 + 23 * 3600 + 55 * 60;
+  now = Day + 3 * 86400 + 23 * 3600 + 55 * 60;
   dose.hour = 23;
   dose.minute = 55;
   assert(workTick1s(false) == 4 && !g_work.medEventMissed);
@@ -121,8 +201,59 @@ int main() {
   assert(deviceConfigReady() && !integrationConfig().purifierEnabled && !*purifierConfig().token);
   assert(strcmp(integrationConfig().weatherTimezone, "America/New_York") == 0);
 
+  Preferences::records.clear();
+  loadUserState();
+  assert(!g_work.meds[0].enabled && !g_work.meds[1].enabled);
+  g_work.medCount = 3;
+  g_work.meds[0].enabled = true;
+  workSetMedTime(0, 7 * 60 + 15);
+  workStart();
+  g_work.sitSec = 24;
+  persistUserState();
+  assert(storage.isKey("work_v1") && !storage.isKey("wk_sit"));
+  g_work = {};
+  loadUserState();
+  assert(g_work.running && g_work.sitSec == 24 && g_work.medCount == 3);
+  assert(g_work.meds[0].enabled && g_work.meds[0].minute == 15 && !g_work.meds[1].enabled);
+  now = Day + 7 * 3600 + 15 * 60;
+  assert(workTick1s(false) == 4);
+  workMedTaken(0);
+  workSetMedTime(0, 6 * 60);
+  persistUserState();
+  g_work = {};
+  loadUserState();
+  assert(g_work.meds[0].hour == 7 && g_work.meds[0].nextMinute == 360 && workTick1s(false) == 0);
+  now = Day + 86400 + 6 * 3600;
+  assert(workTick1s(false) == 4 && g_work.meds[0].hour == 6);
+  workStop();
+  Preferences::writable = false;
+  persistUserState();
+  Preferences::writable = true;
+  persistUserState();
+  loadUserState();
+  assert(!g_work.running && g_work.sitSec == 0);
+
+  Preferences::records.clear();
+  storage.putInt("wk_sit", 33);
+  storage.putBool("wk_run", true);
+  storage.putInt("md0h", 10);
+  storage.putBool("md1e", false);
+  loadUserState();
+  assert(g_work.sitSec == 33 && g_work.running);
+  assert(g_work.meds[0].enabled && g_work.meds[0].hour == 10 && !g_work.meds[1].enabled);
+
   const uint8_t damaged = 0;
   storage.putBytes("v2", &damaged, 1);
   deviceConfigBegin();
   assert(!deviceConfigReady() && storage.getBytesLength("v2") == 1);
+  for (ThemeMode mode : {ThemeMode::Day, ThemeMode::Night, ThemeMode::Auto}) {
+    displayTheme = mode;
+    persistUserState();
+    displayTheme = ThemeMode::Auto;
+    loadUserState();
+    assert(displayTheme == mode);
+    assert(useNightTheme(Day + 10 * 3600) == (mode == ThemeMode::Night));
+    assert(useNightTheme(Day + 23 * 3600) == (mode != ThemeMode::Day));
+  }
+
 }

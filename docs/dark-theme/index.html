@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeskBuddy · Bản xem thử ngày và đêm</title>
+<style>
+  * { box-sizing: border-box }
+  :root { color-scheme: dark; font: 16px/1.5 "Segoe UI",sans-serif; background: #101619; color: #e6ede8 }
+  body { margin: 0 }
+  main { max-width: 990px; margin: auto; padding: clamp(24px,5vw,64px) 20px }
+  h1,h2,p { margin: 0 }
+  h1 { font-size: clamp(30px,6vw,52px); line-height: 1.1; letter-spacing: -.04em }
+  header p, aside, figcaption small { color: #aebfbd }
+  header p { margin: 12px 0 24px }
+  nav { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 22px; border-bottom: 1px solid #364449 }
+  button { font: inherit; cursor: pointer; color: inherit; background: #1e282c; border: 1px solid #37464b; border-radius: 7px; padding: 7px 14px }
+  button[aria-current=true] { background: #b2e5d4; color: #11251f; border-color: #b2e5d4 }
+  button:focus-visible { outline: 3px solid #f4bb77; outline-offset: 2px }
+  .screens { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 22px; margin-top: 24px }
+  figure { margin: 0; min-width: 0 }
+  figcaption { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 9px }
+  h2 { font-size: 19px; font-weight: 600 }
+  .screen { position: relative; width: 100%; aspect-ratio: 4 / 3; border-radius: 5px; box-shadow: 0 0 0 1px #465053; background-repeat: no-repeat; background-color: #192124; touch-action: pan-y; user-select: none }
+  #day { background-image: url(day.png) }
+  #night { background-image: url(night.png) }
+  .hit { position: absolute; padding: 0; border: 0; background: transparent; border-radius: 4px }
+  .hit:active { background: #bdeed629 }
+  .hit:focus-visible { outline-offset: -3px }
+  .actions { margin: 20px 0 0; display:flex; align-items:center; gap:12px; flex-wrap:wrap }
+  output { font-weight: 600 }
+  aside { margin-top: 16px; max-width: 80ch; font-size: 14px }
+  @media(max-width:660px) { .screens { grid-template-columns: 1fr; gap: 17px } main { max-width:460px } }
+</style>
+<main>
+  <header><h1>DeskBuddy</h1><p>Thử tông kem và tím than trên cùng một màn hình DeskBuddy.</p></header>
+  <nav aria-label="Màn hình chính"></nav>
+  <div class="screens">
+    <figure><figcaption><h2>Buổi sáng</h2><small>10:24</small></figcaption><div id="day" class="screen" role="group" aria-label="Màn hình ban ngày"></div></figure>
+    <figure><figcaption><h2>Buổi tối</h2><small>22:24</small></figcaption><div id="night" class="screen" role="group" aria-label="Màn hình ban đêm"></div></figure>
+  </div>
+  <div class="actions"><output aria-live="polite"></output><button id="reset">Về trạng thái đầu</button><button id="reminder">Xem nhắc uống nước</button><label><input type="checkbox" id="listen"> Nghe tiếng chạm mẫu</label></div>
+  <aside>Hai đồng hồ mẫu lần lượt chỉ 10:24 và 22:24. Vào Settings → Display & sound rồi bấm nút chế độ để chuyển lần lượt Theme Auto → Day Mode → Night Mode. Trở về Home để xem biểu tượng thời tiết theo giờ. Chọn Forecast → 7 days để so sánh cả bộ icon. Các màn hình được render trực tiếp từ LVGL ở 320 × 240. </aside>
+</main>
+<script>
+const frames = 'home devices printer work timer settings conditions purifier hourly daily details job status bulb presets bulb-timer plug reminders medicine minutes alarms stopwatch display wifi update running paused extra-cup bedroom-off confirm-pause water menu-0 menu-1 menu-2 menu-3 menu-4 menu-5 display-manual home-opposite daily-opposite'.split(' ');
+const pages = frames.slice(0,6), titles = ['Home','Devices','3D Printer','Work','Timer','Settings'];
+const labels = {conditions:'Conditions',purifier:'Purifier',hourly:'24 hours',daily:'7 days',details:'Metrics',job:'Job',status:'Status',bulb:'Bedroom options',presets:'Bulb presets','bulb-timer':'Bulb off timer',plug:'Printer plug',reminders:'Work reminders',medicine:'Medicine',minutes:'Add time',alarms:'Alarms',stopwatch:'Stopwatch',display:'Display & sound',wifi:'Wi-Fi',update:'Firmware update',running:'Timer · đang chạy',paused:'Timer · tạm dừng','extra-cup':'Work · đã thêm nước','bedroom-off':'Bedroom · đã tắt','confirm-pause':'3D Printer · chờ xác nhận',water:'Nhắc uống nước'};
+const screens = [...document.querySelectorAll('.screen')];
+const tapAudio = new Audio('tap.wav');
+const nav = document.querySelector('nav');
+const columns = 4, rows = Math.ceil(frames.length / columns);
+let page = 0, frame, previous, bulbReturn, timerState, timerTab, bedroomOn, cupAdded, swipeStart, suppressClick = false;
+const themeChoice = {};
+function paletteFor(screen) {
+  return themeChoice[screen.id] === 'auto' ? screen.id : themeChoice[screen.id];
+}
+function resetData() {
+  themeChoice.day = themeChoice.night = 'auto';
+  timerState = timerTab = 'timer'; bedroomOn = true; cupAdded = false; bulbReturn = 'bulb';
+}
+function mainFrame() {
+  if (page === 1 && !bedroomOn) return 'bedroom-off';
+  if (page === 3 && cupAdded) return 'extra-cup';
+  if (page === 4) return timerTab === 'timer' ? timerState : timerTab;
+  return pages[page];
+}
+function selectPage(index) { page = (index + pages.length) % pages.length; show(mainFrame()); }
+function addHit(screen, label, x, y, w, h, action) {
+  const hit = document.createElement('button');
+  hit.className = 'hit'; hit.setAttribute('aria-label',label); hit.title = label;
+  Object.assign(hit.style,{left:x/320*100+'%',top:y/240*100+'%',width:w/320*100+'%',height:h/240*100+'%'});
+  hit.onclick = e => {
+    if (suppressClick && e.detail) return;
+    if (document.querySelector('#listen').checked) {
+      tapAudio.currentTime = 0;
+      tapAudio.play().catch(()=>{});
+    }
+    action();
+  };
+  screen.append(hit);
+}
+function touchTargets(screen) {
+  const hit = (...args) => addHit(screen,...args);
+  const route = (name,x,y,w,h) => hit(labels[name] || name,x,y,w,h,()=>show(name));
+  const menu = frame.startsWith('menu-');
+  const primary = frame === mainFrame() || frame === 'confirm-pause';
+  if (frame === 'water') {
+    hit('Log water',20,154,136,52,()=>{cupAdded=true;show(mainFrame());});
+    hit('Snooze 10m',164,154,136,52,()=>show(mainFrame())); return;
+  }
+  hit(menu || !primary ? 'Back' : 'Menu',232,8,80,44,()=>{
+    if (menu) show(previous);
+    else if (primary) { previous = frame === 'confirm-pause' ? 'printer' : frame; show('menu-'+page); }
+    else if (frame === 'bulb-timer') show(bulbReturn);
+    else show(mainFrame());
+  });
+  if (menu) { pages.forEach((_,i)=>hit(titles[i],8+i%2*156,60+Math.floor(i/2)*60,148,52,()=>selectPage(i))); return; }
+  if (page === 0 && primary) { route('conditions',8,184,148,48); route('hourly',164,184,148,48); }
+  if (['conditions','purifier','hourly','daily'].includes(frame)) {
+    const tabs = ['conditions','purifier'].includes(frame) ? ['conditions','purifier'] : ['hourly','daily'];
+    tabs.forEach((name,i)=>route(name,8+156*i,60,148,44));
+  }
+  if (page === 1 && primary) {
+    hit('Bedroom',8,60,148,52,()=>{bedroomOn=!bedroomOn;show(mainFrame());});
+    route('bulb',8,184,148,48);route('plug',164,184,148,48);
+  }
+  if (['bulb','presets'].includes(frame)) {
+    route(frame==='bulb'?'presets':'bulb',8,184,96,48);
+    hit('Off timer',112,184,96,48,()=>{bulbReturn=frame;show('bulb-timer');});
+  }
+  if (page===2 && primary) {
+    route('details',8,184,148,48);
+    if (frame==='printer') route('confirm-pause',164,184,148,48);
+  }
+  if (['details','job','status'].includes(frame)) ['details','job','status'].forEach((name,i)=>route(name,8+104*i,60,96,44));
+  if (page===3 && primary) {
+    if (!cupAdded) hit('+1 cup',216,134,96,44,()=>{cupAdded=true;show(mainFrame());});
+    route('reminders',8,184,148,48);route('medicine',164,184,148,48);
+  }
+  if (page===4 && primary) {
+    ['timer','stopwatch','alarms'].forEach((tab,i)=>hit(i===0?'Timer':labels[tab],8+104*i,60,96,44,()=>{timerTab=tab;show(mainFrame());}));
+    if (timerTab==='timer') {
+      hit(frame==='running'?'Pause':frame==='paused'?'Resume':'Start',214,184,98,48,()=>{
+        timerState=frame==='running'?'paused':'running';show(mainFrame());
+      });
+      route('minutes',8,184,94,48);
+    }
+  }
+  if (page===5 && primary) {
+    route('display',8,60,304,52); route('wifi',8,120,304,52); route('update',8,180,304,52);
+  }
+  if (frame==='display') {
+    const caption = {auto:'Theme Auto', day:'Day Mode', night:'Night Mode'};
+    hit(caption[themeChoice[screen.id]],8,130,148,44,()=>{
+      const next = {auto:'day',day:'night',night:'auto'};
+      themeChoice[screen.id] = next[themeChoice[screen.id]];
+      show('display');
+    });
+  }
+}
+function show(name) {
+  frame = name;
+  for (const screen of screens) {
+    const palette = paletteFor(screen);
+    let image = name;
+    if (name === 'display' && themeChoice[screen.id] !== 'auto') image = 'display-manual';
+    if (palette !== screen.id && ['home','daily'].includes(name)) image = name + '-opposite';
+    const index = frames.indexOf(image);
+    const position = (index%columns)/(columns-1)*100+'% '+Math.floor(index/columns)/(rows-1)*100+'%';
+    screen.style.backgroundImage = 'url('+palette+'.png)';
+    screen.style.backgroundSize = columns*100+'% '+rows*100+'%'; screen.style.backgroundPosition = position;
+    screen.replaceChildren(); touchTargets(screen);
+  }
+  [...nav.children].forEach((item,i)=>item.setAttribute('aria-current',String(i===page)));
+  document.querySelector('output').textContent = name.startsWith('menu-') ? 'Menu' : labels[name] || titles[pages.indexOf(name)];
+}
+titles.forEach((title,i)=>{
+  const button=document.createElement('button'); button.textContent=title; button.onclick=()=>selectPage(i); nav.append(button);
+});
+for (const screen of screens) {
+  screen.addEventListener('pointerdown',e=>{suppressClick=false;swipeStart={id:e.pointerId,x:e.clientX,y:e.clientY};});
+  screen.addEventListener('pointercancel',()=>swipeStart=null);
+  screen.addEventListener('pointerup',e=>{
+    if (!swipeStart || swipeStart.id!==e.pointerId) return;
+    const dx=e.clientX-swipeStart.x,dy=e.clientY-swipeStart.y;
+    swipeStart=null;
+    if (Math.abs(dx)<42*screen.clientWidth/320 || Math.abs(dx)<Math.abs(dy)*1.5) return;
+    suppressClick=true;
+    if (frame===mainFrame()) selectPage(page+(dx<0?1:-1));
+  });
+}
+document.querySelector('#reset').onclick=()=>{resetData();selectPage(page);};
+document.querySelector('#reminder').onclick=()=>{page=3;show('water');};
+resetData(); selectPage(0);
+</script>
+</html>

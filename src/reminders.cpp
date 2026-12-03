@@ -91,6 +91,11 @@ int medicationTick(bool overlayBusy) {
     upgradeDay(dose.firedYday, calendar);
     if (dose.firedYday > today) continue;
     if (dose.firedYday != today) {
+      if (dose.nextMinute >= 0) {
+        dose.hour = dose.nextMinute / 60;
+        dose.minute = dose.nextMinute % 60;
+        dose.nextMinute = -1;
+      }
       dose.taken = false;
       dose.snoozeUntil = 0;
     }
@@ -116,6 +121,12 @@ int medicationTick(bool overlayBusy) {
 }
 
 }  // namespace
+
+bool printerQuietHours(time_t now) {
+  struct tm calendar{};
+  return now < ClockValidSince || !localtime_r(&now, &calendar) ||
+         calendar.tm_hour >= 22 || calendar.tm_hour < 6;
+}
 
 void TimerMgr::tick(unsigned long nowMs) {
   if (!cdRunning) return;
@@ -257,15 +268,25 @@ void workMedSnooze(int slot) {
 
 void workSetMedCount(int count) { g_work.medCount = constrain(count, 1, WORK_MED_MAX); }
 
-void workBumpMedTime(int slot) {
-  if (slot < 0 || slot >= WORK_MED_MAX) return;
-
+void workSetMedTime(int slot, int minuteOfDay) {
+  if (slot < 0 || slot >= WORK_MED_MAX || minuteOfDay < 0 || minuteOfDay >= 1440) return;
   auto& dose = g_work.meds[slot];
-  const int minute = (dose.hour * 60 + dose.minute + 10) % (24 * 60);
-  dose.hour = minute / 60;
-  dose.minute = minute % 60;
-  dose.taken = false;
-  dose.firedYday = -1;
-  dose.dismissedDay = -1;
+  const int current = dose.hour * 60 + dose.minute;
+  if (minuteOfDay == current) {
+    dose.nextMinute = -1;
+    return;
+  }
+  struct tm calendar{};
+  time_t now;
+  const bool acknowledged = dose.taken || (dose.firedYday >= 0 && dose.dismissedDay == dose.firedYday);
+  if (acknowledged && (!readClock(calendar, now) || dose.firedYday >= dayKey(calendar))) {
+    dose.nextMinute = minuteOfDay;
+    return;
+  }
+  dose.nextMinute = -1;
+  dose.hour = minuteOfDay / 60;
+  dose.minute = minuteOfDay % 60;
   dose.snoozeUntil = 0;
+  // Completed and dismissed doses retain their calendar-day acknowledgement.
+  if (!dose.taken && dose.dismissedDay != dose.firedYday) dose.firedYday = -1;
 }

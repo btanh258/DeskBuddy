@@ -14,9 +14,12 @@ from tempfile import TemporaryDirectory
 
 
 MAGIC = b"DBOTA001"
+TRAILER_MAGIC = b"DBOTA002"
 CYD_BOARD = 1
 MANIFEST = struct.Struct(">8sIIIII32s")
 SIGNATURE_SIZE = struct.Struct(">H")
+MAX_SIGNATURE = 72
+TRAILER_SIZE = MANIFEST.size + SIGNATURE_SIZE.size + MAX_SIGNATURE
 MAX_IMAGE_SIZE = 0x1E0000
 CYD_IMAGE_MARKER = b"DeskBuddy-board:JC2432W328C-ST7789:"
 FIRMWARE_VERSION = Path(__file__).resolve().parents[1] / "include" / "version.h"
@@ -66,32 +69,67 @@ def validate_image(image, version):
         raise ValueError("The image was not built for the CYD ST7789 and requested version.")
 
 
-def package(image_path, private_key, version, output):
-    public_key(private_key)
-    image = image_path.read_bytes()
-    target_version = version_parts(version)
+def image_has_trailer(blob):
+    return (len(blob) >= TRAILER_SIZE and
+            blob[-TRAILER_SIZE:-TRAILER_SIZE + len(TRAILER_MAGIC)] == TRAILER_MAGIC)
+
+
+def signed_manifest(image, private_key, target_version, magic):
     validate_image(image, target_version)
-    manifest = MANIFEST.pack(MAGIC, CYD_BOARD, *target_version, len(image), hashlib.sha256(image).digest())
+    manifest = MANIFEST.pack(magic, CYD_BOARD, *target_version, len(image), hashlib.sha256(image).digest())
     signature = openssl("dgst", "-sha256", "-sign", str(private_key), data=manifest)
-    if not 8 <= len(signature) <= 72:
+    if not 8 <= len(signature) <= MAX_SIGNATURE:
         raise ValueError("Unexpected ECDSA signature length.")
-    output.write_bytes(manifest + SIGNATURE_SIZE.pack(len(signature)) + signature + image)
+    return manifest + SIGNATURE_SIZE.pack(len(signature)) + signature
+
+
+def package(image_path, private_key, version, output):
+    public = public_key(private_key)
+    image = image_path.read_bytes()
+    if image_has_trailer(image):
+        verify(image_path, public, version)
+        image = image[:-TRAILER_SIZE]
+    output.write_bytes(signed_manifest(image, private_key, version_parts(version), MAGIC) + image)
+
+
+def package_universal(image_path, private_key, version, output):
+    public = public_key(private_key)
+    image = image_path.read_bytes()
+    if image_has_trailer(image):
+        verify(image_path, public, version)
+        if public not in image[:-TRAILER_SIZE]:
+            raise ValueError("Firmware does not embed the signing key's public half.")
+        if image_path != output:
+            output.write_bytes(image)
+        return
+    if len(image) + TRAILER_SIZE > MAX_IMAGE_SIZE:
+        raise ValueError("Signed firmware does not fit in the CYD OTA slot.")
+    if public not in image:
+        raise ValueError("Firmware does not embed the signing key's public half.")
+    trailer = signed_manifest(image, private_key, version_parts(version), TRAILER_MAGIC)
+    output.write_bytes(image + trailer.ljust(TRAILER_SIZE, b"\0"))
 
 
 def verify(package_path, public_pem, version):
     public = check_p256(public_pem)
-    with package_path.open("rb") as source:
-        manifest = source.read(MANIFEST.size)
-        encoded_size = source.read(SIGNATURE_SIZE.size)
-        if len(manifest) != MANIFEST.size or len(encoded_size) != SIGNATURE_SIZE.size:
-            raise ValueError("Incomplete signed package.")
-        magic, board, major, minor, patch, size, digest = MANIFEST.unpack(manifest)
-        (signature_size,) = SIGNATURE_SIZE.unpack(encoded_size)
-        if (magic != MAGIC or board != CYD_BOARD or not 8 <= signature_size <= 72
-                or not 24 < size <= MAX_IMAGE_SIZE or (major, minor, patch) != version_parts(version)):
-            raise ValueError("Signed package metadata does not match the requested CYD version.")
-        signature = source.read(signature_size)
-        image = source.read(size + 1)
+    blob = package_path.read_bytes()
+    if len(blob) < MANIFEST.size + SIGNATURE_SIZE.size:
+        raise ValueError("Incomplete signed package.")
+    universal = image_has_trailer(blob)
+    envelope = blob[-TRAILER_SIZE:] if universal else blob
+    manifest = envelope[:MANIFEST.size]
+    (signature_size,) = SIGNATURE_SIZE.unpack_from(envelope, MANIFEST.size)
+    magic, board, major, minor, patch, size, digest = MANIFEST.unpack(manifest)
+    if (magic != (TRAILER_MAGIC if universal else MAGIC) or board != CYD_BOARD
+            or not 8 <= signature_size <= MAX_SIGNATURE
+            or not 24 < size <= MAX_IMAGE_SIZE or (major, minor, patch) != version_parts(version)):
+        raise ValueError("Signed package metadata does not match the requested CYD version.")
+    signature_start = MANIFEST.size + SIGNATURE_SIZE.size
+    signature_end = signature_start + signature_size
+    signature = envelope[signature_start:signature_end]
+    if universal and (len(blob) > MAX_IMAGE_SIZE or any(envelope[signature_end:])):
+        raise ValueError("Invalid signed firmware trailer.")
+    image = blob[:-TRAILER_SIZE] if universal else blob[signature_end:]
     if len(signature) != signature_size or len(image) != size or hashlib.sha256(image).digest() != digest:
         raise ValueError("Signed package image length or SHA-256 does not match.")
     validate_image(image, (major, minor, patch))
@@ -114,6 +152,7 @@ def main():
     signer.add_argument("private_key", type=Path)
     signer.add_argument("output", type=Path)
     signer.add_argument("--version")
+    signer.add_argument("--universal", action="store_true", help="keep the image flashable over USB")
     verifier = commands.add_parser("verify", help="verify the image, signature and target version")
     verifier.add_argument("package", type=Path)
     verifier.add_argument("public_key", type=Path)
@@ -129,7 +168,8 @@ def main():
                 if not match:
                     raise ValueError("Firmware version is missing from include/version.h.")
                 version = match[1]
-            package(args.image, args.private_key, version, args.output)
+            sign = package_universal if args.universal else package
+            sign(args.image, args.private_key, version, args.output)
         else:
             verify(args.package, args.public_key.read_bytes(), args.version)
             print("CYD package signature, version and image verified.")

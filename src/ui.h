@@ -16,20 +16,29 @@ void uiBegin();                 // initialize the display and build Home
 void uiCancelSwipe();
 bool uiTrackSwipe(lv_indev_t* input, lv_indev_data_t& sample);
 void uiTick();                  // lv_timer_handler + touch, call in loop()
+enum class DisplayActivity { Visible, Dark, ExtendedDark };
+DisplayActivity uiDisplayActivity(uint32_t now);
 void uiUpdateClock();           // every second
 void uiUpdateWeather(const WeatherData &w);
 void uiUpdatePurifier(const PurifierData& data);
 void uiPurifierPowerDone();
+void uiTuyaDone(uint8_t mask);
 void uiUpdatePrinter(const PrinterData &p, const PlugState &plug);
 void uiUpdateLights(const BulbState &b, const SwitchState sw[2], const PlugState &plug);
 void uiUpdateTimer();
 void uiUpdateWork();              // every second: session, water, meds
+constexpr int PrinterErrorReminder = 7;
 constexpr int PrintCompleteReminder = 8;
 constexpr int MissedMedicineReminder = 9;
-bool uiShowReminder(int kind, int slot, const char* title, const char* msg);  // true if the dialog was shown
+constexpr int IdlePowerReminder = 10;
+bool uiShowReminder(int kind, int slot, const char* title, const char* msg, bool audible = true);
 // kind: 1 water, 2 move, 4 medication (3 eye is a toast and chime, no overlay)
 bool uiReminderShowing();        // true while a reminder overlay is up
 bool uiModalBusy();              // reminder or time editor is up
+bool uiQuietPrinterReminderShowing();
+void uiMutePrinterReminder();
+bool uiIdlePowerReminderShowing();
+void uiSyncIdlePowerPrompt(uint32_t prompt, bool screenVisible);
 void uiSetWifi(const char* ssid, const char* ip, const char* setupPassword);
 void uiSetUpdateAvailable(bool available);
 void uiSetWifiStatus(const char* message);

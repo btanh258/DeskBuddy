@@ -5,12 +5,12 @@ Build cấu hình có đo đạc bằng `pio run -e desk-buddy-cyd-profile`. Khi
 | Log | Ý nghĩa |
 | --- | --- |
 | `ui_tick` | Thời gian xử lý một vòng LVGL, gồm dữ liệu gửi ra panel |
-| `ui_event_to_flush` | Từ khi LVGL phát sự kiện thao tác đến khi hoàn tất lần gửi pixel đầu tiên trong vòng 500 ms |
+| `ui_event_to_flush` | Từ khi LVGL phát sự kiện thao tác đến khi hoàn tất lần gửi pixel đầu tiên, kể cả mẫu vượt 500 ms |
 | `command_wait` | Từ khi xếp lệnh đến lúc tác vụ LAN nhận lệnh |
 | `command_run` | Thời gian xử lý lệnh, gồm lần xác minh máy in nếu có |
 | `heap_min`, `heap_largest`, `*_stack_free` | Heap nhỏ nhất, khối cấp phát liên tục lớn nhất còn trống và dung lượng stack thấp nhất còn dư |
 
-`p95_upper_us` là cận trên theo nhóm mẫu trong 10 giây, tính bằng micro giây. `ui_event_to_flush` ghi các thao tác có lần gửi pixel trong cửa sổ 500 ms, nên chỉ diễn giải cùng số mẫu và số thao tác thực hiện. Thời gian này bắt đầu sau khi trình điều khiển đã đọc chạm. Tác vụ TLS in mức stack tối thiểu còn dư sau mỗi lượt tải thời tiết hoặc AQI.
+`p95_upper_us` là cận trên theo nhóm mẫu trong 10 giây, tính bằng micro giây. `ui_event_to_flush` tính từ sự kiện đầu tiên còn chờ. Log `flush_over_500ms` đếm mẫu vượt ngưỡng, `merged_inputs` đếm sự kiện bổ sung trước lần gửi đó và `pending_ms` cho biết thời gian chờ khi chưa có lần gửi tiếp theo. Thời gian này bắt đầu sau khi trình điều khiển đã đọc chạm. Tác vụ TLS in mức stack tối thiểu còn dư sau mỗi lượt tải thời tiết hoặc AQI.
 
 Đo trong ba tình huống. Giữ giao diện Printer hoặc Lights trên CYD, lặp lại thao tác vuốt và thao tác tương tác phù hợp, rồi so sánh độ trễ và heap giữa các lượt.
 
@@ -21,3 +21,5 @@ Build cấu hình có đo đạc bằng `pio run -e desk-buddy-cyd-profile`. Khi
 Khi đo trên máy in thật, ưu tiên kiểm tra trạng thái và tương tác UI. Dùng một lệnh in thử riêng để kiểm tra Cancel.
 
 Điều khiển LAN được ưu tiên trước thăm dò nền khi hàng đợi có lệnh. Yêu cầu LAN đã gửi tiếp tục chạy đến phản hồi hoặc timeout. HTTPS thời tiết và AQI chạy trong một tác vụ độc lập. Các lượt đọc lịch sử, metadata và đuôi G-code của máy in được lên lịch riêng.
+
+CI Build ghi dung lượng binary CYD và số byte còn lại trong slot OTA nhỏ nhất vào phần tổng kết. Khi có phiên bản cơ sở, CI build phiên bản đó với cùng khóa thử nghiệm để báo chênh lệch dung lượng.

@@ -1,0 +1,172 @@
+#include "local_preferences.h"
+#include "data.h"
+#include <Preferences.h>
+#include <cstring>
+#include <cstdio>
+
+void uiLoadAwakeSeconds(int seconds);
+int uiAwakeSeconds();
+
+namespace {
+struct SessionCheckpoint {
+  int32_t running, paused, sitting, water, move, eye, snoozeWater, snoozeMove, snoozeEye;
+};
+
+struct DoseCheckpoint {
+  int64_t snooze;
+  int32_t hour, minute, enabled, fired, dismissed, taken, nextMinute, reserved;
+};
+
+static_assert(sizeof(SessionCheckpoint) == 36 && sizeof(DoseCheckpoint) == 40);
+
+class LocalPreferences {
+ public:
+  void load() {
+    ready = state.begin("deskbuddy", false);
+    if (!ready) return;
+    uiLoadAwakeSeconds(state.getInt("display_awake", 0));
+    awakeSeconds = uiAwakeSeconds();
+    savedTheme = state.getInt("display_theme", 0);
+    displayTheme = savedTheme == static_cast<int>(ThemeMode::Day) ? ThemeMode::Day :
+                   savedTheme == static_cast<int>(ThemeMode::Night) ? ThemeMode::Night : ThemeMode::Auto;
+
+    for (int i = 0; i < 2; ++i) {
+      auto& alarm = g_timer.alarms[i];
+      alarm.hour = constrain(state.getInt(key("al", i, "h"), i == 0 ? 7 : 22), 0, 23);
+      alarm.minute = constrain(state.getInt(key("al", i, "m"), 0), 0, 59);
+      alarm.enabled = state.getBool(key("al", i, "en"), false);
+      alarm.firedDay = state.getInt(key("al", i, "day"), -1);
+      snprintf(alarm.label, sizeof(alarm.label), "Alarm %d", i + 1);
+      alarms[i] = alarm;
+    }
+
+    g_work.running = state.getBool("wk_run", false);
+    g_work.paused = g_work.running && state.getBool("wk_pause", false);
+    g_work.sitSec = max<int32_t>(0, state.getInt("wk_sit", 0));
+    g_work.sinceWater = max<int32_t>(0, state.getInt("wk_sw", 0));
+    g_work.sinceMove = max<int32_t>(0, state.getInt("wk_sm", 0));
+    g_work.sinceEye = max<int32_t>(0, state.getInt("wk_se", 0));
+    SessionCheckpoint checkpoint;
+    if (state.getBytesLength("work_v1") == sizeof(checkpoint) &&
+        state.getBytes("work_v1", &checkpoint, sizeof(checkpoint)) == sizeof(checkpoint)) {
+      g_work.running = checkpoint.running;
+      g_work.paused = checkpoint.running && checkpoint.paused;
+      g_work.sitSec = checkpoint.sitting;
+      g_work.sinceWater = checkpoint.water;
+      g_work.sinceMove = checkpoint.move;
+      g_work.sinceEye = checkpoint.eye;
+      g_work.snoozeWaterAt = checkpoint.snoozeWater;
+      g_work.snoozeMoveAt = checkpoint.snoozeMove;
+      g_work.snoozeEyeAt = checkpoint.snoozeEye;
+    }
+    savedSession = session();
+    g_work.waterGlasses = max<int32_t>(0, state.getInt("wk_wtr", 0));
+    g_work.waterYday = state.getInt("wk_wyd", -1);
+    g_work.medCount = constrain(state.getInt("dose_count", state.getInt("wk_medn", 2)), 1, WORK_MED_MAX);
+    // Only old firmware wrote these keys. New installs never inherit the
+    // previous implicit enabled defaults just because the water log was used.
+    bool legacyDoses = state.isKey("wk_medn") || state.isKey("wk_run") || state.isKey("wk_sit");
+    for (int i = 0; i < WORK_MED_MAX && !legacyDoses; ++i) {
+      for (const char* field : {"h", "m", "e", "f", "d", "t", "s"})
+        legacyDoses |= state.isKey(key("md", i, field));
+    }
+    for (int i = 0; i < WORK_MED_MAX; ++i) {
+      auto& dose = g_work.meds[i];
+      dose.hour = constrain(state.getInt(key("md", i, "h"), (8 + i * 6) % 24), 0, 23);
+      dose.minute = constrain(state.getInt(key("md", i, "m"), 0), 0, 59);
+      dose.enabled = state.getBool(key("md", i, "e"), legacyDoses && i < 2);
+      dose.firedYday = state.getInt(key("md", i, "f"), -1);
+      dose.dismissedDay = state.getInt(key("md", i, "d"), -1);
+      dose.taken = state.getBool(key("md", i, "t"), false);
+      dose.snoozeUntil = state.getLong64(key("md", i, "s"), 0);
+      DoseCheckpoint stored;
+      const char* name = key("dose", i, "v1");
+      if (state.getBytesLength(name) == sizeof(stored) &&
+          state.getBytes(name, &stored, sizeof(stored)) == sizeof(stored)) {
+        dose.hour = stored.hour;
+        dose.minute = stored.minute;
+        dose.enabled = stored.enabled;
+        dose.firedYday = stored.fired;
+        dose.dismissedDay = stored.dismissed;
+        dose.taken = stored.taken;
+        dose.nextMinute = stored.nextMinute;
+        dose.snoozeUntil = stored.snooze;
+      }
+    }
+    work = g_work;
+  }
+
+  void save(uint32_t now) {
+    if (!ready) return;
+    saveInt("display_theme", static_cast<int>(displayTheme), savedTheme);
+    saveInt("display_awake", uiAwakeSeconds(), awakeSeconds);
+    for (int i = 0; i < 2; ++i) {
+      const auto& alarm = g_timer.alarms[i];
+      auto& saved = alarms[i];
+      saveInt(key("al", i, "h"), alarm.hour, saved.hour);
+      saveInt(key("al", i, "m"), alarm.minute, saved.minute);
+      saveBool(key("al", i, "en"), alarm.enabled, saved.enabled);
+      saveInt(key("al", i, "day"), alarm.firedDay, saved.firedDay);
+    }
+
+    const auto current = session();
+    const bool sessionChanged = savedSession.running != current.running || savedSession.paused != current.paused;
+    if (sessionChanged || now - lastWorkSave >= 30000) {
+      lastWorkSave = now;
+      if (memcmp(&savedSession, &current, sizeof(current)) != 0 &&
+          state.putBytes("work_v1", &current, sizeof(current)) == sizeof(current)) savedSession = current;
+    }
+    saveInt("wk_wtr", g_work.waterGlasses, work.waterGlasses);
+    saveInt("wk_wyd", g_work.waterYday, work.waterYday);
+    saveInt("dose_count", g_work.medCount, work.medCount);
+    for (int i = 0; i < WORK_MED_MAX; ++i) {
+      const auto& dose = g_work.meds[i];
+      auto& saved = work.meds[i];
+      const auto currentDose = doseRecord(dose);
+      const auto previousDose = doseRecord(saved);
+      if (memcmp(&currentDose, &previousDose, sizeof(currentDose)) != 0 &&
+          state.putBytes(key("dose", i, "v1"), &currentDose, sizeof(currentDose)) == sizeof(currentDose))
+        saved = dose;
+    }
+  }
+
+ private:
+  Preferences state;
+  bool ready = false;
+  char keyBuffer[12];
+  int awakeSeconds = 0, savedTheme = 0;
+  TimerMgr::Alarm alarms[2];
+  WorkMgr work;
+  uint32_t lastWorkSave = 0;
+  SessionCheckpoint savedSession{};
+
+  static SessionCheckpoint session() {
+    return {g_work.running, g_work.paused, static_cast<int32_t>(g_work.sitSec),
+            static_cast<int32_t>(g_work.sinceWater), static_cast<int32_t>(g_work.sinceMove),
+            static_cast<int32_t>(g_work.sinceEye), static_cast<int32_t>(g_work.snoozeWaterAt),
+            static_cast<int32_t>(g_work.snoozeMoveAt), static_cast<int32_t>(g_work.snoozeEyeAt)};
+  }
+
+  static DoseCheckpoint doseRecord(const MedDose& dose) {
+    return {dose.snoozeUntil, dose.hour, dose.minute, dose.enabled, dose.firedYday, dose.dismissedDay, dose.taken, dose.nextMinute, 0};
+  }
+
+  const char* key(const char* prefix, int slot, const char* field) {
+    snprintf(keyBuffer, sizeof(keyBuffer), "%s%d%s", prefix, slot, field);
+    return keyBuffer;
+  }
+
+  void saveInt(const char* name, int value, int& saved) {
+    if (value != saved && state.putInt(name, value)) saved = value;
+  }
+
+  void saveBool(const char* name, bool value, bool& saved) {
+    if (value != saved && state.putBool(name, value)) saved = value;
+  }
+};
+
+LocalPreferences preferences;
+}  // namespace
+
+void loadUserState() { preferences.load(); }
+void persistUserState() { preferences.save(millis()); }
