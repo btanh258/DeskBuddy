@@ -10,7 +10,34 @@ NewsEdition newsEdition(const std::tm& local, UiLanguage language) {
           static_cast<uint8_t>(local.tm_mon + 1), static_cast<uint8_t>(local.tm_mday), language};
 }
 
+bool NewsReadHistory::contains(const NewsEdition& edition, uint32_t article) const {
+  if (!article || date != edition.dateKey()) return false;
+  for (const auto seen : articles)
+    if (seen == article) return true;
+  return false;
+}
+
+void NewsReadHistory::mark(const NewsEdition& edition, uint32_t article) {
+  if (!edition.year || !article || contains(edition, article)) return;
+  if (date != edition.dateKey()) {
+    *this = {};
+    date = edition.dateKey();
+  }
+  constexpr size_t capacity = sizeof(articles) / sizeof(articles[0]);
+  articles[next % capacity] = article;
+  next = (next + 1) % capacity;
+}
+
 namespace {
+
+uint32_t articleId(std::string_view url) {
+  uint32_t hash = 2166136261U;
+  for (const auto c : url) {
+    if (c == '?' || c == '#') break;
+    hash = (hash ^ static_cast<uint8_t>(c)) * 16777619U;
+  }
+  return hash ? hash : 1U;
+}
 
 std::string_view element(std::string_view xml, const char* open, const char* close) {
   const auto start = xml.find(open);
@@ -192,7 +219,7 @@ unsigned personNewsPriority(const char* headline, char (&person)[sizeof(DailyNew
 
 }  // namespace
 
-void considerNewsItem(std::string_view item, time_t now, DailyNews& best) {
+void considerNewsItem(std::string_view item, time_t now, DailyNews& best, const NewsReadHistory& history) {
   const auto published = rssPublicationTime(element(item, "<pubDate>", "</pubDate>"));
   std::tm local{};
   if (!published || published > now) return;
@@ -205,17 +232,25 @@ void considerNewsItem(std::string_view item, time_t now, DailyNews& best) {
   char headline[sizeof(best.headline)], url[sizeof(best.url)], person[sizeof(best.person)] = "";
   plainText(element(item, "<title>", "</title>"), headline);
   const auto priority = personNewsPriority(headline, person);
-  if (!priority || priority < best.priority ||
-      (priority == best.priority && published <= best.publishedAt)) return;
+  if (!priority) return;
   const auto address = element(item, "<link>", "</link>");
   if (address.size() >= sizeof(url) ||
       (address.substr(0, 22) != "https://vnexpress.net/" &&
        address.substr(0, 24) != "https://e.vnexpress.net/")) return;
   plainText(address, url);
+  const auto article = articleId(url);
+  const bool alreadyRead = history.contains(best.edition, article);
+  const bool bestAlreadyRead = history.contains(best.edition, best.article);
+  if (best.article) {
+    if (alreadyRead && !bestAlreadyRead) return;
+    if (alreadyRead == bestAlreadyRead &&
+        (priority < best.priority || (priority == best.priority && published <= best.publishedAt))) return;
+  }
   strcpy(best.headline, headline);
   strcpy(best.person, person);
   strcpy(best.url, url);
   plainText(element(item, "<description>", "</description>"), best.summary);
   best.publishedAt = published;
   best.priority = priority;
+  best.article = article;
 }

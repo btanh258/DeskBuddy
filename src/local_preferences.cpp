@@ -1,5 +1,6 @@
 #include "local_preferences.h"
 #include "data.h"
+#include "daily_news.h"
 #include "night_sleep.h"
 #include "ui_language.h"
 #include <Preferences.h>
@@ -8,6 +9,8 @@
 
 void uiLoadAwakeSeconds(int seconds);
 int uiAwakeSeconds();
+
+NewsReadHistory newsReadHistory;
 
 namespace {
 struct SessionCheckpoint {
@@ -38,6 +41,10 @@ class LocalPreferences {
     nightSleepSettings.startMinute = constrain(state.getInt("sleep_from", defaults.startMinute), 0, 1439);
     nightSleepSettings.endMinute = constrain(state.getInt("sleep_until", defaults.endMinute), 0, 1439);
     savedSleepSettings = nightSleepSettings;
+    newsReadHistory = savedNewsRead = {};
+    if (state.getBytesLength("news_read_v1") == sizeof(newsReadHistory) &&
+        state.getBytes("news_read_v1", &newsReadHistory, sizeof(newsReadHistory)) == sizeof(newsReadHistory))
+      savedNewsRead = newsReadHistory;
 
     for (int i = 0; i < 2; ++i) {
       auto& alarm = g_timer.alarms[i];
@@ -113,6 +120,10 @@ class LocalPreferences {
     saveBool("sleep_on", nightSleepSettings.enabled, savedSleepSettings.enabled);
     saveInt("sleep_from", nightSleepSettings.startMinute, savedSleepSettings.startMinute);
     saveInt("sleep_until", nightSleepSettings.endMinute, savedSleepSettings.endMinute);
+    static_assert(sizeof(NewsReadHistory) == 66 * sizeof(uint32_t));
+    if (memcmp(&savedNewsRead, &newsReadHistory, sizeof(newsReadHistory)) != 0 &&
+        state.putBytes("news_read_v1", &newsReadHistory, sizeof(newsReadHistory)) == sizeof(newsReadHistory))
+      savedNewsRead = newsReadHistory;
     for (int i = 0; i < 2; ++i) {
       const auto& alarm = g_timer.alarms[i];
       auto& saved = alarms[i];
@@ -150,6 +161,7 @@ class LocalPreferences {
   int awakeSeconds = 0, savedTheme = 0, savedLanguage = 0;
   TimerMgr::Alarm alarms[2];
   NightSleepSettings savedSleepSettings;
+  NewsReadHistory savedNewsRead;
   WorkMgr work;
   uint32_t lastWorkSave = 0;
   SessionCheckpoint savedSession{};

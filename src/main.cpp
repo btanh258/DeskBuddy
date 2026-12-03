@@ -81,6 +81,7 @@ enum Change : uint32_t {
   IdlePowerPromptChanged = 1 << 13,
   TuyaDoneBase = 1 << 14,  // Four consecutive bits, one per device.
   DailyNewsChanged = 1 << 18,
+  NewsRefreshDone = 1 << 19,
 };
 
 struct Snapshot {
@@ -95,6 +96,7 @@ struct Snapshot {
   char ip[16] = "--";
   char setupPassword[11] = "";
   bool updateAvailable = false;
+  const char* newsRefreshMessage = nullptr;
   char wifiMessage[80] = "";
   char updateMessage[80] = "";
   char toast[80] = "";
@@ -112,12 +114,15 @@ enum class InternetPoll : uint8_t { Weather, AirQuality, DailyNews };
 struct InternetRequest {
   InternetPoll kind;
   NewsEdition edition;
+  NewsReadHistory readHistory;
+  bool manual = false;
 };
 struct InternetResult {
   InternetPoll kind;
   bool success = false;
   WeatherData data;
   DailyNews news;
+  bool manual = false;
 };
 
 void internetLoop(void*) {
@@ -131,7 +136,8 @@ void internetLoop(void*) {
 #endif
     if (kind == InternetPoll::DailyNews) {
       result.news.edition = request.edition;
-      result.success = fetchDailyNews(result.news);
+      result.manual = request.manual;
+      result.success = fetchDailyNews(result.news, request.readHistory);
     } else {
       result.success = kind == InternetPoll::Weather ? fetchWeather(result.data) : fetchAirQuality(result.data);
     }
@@ -194,6 +200,7 @@ void paintNetwork(bool render, bool screenVisible, bool quietHours, bool keepAla
   if (render) {
     if (pendingPaint & WeatherChanged) uiUpdateWeather(view.weather);
     if (paintNews) uiUpdateDailyNews(latestNews);
+    if (pendingPaint & NewsRefreshDone) uiFinishNewsRefresh(view.newsRefreshMessage);
     if (pendingPaint & PurifierChanged) uiUpdatePurifier(view.purifier);
     if (pendingPaint & PurifierCommandDone) uiPurifierPowerDone();
     if (pendingPaint & (PrinterChanged | LightsChanged)) uiUpdatePrinter(g_printerCache, view.plug);
@@ -664,7 +671,7 @@ class NetworkService {
 #endif
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
       } else if (sleepRequested.load() && !portalActive() && !web.isOpen() &&
-                 !githubInstallPending && !internetBusy && !observedPrint && !network.printer.jobActive) {
+                 !githubInstallPending && !newsRefreshPending && !internetBusy && !observedPrint && !network.printer.jobActive) {
         // Finish network work before letting the UI task stop Wi-Fi and sleep.
         sleepGranted.store(true);
         while (sleepRequested.load()) delay(5);
@@ -683,7 +690,7 @@ class NetworkService {
           installGithubUpdate(asset);
         } else {
           web.process();
-          if (!uxQueueMessagesWaiting(commands) && !pollOne() &&
+          if (!(newsRefreshPending && pollDailyNews()) && !uxQueueMessagesWaiting(commands) && !pollOne() &&
               !uxQueueMessagesWaiting(commands) && !pollDailyNews()) servicePrinterExtras();
         }
       }
@@ -708,8 +715,9 @@ class NetworkService {
   unsigned purifierConfirmLeft = 0;
   bool purifierTargetOn = false;
   bool internetBusy = false, printerReadback = false;
-  NewsEdition lastNewsEdition, publishedNewsEdition;
+  NewsEdition lastNewsEdition;
   uint32_t nextNewsFetch = 0, nextDailyNewsCheck = 0;
+  bool newsRefreshPending = false;
   bool githubCheckPending = false, githubInstallPending = false;
   ReleaseAsset githubCandidate;
 
@@ -780,6 +788,10 @@ class NetworkService {
   void disconnect() {
     if (!online) return;
     online = false;
+    if (newsRefreshPending) {
+      newsRefreshPending = false;
+      finishNewsRefresh("Wi-Fi offline");
+    }
     githubCheckPending = githubInstallPending = printerReadback = false;
     githubCandidate = {};
     setUpdateAvailable(false);
@@ -998,21 +1010,36 @@ class NetworkService {
     return false;
   }
 
+  void finishNewsRefresh(const char* message) {
+    network.newsRefreshMessage = message;
+    publish(NewsRefreshDone);
+  }
+
   void collectInternet() {
     if (!internetBusy) return;
     InternetResult result;
     if (xQueueReceive(internetResults, &result, 0) != pdTRUE) return;
     internetBusy = false;
-    if (!online) return;
+    if (!online) {
+      if (result.manual) finishNewsRefresh("Wi-Fi offline");
+      return;
+    }
     if (result.kind == InternetPoll::DailyNews) {
       lastNewsEdition = result.news.edition;
       nextNewsFetch = millis() + (result.success ? DailyNewsInterval : 5 * 60 * Second);
-      if (result.success || !(publishedNewsEdition == lastNewsEdition)) {
-        publishedNewsEdition = lastNewsEdition;
-        xSemaphoreTake(snapshotLock, portMAX_DELAY);
+      xSemaphoreTake(snapshotLock, portMAX_DELAY);
+      const bool unread = result.news.article && !newsReadHistory.contains(lastNewsEdition, result.news.article);
+      const bool sameEdition = newsMailbox->edition == lastNewsEdition;
+      if (!sameEdition || (result.success && (unread || !newsMailbox->article))) {
         *newsMailbox = result.news;
         mailbox.changes |= DailyNewsChanged;
-        xSemaphoreGive(snapshotLock);
+      }
+      const bool hasNews = newsMailbox->article;
+      xSemaphoreGive(snapshotLock);
+      if (result.manual) {
+        const char* message = !result.success ? "Could not load news" :
+                              unread ? nullptr : hasNews ? "No unread news today" : "No matching news";
+        finishNewsRefresh(message);
       }
       return;
     }
@@ -1044,16 +1071,29 @@ class NetworkService {
   }
 
   bool pollDailyNews() {
-    if (!newsMailbox || pollingActivity != DisplayActivity::Visible || internetBusy) return false;
+    const bool manual = newsRefreshPending;
+    if (!newsMailbox || (!manual && pollingActivity != DisplayActivity::Visible) || internetBusy) return false;
     const uint32_t now = millis();
-    if (!due(now, nextDailyNewsCheck)) return false;
+    if (!manual && !due(now, nextDailyNewsCheck)) return false;
     nextDailyNewsCheck = now + Second;
     const time_t wall = time(nullptr);
     std::tm local{};
-    if (wall < ClockValidSince || !localtime_r(&wall, &local)) return false;
+    if (wall < ClockValidSince || !localtime_r(&wall, &local)) {
+      if (manual) {
+        newsRefreshPending = false;
+        finishNewsRefresh("Wait for network time to sync");
+      }
+      return false;
+    }
     const auto date = newsEdition(local, newsLanguage.load(std::memory_order_relaxed));
-    if (lastNewsEdition == date && !due(now, nextNewsFetch)) return false;
-    return requestInternet({InternetPoll::DailyNews, date});
+    if (!manual && lastNewsEdition == date && !due(now, nextNewsFetch)) return false;
+    InternetRequest request{InternetPoll::DailyNews, date, {}, manual};
+    xSemaphoreTake(snapshotLock, portMAX_DELAY);
+    request.readHistory = newsReadHistory;
+    xSemaphoreGive(snapshotLock);
+    if (!requestInternet(request)) return false;
+    newsRefreshPending = false;
+    return true;
   }
 
   template<typename State, typename Read>
@@ -1171,7 +1211,7 @@ class NetworkService {
 #endif
       if (index < 2) {
         const auto kind = index == 0 ? InternetPoll::Weather : InternetPoll::AirQuality;
-        if (!requestInternet({kind, {}})) continue;
+        if (!requestInternet({kind, {}, {}})) continue;
       } else if (index == 3) {
         pollLight(nextTuya);
         if (activity != DisplayActivity::ExtendedDark) nextTuya = (nextTuya + 1) % 4;
@@ -1235,6 +1275,12 @@ class NetworkService {
 
   void handleAction(const Command& command) {
     using Action = NetworkAction;
+    if (command.action == Action::RefreshDailyNews) {
+      if (!online || portalActive()) finishNewsRefresh("Wi-Fi offline");
+      else if (!newsMailbox || !internetRequests) finishNewsRefresh("Could not load news");
+      else newsRefreshPending = true;
+      return;
+    }
     if (command.action == Action::WifiSetup) {
       openPortal();
       return;
@@ -1407,7 +1453,7 @@ class NetworkService {
         }
         return;
       case Action::EnableWebUpdate: web.open(); return;
-      case Action::WifiSetup: case Action::WifiCancelSetup: return;
+      case Action::WifiSetup: case Action::WifiCancelSetup: case Action::RefreshDailyNews: return;
     }
     if (printer) {
       if (printerResponse == HTTP_CODE_UNAUTHORIZED || printerResponse == HTTP_CODE_FORBIDDEN)
@@ -1424,6 +1470,15 @@ void networkLoop(void*) {
   services.run();
 }
 }  // namespace
+
+void rememberDailyNewsRead(const DailyNews& news) {
+  if (!snapshotLock || !news.article) return;
+  xSemaphoreTake(snapshotLock, portMAX_DELAY);
+  const bool firstRead = !newsReadHistory.contains(news.edition, news.article);
+  if (firstRead) newsReadHistory.mark(news.edition, news.article);
+  xSemaphoreGive(snapshotLock);
+  if (firstRead) persistUserState();
+}
 
 bool networkRequest(NetworkAction action, int a, int b, int c) {
   if (action == NetworkAction::PrinterPause || action == NetworkAction::PrinterCancel ||

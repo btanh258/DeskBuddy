@@ -57,7 +57,7 @@ enum Control {
   Backlight, FlipDisplay, SoundToggle, WorkToggle, WorkPause, WaterPlus,
   MedCount, MedTime, MedToggle, ReminderDone, ReminderSnooze,
   TimeEditHour, TimeEditMinute, TimeEditDone, TimeEditCancel, AwakeMode, CycleTheme, SetLanguage,
-  SleepToggle, SleepTime, OpenView, OpenPage
+  SleepToggle, SleepTime, RefreshNews, OpenView, OpenPage
 };
 static_assert(OpenPage < 64 && PageCount <= 8);
 enum class PrintConfirm { None, Pause, Cancel };
@@ -81,6 +81,7 @@ constexpr const char* weekdays[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "S
 struct Fields {
   lv_obj_t *clock, *date, *temp, *weather, *weatherArt, *location, *air, *airPill, *forecastTitle;
   lv_obj_t *lunar, *newsPreview, *newsHeading, *newsBody, *newsCredit, *newsSource;
+  lv_obj_t* newsRefreshButton;
   lv_obj_t *weatherValue[4];
   struct ForecastColumn { lv_obj_t *heading, *top, *bottom; };
   ForecastColumn overviewHourly[overviewColumns];
@@ -125,6 +126,7 @@ uint32_t stopwatchPaintAt = 0;
 WeatherData weatherData;
 DailyNews dailyNews;
 NewsEdition shownNewsEdition;
+bool newsRefreshInProgress = false;
 PurifierData purifierData;
 PrinterData printerData;
 BulbState bulbData;
@@ -1026,6 +1028,7 @@ void paintDailyNews() {
     put(fields.newsBody, status);
     return;
   }
+  rememberDailyNewsRead(dailyNews);
   putRaw(fields.newsHeading, dailyNews.headline);
   putRaw(fields.newsBody, dailyNews.summary);
   std::tm local{};
@@ -1037,9 +1040,14 @@ void paintDailyNews() {
   putRaw(fields.newsSource, dailyNews.url);
 }
 
+void paintNewsRefreshButton() {
+  caption(fields.newsRefreshButton, newsRefreshInProgress ? "Refreshing..." : "Refresh");
+  enabled(fields.newsRefreshButton, !newsRefreshInProgress);
+}
+
 void buildDailyNews() {
   header("Today's news", true);
-  auto* reader = box(body, margin, contentTop, contentWidth, height - contentTop - margin, surface, cardRadius);
+  auto* reader = box(body, margin, contentTop, contentWidth, footerY - contentTop - margin, surface, cardRadius);
   lv_obj_add_flag(reader, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_scroll_dir(reader, LV_DIR_VER);
   lv_obj_set_scrollbar_mode(reader, LV_SCROLLBAR_MODE_AUTO);
@@ -1055,6 +1063,9 @@ void buildDailyNews() {
   fields.newsBody = wrappedLabel(reader, "", 0, 0, readerWidth);
   lv_obj_set_style_text_line_space(fields.newsBody, 3, 0);
   fields.newsSource = wrappedLabel(reader, "", 0, 0, readerWidth, &lv_font_montserrat_12, muted);
+  fields.newsRefreshButton = button(body, "Refresh", margin, footerY, contentWidth, actionHeight,
+                                   RefreshNews, 0, green);
+  paintNewsRefreshButton();
 }
 
 void buildHome() {
@@ -1859,6 +1870,15 @@ void interact(lv_event_t* event) {
       break;
     }
     case OpenPage: pendingPage = argument; break;
+    case RefreshNews:
+      if (newsRefreshInProgress) break;
+      if (!networkRequest(NetworkAction::RefreshDailyNews)) {
+        uiShowToast("Network busy. Try again.");
+        break;
+      }
+      newsRefreshInProgress = true;
+      paintNewsRefreshButton();
+      break;
     case ForecastMode: rain = !rain; uiUpdateWeather(weatherData); break;
     case CountdownPreset:
       undoSeconds = 0;
@@ -2410,8 +2430,17 @@ void uiUpdateClock() {
 }
 
 void uiUpdateDailyNews(const DailyNews& news) {
+  const bool newArticle = dailyNews.article != news.article || !(dailyNews.edition == news.edition);
   dailyNews = news;
   paintDailyNews();
+  if (newArticle && fields.newsBody)
+    lv_obj_scroll_to_y(lv_obj_get_parent(fields.newsBody), 0, LV_ANIM_OFF);
+}
+
+void uiFinishNewsRefresh(const char* message) {
+  newsRefreshInProgress = false;
+  paintNewsRefreshButton();
+  if (message && view == View::News) uiShowToast(message);
 }
 
 namespace {

@@ -9,7 +9,8 @@ namespace {
 
 class NewsFeedReader final : public Stream {
  public:
-  NewsFeedReader(time_t now, DailyNews& news) : now(now), news(news) {
+  NewsFeedReader(time_t now, DailyNews& news, const NewsReadHistory& history)
+      : now(now), news(news), history(history) {
     item.reserve(maxItemBytes);
   }
 
@@ -31,7 +32,7 @@ class NewsFeedReader final : public Stream {
       if (marker[matched]) continue;
       matched = 0;
       if (inItem && validItem && item.length() >= strlen(marker))
-        considerNewsItem({item.c_str(), item.length() - strlen(marker)}, now, news);
+        considerNewsItem({item.c_str(), item.length() - strlen(marker)}, now, news, history);
       item.remove(0);
       inItem = !inItem;
       validItem = true;
@@ -43,29 +44,32 @@ class NewsFeedReader final : public Stream {
   static constexpr size_t maxFeedBytes = 128 * 1024, maxItemBytes = 4096;
   time_t now;
   DailyNews& news;
+  const NewsReadHistory& history;
   String item;
   size_t received = 0, matched = 0;
   bool inItem = false, validItem = true;
 };
 
-bool readFeed(const char* url, time_t now, DailyNews& out) {
+bool readFeed(const char* url, time_t now, DailyNews& out, const NewsReadHistory& history) {
   WiFiClientSecure client;
   client.useBuiltinCACertBundle();
   client.setHandshakeTimeout(4);
   HTTPClient http;
-  http.useHTTP10(true);
+  // VnExpress requires HTTP/1.1 and can send RSS with chunked transfer encoding.
+  http.setReuse(false);
+  http.setAcceptEncoding("identity");
   http.setConnectTimeout(3500);
   http.setTimeout(3500);
   if (!http.begin(client, url)) return false;
   http.setUserAgent("DeskBuddy/" DESKBUDDY_VERSION " (https://github.com/btanh258/DeskBuddy)");
   if (http.GET() != HTTP_CODE_OK) return false;
-  NewsFeedReader reader(now, out);
+  NewsFeedReader reader(now, out, history);
   return http.writeToStream(&reader) > 0;
 }
 
 }  // namespace
 
-bool fetchDailyNews(DailyNews& out) {
+bool fetchDailyNews(DailyNews& out, const NewsReadHistory& history) {
   constexpr const char* feedsVi[] = {"https://vnexpress.net/rss/the-gioi.rss",
                                      "https://vnexpress.net/rss/kinh-doanh.rss",
                                      "https://vnexpress.net/rss/khoa-hoc-cong-nghe.rss"};
@@ -75,7 +79,7 @@ bool fetchDailyNews(DailyNews& out) {
   const auto& feeds = out.edition.language == UiLanguage::Vietnamese ? feedsVi : feedsEn;
   bool received = false;
   for (const char* url : feeds) {
-    if (readFeed(url, time(nullptr), out)) received = true;
+    if (readFeed(url, time(nullptr), out, history)) received = true;
   }
   return received;
 }

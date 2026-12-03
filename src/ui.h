@@ -20,7 +20,8 @@ enum class DisplayActivity { Visible, Dark, ExtendedDark };
 DisplayActivity uiDisplayActivity(uint32_t now);
 void uiUpdateClock();           // every second
 void uiUpdateWeather(const WeatherData &w);
-void uiUpdateDailyNews(const DailyNews& history);
+void uiUpdateDailyNews(const DailyNews& news);
+void uiFinishNewsRefresh(const char* message);
 void uiUpdatePurifier(const PurifierData& data);
 void uiPurifierPowerDone();
 void uiTuyaDone(uint8_t mask);
