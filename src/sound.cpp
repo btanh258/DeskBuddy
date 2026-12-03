@@ -1,42 +1,18 @@
 #include "data.h"
 #include "device_config.h"
+#include "sound_wave.h"
 #include <Preferences.h>
 #include <algorithm>
 #include <atomic>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <freertos/task.h>
+#ifndef DESKBUDDY_WOKWI
+#include <driver/dac_continuous.h>
+#endif
+
 namespace {
-
-struct Note {
-  uint16_t hz;
-  uint16_t ms;
-};
-
-struct Pattern {
-  const Note* notes;
-  uint8_t count;
-  uint8_t gain;
-  uint8_t priority;
-  bool printer = false;
-  uint16_t repeatGapMs = 0;
-};
-
-constexpr Note tap[] = {{740, 32}};
-constexpr Note routine[] = {{784, 100}, {0, 55}, {659, 180}};
-constexpr Note medicine[] = {
-    {659, 120}, {0, 65}, {880, 160}, {0, 280}, {659, 120}, {0, 65}, {880, 160}};
-constexpr Note printDone[] = {{523, 95}, {0, 35}, {659, 105}, {0, 35}, {784, 200}};
-constexpr Note alarm[] = {
-    {659, 120}, {0, 65}, {784, 120}, {0, 65}, {988, 160}, {0, 70}, {784, 145}};
-constexpr Note printError[] = {{880, 155}, {0, 95}, {622, 210}, {0, 180}, {622, 145}};
-
-constexpr Pattern tapCue{tap, sizeof(tap) / sizeof(Note), 27, 1};
-constexpr Pattern routineCue{routine, sizeof(routine) / sizeof(Note), 38, 2, false, 5000};
-constexpr Pattern medicineCue{medicine, sizeof(medicine) / sizeof(Note), 45, 4, false, 5000};
-constexpr Pattern printDoneCue{printDone, sizeof(printDone) / sizeof(Note), 44, 2, true};
-constexpr Pattern alarmCue{alarm, sizeof(alarm) / sizeof(Note), 45, 3, false, 2500};
-constexpr Pattern printErrorCue{printError, sizeof(printError) / sizeof(Note), 50, 3, true, 4000};
+using namespace desk_audio;
 
 struct Playback {
   const Pattern* pattern;
@@ -46,6 +22,7 @@ struct Playback {
 QueueHandle_t commands = nullptr;
 std::atomic<uint32_t> finished{0};
 uint8_t speakerPin;
+bool pwmReady = false;
 std::atomic<unsigned> volumeStep{1};
 const Pattern* active = nullptr;
 const Pattern* pending = nullptr;
@@ -57,8 +34,124 @@ bool commandWaiting(TickType_t wait) {
   return xQueuePeek(commands, &next, wait) == pdTRUE;
 }
 
+bool beginPwm() {
+  pwmReady = ledcAttach(speakerPin, 2000, 10);
+  if (pwmReady) ledcWrite(speakerPin, 0);
+  return pwmReady;
+}
+
+#ifndef DESKBUDDY_WOKWI
+constexpr size_t dacSamplesPerBuffer = 128;
+constexpr int dacWriteTimeoutMs = 40;
+constexpr uint8_t pcmMidpoint = 128;
+dac_continuous_handle_t dac = nullptr;
+
+void endDac() {
+  dac_continuous_disable(dac);
+  dac_continuous_del_channels(dac);
+  dac = nullptr;
+}
+
+bool beginDac() {
+  if (speakerPin != 25 && speakerPin != 26) return false;
+  dac_continuous_config_t config{};
+  config.chan_mask = speakerPin == 26 ? DAC_CHANNEL_MASK_CH1 : DAC_CHANNEL_MASK_CH0;
+  config.desc_num = 6;
+  config.buf_size = dacSamplesPerBuffer * sizeof(uint16_t);
+  config.freq_hz = SampleRate;
+  config.clk_src = DAC_DIGI_CLK_SRC_DEFAULT;
+  config.chan_mode = DAC_CHANNEL_MODE_SIMUL;
+  if (dac_continuous_new_channels(&config, &dac) != ESP_OK) return false;
+  if (dac_continuous_enable(dac) != ESP_OK) {
+    dac_continuous_del_channels(dac);
+    dac = nullptr;
+    return false;
+  }
+  uint8_t bias[2 * dacSamplesPerBuffer];
+  for (size_t i = 0; i < sizeof(bias); ++i) bias[i] = (i + 1) / 2;
+  size_t written = 0;
+  if (dac_continuous_write(dac, bias, sizeof(bias), &written, dacWriteTimeoutMs) == ESP_OK &&
+      written == sizeof(bias)) return true;
+  endDac();
+  return false;
+}
+
+enum class DacPlayback { Played, Interrupted, Failed };
+
+DacPlayback writeDacSamples(uint8_t* data, size_t count) {
+  unsigned stalled = 0;
+  while (count) {
+    if (commandWaiting(0)) return DacPlayback::Interrupted;
+    size_t written = 0;
+    const auto err = dac_continuous_write(dac, data, count, &written, dacWriteTimeoutMs);
+    if (err != ESP_OK && err != ESP_ERR_TIMEOUT) return DacPlayback::Failed;
+    if (written) stalled = 0;
+    else if (++stalled == 2) return DacPlayback::Failed;
+    data += written;
+    count -= written;
+  }
+  return DacPlayback::Played;
+}
+
+DacPlayback playDac(const Pattern& pattern) {
+  const uint32_t start = millis();
+  uint32_t duration = 0;
+  uint8_t samples[4 * dacSamplesPerBuffer];
+  size_t used = 0;
+  for (unsigned i = 0; i < pattern.count; ++i) {
+    const Note note = pattern.notes[i];
+    duration += note.ms;
+    const unsigned step = volumeStep.load();
+    const unsigned gain = step ? pattern.gain + (127 - pattern.gain) * (step - 1) / 3 : 0;
+    Voice voice(note, gain);
+    for (uint32_t pos = 0; pos < voice.samples;) {
+      const size_t count = std::min<size_t>(sizeof(samples) - used, voice.samples - pos);
+      for (size_t j = 0; j < count; ++j) samples[used + j] = voice.next();
+      used += count;
+      pos += count;
+      if (used == sizeof(samples)) {
+        const auto result = writeDacSamples(samples, used);
+        if (result != DacPlayback::Played) return result;
+        used = 0;
+      }
+    }
+  }
+  if (used) {
+    const size_t padded = ((used + dacSamplesPerBuffer - 1) / dacSamplesPerBuffer) * dacSamplesPerBuffer;
+    std::fill(samples + used, samples + padded, pcmMidpoint);
+    const auto result = writeDacSamples(samples, padded);
+    if (result != DacPlayback::Played) return result;
+  }
+  const uint32_t elapsed = millis() - start;
+  if (elapsed < duration && commandWaiting(pdMS_TO_TICKS(duration - elapsed))) return DacPlayback::Interrupted;
+  return DacPlayback::Played;
+}
+
+bool switchToPwm() {
+  endDac();
+  const bool ready = beginPwm();
+  Serial.println(ready ? "DAC audio stopped; using PWM." : "DAC audio stopped; PWM also failed.");
+  return ready;
+}
+#endif
+
 bool playPattern(const Pattern& pattern) {
   if (commandWaiting(0)) return false;
+#ifndef DESKBUDDY_WOKWI
+  if (dac) {
+    const auto result = playDac(pattern);
+    if (result == DacPlayback::Played) return true;
+    if (result == DacPlayback::Interrupted) {
+      uint8_t silence[dacSamplesPerBuffer];
+      std::fill_n(silence, sizeof(silence), pcmMidpoint);
+      if (dac_continuous_write(dac, silence, sizeof(silence), nullptr, dacWriteTimeoutMs) != ESP_OK)
+        switchToPwm();
+      return false;
+    }
+    if (!switchToPwm() || commandWaiting(0)) return false;
+  }
+#endif
+  if (!pwmReady) return false;
   for (unsigned i = 0; i < pattern.count; ++i) {
     const auto& note = pattern.notes[i];
     ledcWriteTone(speakerPin, note.hz);
@@ -133,18 +226,29 @@ bool soundBegin() {
   speakerPin = deviceConfig().speakerPin;
   commands = xQueueCreate(1, sizeof(Playback));
   if (!commands) return false;
-  if (!ledcAttach(speakerPin, 2000, 10)) {
+  bool useDac = false;
+#ifndef DESKBUDDY_WOKWI
+  useDac = beginDac();
+#endif
+  if (!useDac && !beginPwm()) {
     vQueueDelete(commands);
     commands = nullptr;
     return false;
   }
-  ledcWrite(speakerPin, 0);
-  if (xTaskCreate(audioTask, "desk-audio", 3072, nullptr, 2, nullptr) != pdPASS) {
-    ledcDetach(speakerPin);
+  // The DAC interrupt must be freed on the core that allocated it when falling back to PWM.
+  if (xTaskCreatePinnedToCore(audioTask, "desk-audio", 4096, nullptr, 2, nullptr, xPortGetCoreID()) != pdPASS) {
+#ifndef DESKBUDDY_WOKWI
+    if (useDac) endDac();
+#endif
+    if (pwmReady) {
+      ledcDetach(speakerPin);
+      pwmReady = false;
+    }
     vQueueDelete(commands);
     commands = nullptr;
     return false;
   }
+  Serial.println(useDac ? "Audio output: PCM DAC" : "Audio output: PWM");
   return true;
 }
 

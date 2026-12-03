@@ -1,10 +1,10 @@
 # DeskBuddy
 
-DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL dùng tiếng Anh và hiển thị ngang ở độ phân giải 320 × 240. Phiên bản mã nguồn hiện tại là **2.1.8**.
+DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết, lịch âm và tin trong ngày, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL hiển thị ngang ở độ phân giải 320 × 240. Chọn **English** hoặc **Tiếng Việt** trong **Settings → Language**. Phiên bản hiện tại là **2.2.5**.
 
-![Minh họa sáu trang DeskBuddy 2.0 với dữ liệu mẫu](docs/preview.png)
+![Sáu màn hình của DeskBuddy 2.2.5 với dữ liệu mẫu](docs/preview.png)
 
-Ảnh trên minh họa bố cục sáu trang của bản 2.0. Các trạng thái ổ cắm máy in, Timer, sửa lịch, chờ thiết bị, Undo và báo thức của bản 2.1.2 được render trực tiếp từ LVGL. [Xem giao diện 2.1.2](docs/audit-lvgl-2.1.2.png)
+[Ảnh giao diện sáng và tối](docs/dark-theme/preview.png) · [Bản phát hành 2.2.5](https://github.com/btanh258/DeskBuddy/releases/tag/v2.2.5)
 
 ## Sáu màn hình
 
@@ -12,12 +12,12 @@ Vuốt ngang trên trang chính hoặc chọn **Menu** để chuyển thẳng t�
 
 | Màn hình | Chức năng |
 | --- | --- |
-| **Home** | Giờ NTP, nhiệt độ, thời tiết và mức AQI, ví dụ `AQI 44 • Good`. Chạm thẻ thời tiết để mở **Weather**, xem vị trí, nhiệt độ cảm nhận, khả năng mưa, độ ẩm, gió và tóm tắt dự báo. Chạm **24 hours** hoặc **7 days** để xem chi tiết. Chọn **Temp °C** hoặc **Rain mm** để đổi biểu đồ theo giờ. |
+| **Home** | Giờ NTP, ngày dương, ngày âm Việt Nam, nhiệt độ, thời tiết và AQI. Chạm **Tin nổi bật hôm nay** để đọc tóm tắt và xem nguồn. Chạm thẻ thời tiết để mở **Weather**, xem số liệu hiện tại và dự báo **24 hours** hoặc **7 days**. |
 | **Devices** | Chạm một thẻ để bật/tắt hoặc nhấn giữ để mở tùy chọn. **Bedroom** có độ sáng, tông trắng, chế độ cài sẵn và hẹn tắt. **Terrarium** và **Fish Tank** hiển thị trạng thái kết nối. **Plug i7** hiển thị công suất (W) và dòng điện (A). **Purifier** hiển thị PM2.5, chế độ, nhiệt độ, độ ẩm và tuổi thọ lõi lọc khi đã cấu hình máy lọc. |
-| **3D Printer** | Trạng thái, tiến độ, lớp in, thời gian còn lại (**Time left**) và **Pause/Resume**. Trong **Details**, chọn **Metrics** để xem nhiệt độ, quạt, trục Z, lượng nhựa và giờ hoàn tất dự kiến. Chọn **Job** để xem tên file, thời gian đã in và công suất. Chọn **Status** để xem trạng thái và thông báo của máy in. **Pause** và **Cancel print** cần chạm xác nhận trong 5 giây. |
+| **3D Printer** | Trạng thái, tiến độ, lớp in, thời gian còn lại và **Pause/Resume**. **Details** có thông số máy, dữ liệu lệnh in và thông báo. Giao diện ẩn dữ liệu Moonraker hết hạn sau 15 giây và công suất ổ cắm hết hạn sau 20 giây. DeskBuddy nhắc tắt nguồn sau 30 phút rảnh khi máy đã nguội. |
 | **Work** | Điều khiển phiên làm việc, theo dõi nhắc vận động và uống nước, ghi thêm cốc nước. **Reminders** có hướng dẫn nghỉ mắt 20-20-20. **Medicine** có lịch từ một đến bốn liều mỗi ngày. |
-| **Timer** | Các chế độ **Timer**, **Stopwatch** và **Alarms**. Chọn **+ Time** để cộng 10 giây, 1 phút, 5 phút hoặc 10 phút. **Pause / Resume** giữ thời gian còn lại. Sau **Cancel**, nút **Undo** khôi phục bộ đếm trong 5 giây. Báo thức và đếm ngược đến hạn đánh thức màn hình. Hai báo thức lưu trên thiết bị và có thể báo các mốc đã lỡ khi đồng bộ giờ muộn. |
-| **Settings** | **Display & sound** có độ sáng, xoay 180°, âm thanh và thời gian tắt đèn nền. **Wi-Fi** có tên mạng, IP và nút cấu hình. **Update** có phiên bản hiện tại, GitHub OTA và Web OTA. |
+| **Timer** | Các chế độ **Timer**, **Stopwatch** và **Alarms**. **Stopwatch** hiển thị đến 1/100 giây. Chọn **+ Time** để cộng 10 giây, 1 phút, 5 phút hoặc 10 phút. **Pause / Resume** giữ thời gian còn lại. Sau **Cancel**, nút **Undo** khôi phục bộ đếm trong 5 giây. Báo thức và đếm ngược đến hạn đánh thức màn hình. Hai báo thức lưu trên thiết bị và có thể báo các mốc đã lỡ khi đồng bộ giờ muộn. |
+| **Settings** | **Display & sound** có độ sáng, xoay 180°, âm lượng và thời gian tắt đèn nền. **Wi-Fi** có nút mở và hủy cấu hình. **Language** chuyển giữa English và Tiếng Việt. **Update** cung cấp GitHub OTA và Web OTA. |
 
 Trong **Settings → Display & sound**, nút **Awake** chuyển giữa **5s**, **10s**, **15s**, **30s** và **Always**. Khi hết thời gian chờ, đèn nền tắt còn bộ đếm và lời nhắc tiếp tục chạy. Chạm một lần để bật lại đèn nền. Lựa chọn được lưu trên thiết bị.
 
@@ -66,6 +66,6 @@ Trong VS Code, chạy **Wokwi: Start Simulator**. Có thể bấm chạm hoặc 
 ## Mã nguồn và tài liệu
 
 - `src/main.cpp` điều phối firmware và các dịch vụ mạng. `src/ui.cpp` chứa giao diện LVGL. `src/panel.cpp` xử lý màn hình, cảm ứng và đèn nền.
-- `src/data.cpp`, `src/printer.cpp` và `src/tuya.cpp` xử lý dữ liệu thời tiết, máy in và thiết bị Tuya.
+- `src/data.cpp`, `src/printer.cpp` và `src/tuya.cpp` xử lý dữ liệu thời tiết, máy in và thiết bị Tuya. `src/daily_news.cpp` lọc tin trong ngày và `src/lunar_calendar.cpp` đổi ngày âm Việt Nam.
 - `src/reminders.cpp` và `src/sound.cpp` xử lý lịch nhắc, bộ đếm và âm thanh. `partitions.csv` bố trí hai phân vùng OTA cho flash 4 MB.
 - [Kiểm tra trên board thật](docs/CHECKLIST.md) · [Đo hiệu năng](docs/PERFORMANCE.md) · [Giấy phép MIT](LICENSE)

@@ -1,5 +1,6 @@
 #include "local_preferences.h"
 #include "data.h"
+#include "ui_language.h"
 #include <Preferences.h>
 #include <cstring>
 #include <cstdio>
@@ -29,6 +30,8 @@ class LocalPreferences {
     savedTheme = state.getInt("display_theme", 0);
     displayTheme = savedTheme == static_cast<int>(ThemeMode::Day) ? ThemeMode::Day :
                    savedTheme == static_cast<int>(ThemeMode::Night) ? ThemeMode::Night : ThemeMode::Auto;
+    savedLanguage = state.getInt("ui_language", 0);
+    uiLanguage = savedLanguage == static_cast<int>(UiLanguage::Vietnamese) ? UiLanguage::Vietnamese : UiLanguage::English;
 
     for (int i = 0; i < 2; ++i) {
       auto& alarm = g_timer.alarms[i];
@@ -99,6 +102,7 @@ class LocalPreferences {
   void save(uint32_t now) {
     if (!ready) return;
     saveInt("display_theme", static_cast<int>(displayTheme), savedTheme);
+    saveInt("ui_language", static_cast<int>(uiLanguage), savedLanguage);
     saveInt("display_awake", uiAwakeSeconds(), awakeSeconds);
     for (int i = 0; i < 2; ++i) {
       const auto& alarm = g_timer.alarms[i];
@@ -134,7 +138,7 @@ class LocalPreferences {
   Preferences state;
   bool ready = false;
   char keyBuffer[12];
-  int awakeSeconds = 0, savedTheme = 0;
+  int awakeSeconds = 0, savedTheme = 0, savedLanguage = 0;
   TimerMgr::Alarm alarms[2];
   WorkMgr work;
   uint32_t lastWorkSave = 0;

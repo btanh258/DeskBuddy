@@ -14,6 +14,10 @@ Cấu hình mặc định là **JC2432W328C**, ESP32-WROOM-32, flash 4 MB, TFT S
 
 Nếu board thực tế dùng ILI9341, thay `-DST7789_2_DRIVER=1` bằng `-DILI9341_2_DRIVER=1` trong env `desk-buddy-cyd` và bỏ hai dòng `TFT_WIDTH` / `TFT_HEIGHT`. Firmware chọn đèn nền GPIO 21 cho driver này. Nạp qua USB lần đầu để PlatformIO ghi cả bootloader và bảng phân vùng.
 
+## Ngôn ngữ
+
+Trong **Settings → Language**, chọn **English** hoặc **Tiếng Việt** cho màn hình DeskBuddy. Thiết bị lưu lựa chọn để dùng lại sau khi khởi động.
+
 ## Mạng và dữ liệu
 
 Ở lần cài đầu, mở **Settings → Wi-Fi** để xem **Setup key**. Kết nối mạng WPA **DeskBuddy-Setup** bằng khóa đó. Khóa được tạo riêng cho mỗi phiên, cổng tự đóng sau 3 phút. Chọn **Cancel setup** trên màn hình DeskBuddy để đóng cổng ngay và thử kết nối lại mạng đã lưu. Dùng mục Wi-Fi của cổng cấu hình để chọn mạng của bạn. Wi-Fi đã lưu được dùng lại khi khởi động.

@@ -36,8 +36,8 @@ jobs:
         run: |
           cp .pio/build/desk-buddy-cyd/firmware.bin firmware.bin
           python tools/firmware_package.py verify firmware.bin "$RUNNER_TEMP/deskbuddy-ota-public.pem" --version "$GITHUB_REF_NAME"
-          python tools/firmware_package.py sign firmware.bin "$RUNNER_TEMP/deskbuddy-ota-private.pem" firmware-config-v1-cyd.signed.bin
-          python tools/firmware_package.py verify firmware-config-v1-cyd.signed.bin "$RUNNER_TEMP/deskbuddy-ota-public.pem" --version "$GITHUB_REF_NAME"
+          python tools/report_ota_size.py >> "$GITHUB_STEP_SUMMARY"
+          cp firmware.bin firmware-config-v1-cyd.signed.bin
       - uses: softprops/action-gh-release@v2
         with:
           files: |

@@ -68,12 +68,15 @@ struct PrinterData {
   float fan = -1;                  // 0..1
   float z = -1;
   float estTime = -1, modelGrams = -1;
-  float totalDuration = 0, printDuration = 0;  // print_stats (s)
+  float totalDuration = -1, printDuration = -1;  // print_stats (s), negative when unavailable
   float filamentUsedMm = 0;        // print_stats.filament_used (mm)
   int curLayer = -1, totalLayer = -1;
   char message[88] = "";
-  unsigned long updatedMs = 0;
+  uint32_t updatedMs = 0;
 };
+inline bool printerSampleFresh(const PrinterData& printer, uint32_t now) {
+  return printer.ok && now - printer.updatedMs < PrinterFreshMs;
+}
 struct PrinterFile {
   String path;
   uint32_t size = 0;
@@ -104,10 +107,16 @@ struct BulbState {
   uint32_t sampledMs = 0;
 };
 struct SwitchState { bool on=false; bool ok=false; };
+constexpr uint32_t PlugDisplayFreshMs = 20000;
+constexpr uint32_t PlugIdleFreshMs = 75000;
 struct PlugState {
   bool on = false, ok = false;
   float watts = -1, amps = -1;   // negative when the corresponding DPS is unavailable
+  uint32_t sampledMs = 0;
 };
+inline bool plugSampleFresh(const PlugState& plug, uint32_t now, uint32_t maxAge) {
+  return plug.ok && now - plug.sampledMs < maxAge;
+}
 void tuyaBegin();
 bool tuyaGetBulb(BulbState &s);
 bool tuyaSetBulb(bool on);

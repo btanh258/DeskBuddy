@@ -3,8 +3,11 @@
 #include "firmware_format.h"
 #include "printer_power.h"
 #include "cst_touch.h"
+#include "daily_news.h"
+#include "lunar_calendar.h"
 #include "runtime.h"
 #include "local_preferences.h"
+#include "ui_language.h"
 #include <Preferences.h>
 
 #include <cassert>
@@ -27,6 +30,52 @@ bool testLocalTime(const time_t* value, tm* out) {
 }
 
 int main() {
+  std::tm civil{};
+  civil.tm_year = 126;
+  civil.tm_yday = 47;  // 2026-02-17, Tết.
+  auto lunar = vietnameseLunarDate(civil);
+  assert(lunar.day == 1 && lunar.month == 1 && !lunar.leap);
+  --civil.tm_yday;
+  lunar = vietnameseLunarDate(civil);
+  assert(lunar.day == 29 && lunar.month == 12 && !lunar.leap);
+  civil.tm_year = 125;
+  civil.tm_yday = 205;  // 2025-07-25, first day of leap month 6.
+  lunar = vietnameseLunarDate(civil);
+  assert(lunar.day == 1 && lunar.month == 6 && lunar.leap);
+  civil.tm_year = 133;
+  civil.tm_yday = 355;  // 2033-12-22, first day of leap month 11.
+  lunar = vietnameseLunarDate(civil);
+  assert(lunar.day == 1 && lunar.month == 11 && lunar.leap);
+  civil.tm_year = 200;
+  assert(!vietnameseLunarDate(civil).day);
+
+  constexpr time_t newsNow = 1796299200;  // 2026-12-03 12:00 UTC
+  DailyNews news;
+  news.edition = {2026, 12, 3, UiLanguage::Vietnamese};
+  considerNewsItem(R"xml(<title>Jensen Huang điều trần</title>
+      <pubDate>Thu, 03 Dec 2026 17:00:00 +0700</pubDate>
+      <link>https://vnexpress.net/sample-1.html</link>
+      <description><![CDATA[<a href="/"><img src="/img"></a>CEO Nvidia &amp; các nghị sĩ.]]></description>)xml",
+      newsNow, news);
+  assert(news.publishedAt == 1796292000 && news.priority == 2);
+  assert(strcmp(news.summary, "CEO Nvidia & các nghị sĩ.") == 0);
+  considerNewsItem(R"xml(<title>Tin đồn về việc Warren Buffett qua đời</title>
+      <pubDate>Thu, 03 Dec 2026 11:00:00 GMT</pubDate>
+      <link>https://vnexpress.net/sample-2.html</link>)xml", newsNow, news);
+  assert(news.priority == 2);
+  considerNewsItem(R"xml(<title>Warren Buffett qua đời</title>
+      <pubDate>Wed, 02 Dec 2026 10:00:00 GMT</pubDate>
+      <link>https://vnexpress.net/sample-3.html</link>)xml", newsNow, news);
+  assert(news.priority == 2);
+  considerNewsItem(R"xml(<title>CEO Nvidia Jensen Huang trở lại</title>
+      <pubDate>Thu, 03 Dec 2026 13:01:00 GMT</pubDate>
+      <link>https://vnexpress.net/sample-4.html</link>)xml", newsNow, news);
+  assert(news.priority == 2);
+  considerNewsItem(R"xml(<title>Hội đồng quản trị bổ nhiệm CEO mới</title>
+      <pubDate>Thu, 03 Dec 2026 09:30:00 GMT</pubDate>
+      <link>https://vnexpress.net/sample-5.html</link>)xml", newsNow, news);
+  assert(news.priority == 3 && strstr(news.url, "sample-5.html"));
+
   assert(useNightTheme(0));
   for (int minute = 0; minute < 24 * 60; ++minute) {
     const time_t instant = Day + 60 * minute;
@@ -56,6 +105,21 @@ int main() {
   assert(!printerConfirmedIdle("ready", "standby", "", true, false));
   assert(!printerConfirmedIdle("", "standby", "Idle", true, false));
   PrinterData printer;
+  constexpr uint32_t sampledAt = UINT32_MAX - 10;
+  printer.updatedMs = sampledAt;
+  assert(!printerSampleFresh(printer, sampledAt));
+  printer.ok = true;
+  assert(printerSampleFresh(printer, sampledAt + PrinterFreshMs - 1));
+  assert(!printerSampleFresh(printer, sampledAt + PrinterFreshMs));
+  assert(printer.totalDuration < 0 && printer.printDuration < 0);
+  PlugState plug;
+  plug.sampledMs = sampledAt;
+  assert(!plugSampleFresh(plug, sampledAt, PlugDisplayFreshMs));
+  plug.ok = true;
+  assert(plugSampleFresh(plug, sampledAt + PlugDisplayFreshMs - 1, PlugDisplayFreshMs));
+  assert(!plugSampleFresh(plug, sampledAt + PlugDisplayFreshMs, PlugDisplayFreshMs));
+  assert(plugSampleFresh(plug, sampledAt + PlugDisplayFreshMs, PlugIdleFreshMs));
+  assert(!plugSampleFresh(plug, sampledAt + PlugIdleFreshMs, PlugIdleFreshMs));
   const auto offline = plugOffState(printer, false);
   assert(offline == PlugOffState::Offline);
   assert(!canTurnPlugOff(printer, false));
@@ -130,6 +194,14 @@ int main() {
   assert(newVersion.newerThan(oldVersion) && !(newVersion == oldVersion));
   assert(!newVersion.parse("v2.0.2-beta"));
   assert(!newVersion.parse("v1000000.0.0"));
+  constexpr size_t otaSlot = 0x1e0000, otaPackage = 1836678;
+  assert(firmware::downloadSize(otaPackage, otaPackage, otaSlot) == otaPackage);
+  assert(firmware::downloadSize(otaPackage, -1, otaSlot) == otaPackage);
+  assert(firmware::downloadSize(0, otaPackage, otaSlot) == otaPackage);
+  assert(firmware::downloadSize(0, -1, otaSlot) == 0);
+  assert(firmware::downloadSize(otaPackage, otaPackage + 1, otaSlot) == 0);
+  assert(firmware::downloadSize(otaPackage, -1, 0) == 0);
+  assert(firmware::downloadSize(otaSlot + firmware::TrailerSize + 1, -1, otaSlot) == 0);
 
   auto& dose = g_work.meds[0];
   dose.enabled = true;
@@ -255,5 +327,15 @@ int main() {
     assert(useNightTheme(Day + 10 * 3600) == (mode == ThemeMode::Night));
     assert(useNightTheme(Day + 23 * 3600) == (mode != ThemeMode::Day));
   }
+  for (UiLanguage language : {UiLanguage::Vietnamese, UiLanguage::English}) {
+    uiLanguage = language;
+    persistUserState();
+    uiLanguage = vietnamese() ? UiLanguage::English : UiLanguage::Vietnamese;
+    loadUserState();
+    assert(uiLanguage == language);
+  }
+  storage.putInt("ui_language", 99);
+  loadUserState();
+  assert(uiLanguage == UiLanguage::English);
 
 }

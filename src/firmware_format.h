@@ -13,6 +13,14 @@ constexpr size_t PrefixSize = ManifestSize + 2;  // followed by DER signature an
 constexpr size_t MinSignature = 8, MaxSignature = 72;
 constexpr size_t TrailerSize = PrefixSize + MaxSignature;
 
+// The GitHub asset metadata supplies the size of an HTTP/1.0 body sent without Content-Length.
+constexpr size_t downloadSize(size_t assetSize, int contentLength, size_t slotSize) {
+  const size_t responseSize = contentLength > 0 ? static_cast<size_t>(contentLength) : 0;
+  if (assetSize && responseSize && assetSize != responseSize) return 0;
+  const size_t size = assetSize ? assetSize : responseSize;
+  return slotSize && size > PrefixSize + MinSignature && size <= slotSize + TrailerSize ? size : 0;
+}
+
 struct Version {
   uint32_t part[3] = {};
 

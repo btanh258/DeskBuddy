@@ -14,7 +14,7 @@ jobs:
       - name: Test firmware policies and signed packages
         run: |
           python -m unittest discover -s tests
-          g++ -std=c++17 -I tests/host -I src -I include tests/host/policies.cpp src/reminders.cpp src/device_config.cpp src/local_preferences.cpp -o "$RUNNER_TEMP/deskbuddy-policies"
+          g++ -std=c++17 -I tests/host -I src -I include tests/host/policies.cpp src/reminders.cpp src/device_config.cpp src/local_preferences.cpp src/lunar_calendar.cpp src/daily_news.cpp -o "$RUNNER_TEMP/deskbuddy-policies"
           "$RUNNER_TEMP/deskbuddy-policies"
       - name: Configure a disposable build verification key
         run: |

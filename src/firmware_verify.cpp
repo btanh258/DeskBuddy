@@ -72,8 +72,18 @@ bool SignedFirmware::beginLegacy() {
   remaining = read32(header + 24);
   const auto* partition = esp_ota_get_next_update_partition(nullptr);
   if (!partition || !remaining || remaining > partition->size ||
-      (trustedSize && trustedSize != headerSize + remaining) || !Update.begin(remaining))
+      (trustedSize && trustedSize != headerSize + remaining)) {
+    Serial.printf("Signed OTA size rejected: image=%u header=%u expected=%u slot=%u\n",
+                  static_cast<unsigned>(remaining), static_cast<unsigned>(headerSize),
+                  static_cast<unsigned>(trustedSize), partition ? static_cast<unsigned>(partition->size) : 0U);
     return fail("Firmware size rejected");
+  }
+  if (!Update.begin(remaining)) {
+    Serial.printf("Signed OTA cannot start: error=%u running=%d largest heap block=%lu\n",
+                  static_cast<unsigned>(Update.getError()), Update.isRunning(),
+                  static_cast<unsigned long>(ESP.getMaxAllocHeap()));
+    return fail("Firmware size rejected");
+  }
   started = true;
   char expectedHash[65];
   constexpr char hex[] = "0123456789abcdef";

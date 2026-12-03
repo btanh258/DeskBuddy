@@ -133,6 +133,7 @@ bool tuyaSetSwitch(int index, bool on) {
 }
 
 bool tuyaGetPlug(PlugState& out) {
+  const uint32_t requestedAt = millis();
   JsonDocument doc;
   if (!readStatus(PowerPlug, "1", doc)) return false;
 
@@ -143,6 +144,7 @@ bool tuyaGetPlug(PlugState& out) {
   const float deciwatts = dps["19"] | -1.0f;
   if (milliamps >= 0 && milliamps <= 80000) result.amps = milliamps / 1000.0f;
   if (deciwatts >= 0 && deciwatts <= 200000) result.watts = deciwatts / 10.0f;
+  result.sampledMs = requestedAt;
   result.ok = true;
   out = result;
   return true;

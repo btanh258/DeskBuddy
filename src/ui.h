@@ -1,10 +1,10 @@
 // Desk Buddy â€” LVGL UI: 6 tiles, swipe left/right.
 //   0 Home | 1 Lights | 2 Printer | 3 Work | 4 Timer | 5 Settings
-// UI text is English (the bundled Montserrat font has no Vietnamese
-// diacritics); the README is in Vietnamese.
+// English and Vietnamese use the same navigation and controls.
 #pragma once
 #include <lvgl.h>
 #include "data.h"
+#include "daily_news.h"
 
 #ifdef DESKBUDDY_WOKWI
 void uiSimNextPage();
@@ -20,6 +20,7 @@ enum class DisplayActivity { Visible, Dark, ExtendedDark };
 DisplayActivity uiDisplayActivity(uint32_t now);
 void uiUpdateClock();           // every second
 void uiUpdateWeather(const WeatherData &w);
+void uiUpdateDailyNews(const DailyNews& history);
 void uiUpdatePurifier(const PurifierData& data);
 void uiPurifierPowerDone();
 void uiTuyaDone(uint8_t mask);

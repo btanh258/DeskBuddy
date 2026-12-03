@@ -24,13 +24,17 @@ struct PrinterConnection {
     http.setConnectTimeout(1800);
     http.setTimeout(2500);
     const String endpoint = String(config.printerHost) + ":" + String(config.printerPort) + path;
-    if (!access.printerTls) return http.begin(plain, "http://" + endpoint);
-    if (!clockReady()) return false;
-    secure.setHandshakeTimeout(4);
-    if (*access.printerCa) secure.setCACert(access.printerCa);
-    else secure.useBuiltinCACertBundle();
-    if (!http.begin(secure, "https://" + endpoint)) return false;
-    if (*access.printerApiKey) http.addHeader("X-Api-Key", access.printerApiKey);
+    if (access.printerTls) {
+      if (!clockReady()) return false;
+      secure.setHandshakeTimeout(4);
+      if (*access.printerCa) secure.setCACert(access.printerCa);
+      else secure.useBuiltinCACertBundle();
+      if (!http.begin(secure, "https://" + endpoint)) return false;
+      if (*access.printerApiKey) http.addHeader("X-Api-Key", access.printerApiKey);
+    } else if (!http.begin(plain, "http://" + endpoint)) {
+      return false;
+    }
+    http.addHeader("Cache-Control", "no-cache, no-store");
     return true;
   }
 };
@@ -225,7 +229,6 @@ bool printerStatus(PrinterData& out) {
   out.error = strcmp(state, "shutdown") == 0 || strcmp(state, "error") == 0;
   if (strcmp(state, "ready") != 0)
     copyMessage(out.message, sizeof(out.message), status["state_message"] | "");
-  out.updatedMs = millis();
   out.ok = true;
   return true;
 }
@@ -334,7 +337,6 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) {
     return printerStatus(out);
 
   PrinterData result;
-  result.updatedMs = millis();
   result.ok = true;
   result.klippyReady = strcmp(klippy, "ready") == 0;
   const char* job = print["state"] | "unknown";
@@ -368,8 +370,8 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) {
 
   const char* filename = print["filename"] | "";
   if (filename[0]) strlcpy(result.filename, filename, sizeof(result.filename));
-  result.totalDuration = print["total_duration"] | 0.0f;
-  result.printDuration = print["print_duration"] | 0.0f;
+  result.totalDuration = positive(print["total_duration"]);
+  result.printDuration = positive(print["print_duration"]);
   result.filamentUsedMm = print["filament_used"] | 0.0f;
   result.curLayer = print["info"]["current_layer"] | -1;
   result.totalLayer = print["info"]["total_layer"] | -1;
