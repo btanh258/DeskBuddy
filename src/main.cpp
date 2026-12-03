@@ -418,7 +418,7 @@ struct ReleaseAsset {
   String url;
   firmware::Version version;
   size_t size = 0;
-  String apiUrl;
+  String directUrl;
 };
 
 bool beginGithubGet(WiFiClientSecure& client, HTTPClient& http, const String& url) {
@@ -436,11 +436,10 @@ ReleaseAsset githubAsset(String& version) {
   WiFiClientSecure client;
   HTTPClient http;
   const auto& config = deviceConfig();
-  String api = String("https://api.github.com/repos/") + config.githubOwner + "/" +
-               config.githubRepo + "/releases/latest";
+  String api = String("https://api.github.com/repos/") + config.githubOwner + "/" + config.githubRepo;
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   http.setRedirectLimit(4);
-  const int responseCode = beginGithubGet(client, http, api) ? http.GET() : 0;
+  const int responseCode = beginGithubGet(client, http, api + "/releases/latest") ? http.GET() : 0;
   if (responseCode != HTTP_CODE_OK) {
     updateStatus(responseCode == HTTP_CODE_NOT_FOUND ? "No public GitHub release" : "GitHub release unavailable");
     return {};
@@ -449,7 +448,6 @@ ReleaseAsset githubAsset(String& version) {
   filter["tag_name"] = true;
   filter["assets"][0]["name"] = true;
   filter["assets"][0]["browser_download_url"] = true;
-  filter["assets"][0]["url"] = true;
   filter["assets"][0]["size"] = true;
   JsonDocument response;
   if (deserializeJson(response, http.getStream(), DeserializationOption::Filter(filter))) {
@@ -476,7 +474,7 @@ ReleaseAsset githubAsset(String& version) {
   for (JsonObjectConst asset : response["assets"].as<JsonArrayConst>()) {
     if (strcmp(asset["name"] | "", firmware::SignedAsset) == 0) {
       return {String(asset["browser_download_url"] | ""), latest, asset["size"] | 0U,
-              String(asset["url"] | "")};
+              api + "/contents/firmware.bin?ref=ota-" + version};
     }
   }
   updateStatus("No compatible firmware in this release");
@@ -561,12 +559,13 @@ const char* receiveGithubFirmware(HTTPClient& http, int code, const ReleaseAsset
   return download.image.finish() ? nullptr : download.image.error();
 }
 
-const char* downloadGithubFirmware(const ReleaseAsset& asset, String url, FirmwareDownload& download, bool& retry) {
+const char* downloadGithubFirmware(const ReleaseAsset& asset, bool direct, FirmwareDownload& download, bool& retry) {
+  String url = direct ? asset.directUrl : asset.url;
   for (unsigned hop = 0; hop <= 4; ++hop) {
     WiFiClientSecure client;
     HTTPClient http;
     if (!beginGithubGet(client, http, url)) break;
-    http.addHeader("Accept", "application/octet-stream");
+    http.addHeader("Accept", direct ? "application/vnd.github.raw+json" : "application/octet-stream");
     http.addHeader("Cache-Control", "no-cache");
     if (download.received) {
       http.addHeader("Range", String("bytes=") + download.received + "-");
@@ -600,8 +599,9 @@ void installGithubUpdate(const ReleaseAsset& asset) {
   FirmwareDownload download;
   for (unsigned attempt = 0; attempt < 3; ++attempt) {
     bool retry = false;
-    const bool useApi = attempt != 1 && asset.apiUrl.length();
-    const char* error = downloadGithubFirmware(asset, useApi ? asset.apiUrl : asset.url, download, retry);
+    // Keep a partial transfer on the API origin, which also handles release checks.
+    const bool direct = attempt != 1 || download.received != 0;
+    const char* error = downloadGithubFirmware(asset, direct, download, retry);
     if (!error) {
       updateStatus("Update installed. Rebooting...");
       delay(500);

@@ -2,6 +2,7 @@ name: Release
 on:
   push:
     tags: ["v*"]
+concurrency: release-${{ github.ref }}
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -37,7 +38,27 @@ jobs:
           cp .pio/build/desk-buddy-cyd/firmware.bin firmware.bin
           python tools/firmware_package.py verify firmware.bin "$RUNNER_TEMP/deskbuddy-ota-public.pem" --version "$GITHUB_REF_NAME"
           python tools/report_ota_size.py >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish the signed binary on the GitHub API origin
+        run: |
+          ref="refs/tags/ota-$GITHUB_REF_NAME"
+          existing=$(git ls-remote --refs origin "$ref")
+          if [ -n "$existing" ]; then
+            # On a workflow retry, keep the original signed bytes for both download paths.
+            git fetch --depth=1 origin "$ref"
+            git show FETCH_HEAD:firmware.bin > firmware.bin
+            python tools/firmware_package.py verify firmware.bin "$RUNNER_TEMP/deskbuddy-ota-public.pem" --version "$GITHUB_REF_NAME"
+          else
+            git add -f -- firmware.bin
+            test "$(git diff --cached --name-only)" = firmware.bin
+            git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -m "Serve signed DeskBuddy $GITHUB_REF_NAME to OTA clients"
+            git push origin "HEAD:$ref"
+          fi
           cp firmware.bin firmware-config-v1-cyd.signed.bin
+      - name: Verify the public download without a CDN redirect
+        run: |
+          url="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/contents/firmware.bin?ref=ota-$GITHUB_REF_NAME"
+          curl -fsS --retry 4 --retry-all-errors -H 'Accept: application/vnd.github.raw+json' "$url" -o "$RUNNER_TEMP/ota-download.bin"
+          cmp firmware.bin "$RUNNER_TEMP/ota-download.bin"
       - uses: softprops/action-gh-release@v2
         with:
           files: |
