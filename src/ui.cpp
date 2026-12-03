@@ -1158,7 +1158,6 @@ void buildHome() {
   lv_obj_set_style_text_line_space(fields.newsPreview, -4, 0);
   lv_obj_set_height(fields.newsPreview, 30);
 
-  symbolLabel(climate, cardWidth - 26, 10, 16, &lv_font_montserrat_14, {LV_SYMBOL_RIGHT, accent});
   constexpr int glyphWidth = 56, glyphHeight = 44;
   fields.weatherArt = box(climate, (cardWidth - glyphWidth) / 2, 13, glyphWidth, glyphHeight, surface);
   lv_obj_set_style_bg_opa(fields.weatherArt, LV_OPA_TRANSP, 0);

@@ -111,6 +111,8 @@ struct Snapshot {
 QueueHandle_t commands = nullptr;
 QueueHandle_t internetRequests = nullptr, internetResults = nullptr;
 enum class InternetPoll : uint8_t { Weather, AirQuality, DailyNews };
+// The HTTP task owns this buffer until it sends back the DailyNews result.
+DailyNewsList* newsCache = nullptr;
 struct InternetRequest {
   InternetPoll kind;
   NewsEdition edition;
@@ -121,7 +123,7 @@ struct InternetResult {
   InternetPoll kind;
   bool success = false;
   WeatherData data;
-  DailyNews news;
+  NewsEdition edition;
   bool manual = false;
 };
 
@@ -135,9 +137,11 @@ void internetLoop(void*) {
     const auto started = profileClock();
 #endif
     if (kind == InternetPoll::DailyNews) {
-      result.news.edition = request.edition;
+      result.edition = request.edition;
       result.manual = request.manual;
-      result.success = fetchDailyNews(result.news, request.readHistory);
+      newsCache->edition = request.edition;
+      newsCache->count = 0;
+      result.success = fetchDailyNews(*newsCache, request.readHistory);
     } else {
       result.success = kind == InternetPoll::Weather ? fetchWeather(result.data) : fetchAirQuality(result.data);
     }
@@ -731,7 +735,7 @@ class NetworkService {
   bool internetBusy = false, printerReadback = false;
   NewsEdition lastNewsEdition;
   uint32_t nextNewsFetch = 0, nextDailyNewsCheck = 0;
-  bool newsRefreshPending = false;
+  bool newsRefreshPending = false, newsFetchInProgress = false, newsFetchSucceeded = false;
   bool githubCheckPending = false, githubInstallPending = false;
   ReleaseAsset githubCandidate;
 
@@ -1030,23 +1034,50 @@ class NetworkService {
     publish(NewsRefreshDone);
   }
 
+  NewsEdition currentNewsEdition() const {
+    const time_t wall = time(nullptr);
+    std::tm local{};
+    if (wall < ClockValidSince || !localtime_r(&wall, &local)) return {};
+    return newsEdition(local, newsLanguage.load(std::memory_order_relaxed));
+  }
+
+  bool selectUnreadNews(const NewsEdition& date) {
+    if (newsFetchInProgress || !newsCache || !(newsCache->edition == date)) return false;
+    xSemaphoreTake(snapshotLock, portMAX_DELAY);
+    const uint32_t current = newsMailbox->edition == date ? newsMailbox->article : 0;
+    const auto* article = newsCache->nextUnread(newsReadHistory, current);
+    if (article) {
+      *newsMailbox = *article;
+      mailbox.changes |= DailyNewsChanged;
+    }
+    xSemaphoreGive(snapshotLock);
+    return article != nullptr;
+  }
+
   void collectInternet() {
     if (!internetBusy) return;
     InternetResult result;
     if (xQueueReceive(internetResults, &result, 0) != pdTRUE) return;
     internetBusy = false;
+    if (result.kind == InternetPoll::DailyNews) newsFetchInProgress = false;
     if (!online) {
       if (result.manual) finishNewsRefresh("Wi-Fi offline");
       return;
     }
     if (result.kind == InternetPoll::DailyNews) {
-      lastNewsEdition = result.news.edition;
+      if (!(result.edition == currentNewsEdition())) {
+        if (result.manual) finishNewsRefresh(nullptr);
+        return;
+      }
+      lastNewsEdition = result.edition;
+      newsFetchSucceeded = result.success;
       nextNewsFetch = millis() + (result.success ? DailyNewsInterval : 5 * 60 * Second);
+      const bool unread = result.success && (result.manual || !newsMailbox->article ||
+                          !(newsMailbox->edition == lastNewsEdition)) && selectUnreadNews(lastNewsEdition);
       xSemaphoreTake(snapshotLock, portMAX_DELAY);
-      const bool unread = result.news.article && !newsReadHistory.contains(lastNewsEdition, result.news.article);
       const bool sameEdition = newsMailbox->edition == lastNewsEdition;
-      if (!sameEdition || (result.success && (unread || !newsMailbox->article))) {
-        *newsMailbox = result.news;
+      if (!sameEdition || (!newsMailbox->article && newsCache->count)) {
+        *newsMailbox = newsCache->count ? newsCache->articles[0] : DailyNews{lastNewsEdition};
         mailbox.changes |= DailyNewsChanged;
       }
       const bool hasNews = newsMailbox->article;
@@ -1087,26 +1118,43 @@ class NetworkService {
 
   bool pollDailyNews() {
     const bool manual = newsRefreshPending;
-    if (!newsMailbox || (!manual && pollingActivity != DisplayActivity::Visible) || internetBusy) return false;
+    if (!newsMailbox || !newsCache || (!manual && pollingActivity != DisplayActivity::Visible)) return false;
     const uint32_t now = millis();
     if (!manual && !due(now, nextDailyNewsCheck)) return false;
     nextDailyNewsCheck = now + Second;
-    const time_t wall = time(nullptr);
-    std::tm local{};
-    if (wall < ClockValidSince || !localtime_r(&wall, &local)) {
+    const auto date = currentNewsEdition();
+    if (!date.year) {
       if (manual) {
         newsRefreshPending = false;
         finishNewsRefresh("Wait for network time to sync");
       }
       return false;
     }
-    const auto date = newsEdition(local, newsLanguage.load(std::memory_order_relaxed));
-    if (!manual && lastNewsEdition == date && !due(now, nextNewsFetch)) return false;
+    if (manual && selectUnreadNews(date)) {
+      newsRefreshPending = false;
+      finishNewsRefresh(nullptr);
+      return true;
+    }
+    if (internetBusy) return false;
+    const bool sameEdition = lastNewsEdition == date;
+    const bool hasNews = newsMailbox->edition == date && newsMailbox->article;
     InternetRequest request{InternetPoll::DailyNews, date, {}, manual};
     xSemaphoreTake(snapshotLock, portMAX_DELAY);
     request.readHistory = newsReadHistory;
     xSemaphoreGive(snapshotLock);
+    const bool limitReached = request.readHistory.limitReached(date);
+    if (sameEdition && (limitReached || !due(now, nextNewsFetch))) {
+      if (manual) {
+        newsRefreshPending = false;
+        finishNewsRefresh(hasNews || limitReached ? "No unread news today" :
+                          newsFetchSucceeded ? "No matching news" : "Could not load news");
+      }
+      return false;
+    }
+    if (!manual && newsCache->edition == date &&
+        newsCache->nextUnread(request.readHistory, hasNews ? newsMailbox->article : 0)) return false;
     if (!requestInternet(request)) return false;
+    newsFetchInProgress = true;
     newsRefreshPending = false;
     return true;
   }
@@ -1291,8 +1339,10 @@ class NetworkService {
   void handleAction(const Command& command) {
     using Action = NetworkAction;
     if (command.action == Action::RefreshDailyNews) {
-      if (!online || portalActive()) finishNewsRefresh("Wi-Fi offline");
-      else if (!newsMailbox || !internetRequests) finishNewsRefresh("Could not load news");
+      const auto date = currentNewsEdition();
+      if (newsMailbox && date.year && selectUnreadNews(date)) finishNewsRefresh(nullptr);
+      else if (!online || portalActive()) finishNewsRefresh("Wi-Fi offline");
+      else if (!newsMailbox || !newsCache || !internetRequests) finishNewsRefresh("Could not load news");
       else newsRefreshPending = true;
       return;
     }
@@ -1618,6 +1668,7 @@ void setup() {
 
   snapshotLock = xSemaphoreCreateMutex();
   newsMailbox = new (std::nothrow) DailyNews;
+  newsCache = new (std::nothrow) DailyNewsList;
   commands = xQueueCreate(8, sizeof(Command));
   newsLanguage.store(uiLanguage, std::memory_order_relaxed);
   internetRequests = xQueueCreate(1, sizeof(InternetRequest));

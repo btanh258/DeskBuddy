@@ -110,60 +110,62 @@ int main() {
   assert(!vietnameseLunarDate(civil).day);
 
   constexpr time_t newsNow = 1796299200;  // 2026-12-03 12:00 UTC
-  DailyNews news;
-  news.edition = {2026, 12, 3, UiLanguage::Vietnamese};
-  considerNewsItem(R"xml(<title>Jensen Huang điều trần</title>
+  const NewsEdition edition{2026, 12, 3, UiLanguage::Vietnamese};
+  DailyNewsList news{edition};
+  NewsReadHistory readHistory;
+  constexpr auto hearing = R"xml(<title>Jensen Huang điều trần</title>
       <pubDate>Thu, 03 Dec 2026 17:00:00 +0700</pubDate>
       <link>https://vnexpress.net/sample-1.html</link>
-      <description><![CDATA[<a href="/"><img src="/img"></a>CEO Nvidia &amp; các nghị sĩ.]]></description>)xml",
-      newsNow, news);
-  assert(news.publishedAt == 1796292000 && news.priority == 2);
-  assert(strcmp(news.summary, "CEO Nvidia & các nghị sĩ.") == 0);
-  considerNewsItem(R"xml(<title>Tin đồn về việc Warren Buffett qua đời</title>
-      <pubDate>Thu, 03 Dec 2026 11:00:00 GMT</pubDate>
-      <link>https://vnexpress.net/sample-2.html</link>)xml", newsNow, news);
-  assert(news.priority == 2);
+      <description><![CDATA[<a href="/"><img src="/img"></a>CEO Nvidia &amp; các nghị sĩ.]]></description>)xml";
+  considerNewsItem(hearing, newsNow, news, readHistory, false);
+  assert(news.count == 1 && news.articles[0].publishedAt == 1796292000);
+  assert(strcmp(news.articles[0].summary, "CEO Nvidia & các nghị sĩ.") == 0);
+  const auto firstId = news.articles[0].article;
   considerNewsItem(R"xml(<title>Warren Buffett qua đời</title>
       <pubDate>Wed, 02 Dec 2026 10:00:00 GMT</pubDate>
-      <link>https://vnexpress.net/sample-3.html</link>)xml", newsNow, news);
-  assert(news.priority == 2);
+      <link>https://vnexpress.net/old.html</link>)xml", newsNow, news, readHistory, true);
   considerNewsItem(R"xml(<title>CEO Nvidia Jensen Huang trở lại</title>
       <pubDate>Thu, 03 Dec 2026 13:01:00 GMT</pubDate>
-      <link>https://vnexpress.net/sample-4.html</link>)xml", newsNow, news);
-  assert(news.priority == 2);
+      <link>https://vnexpress.net/future.html</link>)xml", newsNow, news, readHistory, true);
+  assert(news.count == 1);
+  constexpr auto featuredNews = R"xml(<title>Tin nổi bật về nghiên cứu mới</title>
+      <pubDate>Thu, 03 Dec 2026 08:00:00 GMT</pubDate>
+      <link>https://vnexpress.net/featured.html</link>)xml";
+  considerNewsItem(featuredNews, newsNow, news, readHistory, false);
   considerNewsItem(R"xml(<title>Hội đồng quản trị bổ nhiệm CEO mới</title>
       <pubDate>Thu, 03 Dec 2026 09:30:00 GMT</pubDate>
-      <link>https://vnexpress.net/sample-5.html</link>)xml", newsNow, news);
-  assert(news.priority == 3 && strstr(news.url, "sample-5.html"));
-
-  constexpr auto otherNews = R"xml(<title>Jensen Huang điều trần</title>
-      <pubDate>Thu, 03 Dec 2026 17:00:00 +0700</pubDate>
-      <link>https://vnexpress.net/sample-1.html</link>)xml";
-  constexpr auto topNews = R"xml(<title>Hội đồng quản trị bổ nhiệm CEO mới</title>
+      <link>https://vnexpress.net/sample-5.html</link>)xml", newsNow, news, readHistory, false);
+  considerNewsItem(R"xml(<title>Hội đồng quản trị bổ nhiệm CEO mới</title>
       <pubDate>Thu, 03 Dec 2026 09:30:00 GMT</pubDate>
-      <link>https://vnexpress.net/sample-5.html?tracking=1</link>)xml";
-  NewsReadHistory readHistory;
-  readHistory.mark(news.edition, news.article);
-  DailyNews nextNews{news.edition};
-  considerNewsItem(topNews, newsNow, nextNews, readHistory);
-  assert(nextNews.article == news.article);
-  considerNewsItem(otherNews, newsNow, nextNews, readHistory);
-  considerNewsItem(topNews, newsNow, nextNews, readHistory);
-  assert(nextNews.priority == 2 && nextNews.article != news.article);
-  readHistory.mark(nextNews.edition, nextNews.article);
-  DailyNews allRead{news.edition};
-  considerNewsItem(otherNews, newsNow, allRead, readHistory);
-  considerNewsItem(topNews, newsNow, allRead, readHistory);
-  assert(allRead.article == news.article);
+      <link>https://vnexpress.net/sample-5.html?tracking=1</link>)xml", newsNow, news, readHistory, true);
+  assert(news.count == 3 && strstr(news.articles[0].url, "sample-5.html"));
+  const auto topId = news.articles[0].article;
+  assert(news.nextUnread(readHistory, topId)->article == firstId);
+  considerNewsItem(featuredNews, newsNow, news, readHistory, true);
+  assert(news.count == 3);
+  for (unsigned i = 0; i < 12; ++i) {
+    char item[256];
+    snprintf(item, sizeof(item), "<title>Science news</title>"
+             "<pubDate>Thu, 03 Dec 2026 11:%02u:00 GMT</pubDate>"
+             "<link>https://vnexpress.net/science-%u.html</link>", i, i);
+    considerNewsItem(item, newsNow, news, readHistory, false);
+  }
+  assert(news.count == 10 && strstr(news.articles[2].url, "featured.html"));
+  for (unsigned i = 0; i < news.count; ++i) {
+    const auto* unread = news.nextUnread(readHistory);
+    assert(unread == &news.articles[i]);
+    readHistory.mark(edition, unread->article);
+  }
+  assert(readHistory.limitReached(edition) && !news.nextUnread(readHistory));
   const NewsEdition followingDay{2026, 12, 4, UiLanguage::Vietnamese};
-  assert(!readHistory.contains(followingDay, news.article));
+  assert(!readHistory.contains(followingDay, topId) && !readHistory.limitReached(followingDay));
   loadUserState();
   newsReadHistory = readHistory;
   persistUserState();
   newsReadHistory = {};
   loadUserState();
-  assert(newsReadHistory.contains(news.edition, news.article));
-  assert(newsReadHistory.contains(nextNews.edition, nextNews.article));
+  assert(newsReadHistory.limitReached(edition));
+  assert(newsReadHistory.contains(edition, firstId) && newsReadHistory.contains(edition, topId));
 
   assert(useNightTheme(0));
   for (int minute = 0; minute < 24 * 60; ++minute) {

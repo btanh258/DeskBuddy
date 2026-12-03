@@ -10,8 +10,8 @@ namespace {
 
 class NewsFeedReader {
  public:
-  NewsFeedReader(time_t now, DailyNews& news, const NewsReadHistory& history)
-      : now(now), news(news), history(history) {
+  NewsFeedReader(time_t now, DailyNewsList& news, const NewsReadHistory& history, bool featured)
+      : now(now), news(news), history(history), featured(featured) {
     item.reserve(1024);
   }
 
@@ -38,7 +38,7 @@ class NewsFeedReader {
       matched = 0;
       if (inItem && validItem && item.length() >= strlen(marker)) {
         ++items;
-        considerNewsItem({item.c_str(), item.length() - strlen(marker)}, now, news, history);
+        considerNewsItem({item.c_str(), item.length() - strlen(marker)}, now, news, history, featured);
       }
       item.remove(0);
       inItem = !inItem;
@@ -50,8 +50,9 @@ class NewsFeedReader {
  private:
   static constexpr size_t maxFeedBytes = 128 * 1024, maxItemBytes = 4096;
   time_t now;
-  DailyNews& news;
+  DailyNewsList& news;
   const NewsReadHistory& history;
+  bool featured;
   String item;
   size_t received = 0, matched = 0, items = 0;
   size_t rssMatched = 0;
@@ -59,8 +60,8 @@ class NewsFeedReader {
   bool inItem = false, validItem = true;
 };
 
-bool readFeed(const char* host, const char* path, time_t now, DailyNews& out,
-              const NewsReadHistory& history) try {
+bool readFeed(const char* host, const char* path, time_t now, DailyNewsList& out,
+              const NewsReadHistory& history, bool featured) try {
   const std::lock_guard<std::mutex> lock(backgroundTlsMutex);
   WiFiClientSecure client;
   client.useBuiltinCACertBundle();
@@ -82,7 +83,7 @@ bool readFeed(const char* host, const char* path, time_t now, DailyNews& out,
 
   // Decode chunked, fixed-length and close-delimited responses without the
   // Arduino HTTPClient's extra 4 KiB heap allocation for each chunk.
-  NewsFeedReader reader(now, out, history);
+  NewsFeedReader reader(now, out, history, featured);
   http_parser parser{};
   http_parser_init(&parser, HTTP_RESPONSE);
   parser.data = &reader;
@@ -113,9 +114,9 @@ bool readFeed(const char* host, const char* path, time_t now, DailyNews& out,
       delay(2);
     }
   }
-  Serial.printf("RSS %s HTTP=%u done=%d bytes=%u items=%u selected=%08x\n",
+  Serial.printf("RSS %s HTTP=%u done=%d bytes=%u items=%u selected=%u\n",
                 path, parser.status_code, reader.complete, static_cast<unsigned>(reader.byteCount()),
-                static_cast<unsigned>(reader.itemCount()), static_cast<unsigned>(out.article));
+                static_cast<unsigned>(reader.itemCount()), out.count);
   return reader.complete && reader.isFeed();
 } catch (const std::bad_alloc&) {
   Serial.println("RSS: low memory");
@@ -124,15 +125,17 @@ bool readFeed(const char* host, const char* path, time_t now, DailyNews& out,
 
 }  // namespace
 
-bool fetchDailyNews(DailyNews& out, const NewsReadHistory& history) {
-  constexpr const char* feedsVi[] = {"/rss/the-gioi.rss", "/rss/kinh-doanh.rss", "/rss/khoa-hoc-cong-nghe.rss"};
-  constexpr const char* feedsEn[] = {"/rss/world.rss", "/rss/business.rss", "/rss/tech.rss"};
+bool fetchDailyNews(DailyNewsList& out, const NewsReadHistory& history) {
+  constexpr const char* feedsVi[] = {"/rss/tin-noi-bat.rss", "/rss/the-gioi.rss",
+                                     "/rss/kinh-doanh.rss", "/rss/khoa-hoc-cong-nghe.rss"};
+  constexpr const char* feedsEn[] = {"/rss/home.rss", "/rss/world.rss", "/rss/business.rss", "/rss/tech.rss"};
   const bool vietnamese = out.edition.language == UiLanguage::Vietnamese;
   const auto& feeds = vietnamese ? feedsVi : feedsEn;
   const char* host = vietnamese ? "vnexpress.net" : "e.vnexpress.net";
   bool received = false;
-  for (const char* path : feeds) {
-    if (readFeed(host, path, time(nullptr), out, history)) received = true;
+  for (unsigned i = 0; i < sizeof(feedsVi) / sizeof(feedsVi[0]); ++i) {
+    if (readFeed(host, feeds[i], time(nullptr), out, history, i == 0)) received = true;
   }
+  if (!received) out.count = 0;
   return received;
 }

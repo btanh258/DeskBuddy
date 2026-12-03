@@ -17,6 +17,10 @@ bool NewsReadHistory::contains(const NewsEdition& edition, uint32_t article) con
   return false;
 }
 
+bool NewsReadHistory::limitReached(const NewsEdition& edition) const {
+  return date == edition.dateKey() && articles[dailyLimit - 1] != 0;
+}
+
 void NewsReadHistory::mark(const NewsEdition& edition, uint32_t article) {
   if (!edition.year || !article || contains(edition, article)) return;
   if (date != edition.dateKey()) {
@@ -219,7 +223,17 @@ unsigned personNewsPriority(const char* headline, char (&person)[sizeof(DailyNew
 
 }  // namespace
 
-void considerNewsItem(std::string_view item, time_t now, DailyNews& best, const NewsReadHistory& history) {
+const DailyNews* DailyNewsList::nextUnread(const NewsReadHistory& history, uint32_t current) const {
+  if (history.limitReached(edition)) return nullptr;
+  for (unsigned i = 0; i < count; ++i) {
+    const auto& article = articles[i];
+    if (article.article != current && !history.contains(edition, article.article)) return &article;
+  }
+  return nullptr;
+}
+
+void considerNewsItem(std::string_view item, time_t now, DailyNewsList& list,
+                      const NewsReadHistory& history, bool featured) {
   const auto published = rssPublicationTime(element(item, "<pubDate>", "</pubDate>"));
   std::tm local{};
   if (!published || published > now) return;
@@ -228,29 +242,41 @@ void considerNewsItem(std::string_view item, time_t now, DailyNews& best, const 
 #else
   if (!localtime_r(&published, &local)) return;
 #endif
-  if (!(newsEdition(local, best.edition.language) == best.edition)) return;
-  char headline[sizeof(best.headline)], url[sizeof(best.url)], person[sizeof(best.person)] = "";
-  plainText(element(item, "<title>", "</title>"), headline);
-  const auto priority = personNewsPriority(headline, person);
-  if (!priority) return;
+  if (!(newsEdition(local, list.edition.language) == list.edition)) return;
+  DailyNews candidate{list.edition};
+  plainText(element(item, "<title>", "</title>"), candidate.headline);
+  if (!*candidate.headline) return;
+  const auto priority = personNewsPriority(candidate.headline, candidate.person);
+  if (!priority) candidate.person[0] = '\0';
+  candidate.priority = priority ? priority + 2 : featured ? 2 : 1;
+  candidate.publishedAt = published;
   const auto address = element(item, "<link>", "</link>");
-  if (address.size() >= sizeof(url) ||
-      (address.substr(0, 22) != "https://vnexpress.net/" &&
-       address.substr(0, 24) != "https://e.vnexpress.net/")) return;
-  plainText(address, url);
-  const auto article = articleId(url);
-  const bool alreadyRead = history.contains(best.edition, article);
-  const bool bestAlreadyRead = history.contains(best.edition, best.article);
-  if (best.article) {
-    if (alreadyRead && !bestAlreadyRead) return;
-    if (alreadyRead == bestAlreadyRead &&
-        (priority < best.priority || (priority == best.priority && published <= best.publishedAt))) return;
+  const std::string_view origin = list.edition.language == UiLanguage::Vietnamese ?
+      "https://vnexpress.net/" : "https://e.vnexpress.net/";
+  if (address.size() <= origin.size() || address.size() >= sizeof(candidate.url) ||
+      address.substr(0, origin.size()) != origin) return;
+  plainText(address, candidate.url);
+  candidate.article = articleId(candidate.url);
+  const bool alreadyRead = history.contains(list.edition, candidate.article);
+  if (!alreadyRead && history.limitReached(list.edition)) return;
+
+  unsigned rank = 0, duplicate = list.count;
+  for (unsigned i = 0; i < list.count; ++i) {
+    const auto& existing = list.articles[i];
+    const bool existingRead = history.contains(list.edition, existing.article);
+    const bool outranks = alreadyRead != existingRead ? !alreadyRead :
+        candidate.priority > existing.priority ||
+        (candidate.priority == existing.priority && published > existing.publishedAt);
+    if (!outranks) ++rank;
+    if (candidate.article == existing.article) {
+      if (!outranks) return;
+      duplicate = i;
+    }
   }
-  strcpy(best.headline, headline);
-  strcpy(best.person, person);
-  strcpy(best.url, url);
-  plainText(element(item, "<description>", "</description>"), best.summary);
-  best.publishedAt = published;
-  best.priority = priority;
-  best.article = article;
+  if (rank >= NewsReadHistory::dailyLimit) return;
+  plainText(element(item, "<description>", "</description>"), candidate.summary);
+  if (duplicate == list.count && list.count < NewsReadHistory::dailyLimit) ++list.count;
+  const unsigned last = duplicate < list.count ? duplicate : list.count - 1;
+  for (unsigned i = last; i > rank; --i) list.articles[i] = list.articles[i - 1];
+  list.articles[rank] = candidate;
 }

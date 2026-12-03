@@ -19,11 +19,13 @@ struct NewsEdition {
 };
 
 struct NewsReadHistory {
+  static constexpr unsigned dailyLimit = 10;
   uint32_t date = 0;
   uint32_t next = 0;
   uint32_t articles[64] = {};
 
   bool contains(const NewsEdition& edition, uint32_t article) const;
+  bool limitReached(const NewsEdition& edition) const;
   void mark(const NewsEdition& edition, uint32_t article);
 };
 
@@ -38,7 +40,15 @@ struct DailyNews {
   char url[240] = "";
 };
 
+struct DailyNewsList {
+  NewsEdition edition;
+  unsigned count = 0;
+  DailyNews articles[NewsReadHistory::dailyLimit];
+
+  const DailyNews* nextUnread(const NewsReadHistory& history, uint32_t current = 0) const;
+};
+
 NewsEdition newsEdition(const std::tm& local, UiLanguage language);
-void considerNewsItem(std::string_view item, time_t now, DailyNews& best,
-                      const NewsReadHistory& history = {});
-bool fetchDailyNews(DailyNews& out, const NewsReadHistory& history);
+void considerNewsItem(std::string_view item, time_t now, DailyNewsList& list,
+                      const NewsReadHistory& history, bool featured);
+bool fetchDailyNews(DailyNewsList& out, const NewsReadHistory& history);
