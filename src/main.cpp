@@ -439,7 +439,7 @@ bool beginGithubGet(WiFiClientSecure& client, HTTPClient& http, const String& ur
   return http.begin(client, url);
 }
 
-ReleaseAsset githubAsset(String& version) {
+ReleaseAsset githubAsset(String& version) try {
   WiFiClientSecure client;
   HTTPClient http;
   const auto& config = deviceConfig();
@@ -487,6 +487,9 @@ ReleaseAsset githubAsset(String& version) {
   updateStatus("No compatible firmware in this release");
   return {};
 #endif
+} catch (const std::bad_alloc&) {
+  updateStatus("GitHub release unavailable");
+  return {};
 }
 
 ReleaseAsset checkGithubUpdate() {
@@ -566,7 +569,7 @@ const char* receiveGithubFirmware(HTTPClient& http, int code, const ReleaseAsset
   return download.image.finish() ? nullptr : download.image.error();
 }
 
-const char* downloadGithubFirmware(const ReleaseAsset& asset, bool direct, FirmwareDownload& download, bool& retry) {
+const char* downloadGithubFirmware(const ReleaseAsset& asset, bool direct, FirmwareDownload& download, bool& retry) try {
   String url = direct ? asset.directUrl : asset.url;
   for (unsigned hop = 0; hop <= 4; ++hop) {
     WiFiClientSecure client;
@@ -599,6 +602,13 @@ const char* downloadGithubFirmware(const ReleaseAsset& asset, bool direct, Firmw
   }
   Serial.println("GitHub OTA refused an invalid or excessive redirect");
   return "Firmware download failed";
+} catch (const std::bad_alloc&) {
+  Serial.println("GitHub OTA: low memory");
+  download.image.abort();
+  download.received = 0;
+  download.total = 0;
+  retry = true;
+  return "Firmware download failed";
 }
 
 void installGithubUpdate(const ReleaseAsset& asset) {
@@ -626,10 +636,12 @@ class NetworkService {
  public:
   void run() {
     web.begin();
-    WiFi.mode(WIFI_STA);
+    const bool wifiStarted = WiFi.mode(WIFI_STA);
     if (brownoutRecovery) WiFi.setTxPower(WIFI_POWER_8_5dBm);
     WiFi.setAutoReconnect(true);
     tuyaBegin();
+    // Boot health depends on local initialization, even when the router is offline.
+    networkStarted.store(wifiStarted);
 #ifdef DESKBUDDY_WOKWI
     WiFi.begin("Wokwi-GUEST", "");
 #else
@@ -654,7 +666,6 @@ class NetworkService {
       }
     }
 #endif
-    networkStarted.store(true);
     for (;;) {
       maintainConnection();
       refreshIdlePowerPrompt(millis());

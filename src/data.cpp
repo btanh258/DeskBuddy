@@ -1,4 +1,5 @@
 #include "data.h"
+#include "background_tls.h"
 #include "device_config.h"
 #include "sim_clock.h"
 
@@ -77,7 +78,8 @@ class WeatherClient : public WiFiClientSecure {
 };
 
 bool getWeatherJson(const String& url, JsonDocument& doc,
-                    const JsonDocument& filter) {
+                    const JsonDocument& filter) try {
+  const std::lock_guard<std::mutex> lock(backgroundTlsMutex);
   WeatherClient client;
 #ifdef DESKBUDDY_WOKWI
   // Allow the simulated weather connection to obtain a date even while its clock is unset.
@@ -104,6 +106,8 @@ bool getWeatherJson(const String& url, JsonDocument& doc,
   return code == HTTP_CODE_OK &&
          !deserializeJson(doc, http.getStream(),
                           DeserializationOption::Filter(filter));
+} catch (const std::bad_alloc&) {
+  return false;
 }
 
 bool readForecast(JsonDocument& doc) {

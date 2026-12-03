@@ -1,4 +1,5 @@
 #include "data.h"
+#include "background_tls.h"
 #include "device_config.h"
 #include "printer_power.h"
 #include "sim_clock.h"
@@ -8,12 +9,15 @@
 #include <WiFiClient.h>
 #include <WiFiClientSecure.h>
 #include <ctype.h>
+#include <new>
+#include <optional>
 
 namespace {
 
 struct PrinterConnection {
   WiFiClient plain;
-  WiFiClientSecure secure;
+  std::unique_lock<std::mutex> tlsLock{backgroundTlsMutex, std::defer_lock};
+  std::optional<WiFiClientSecure> secure;
   HTTPClient http;
 
   bool open(const String& path) {
@@ -26,10 +30,14 @@ struct PrinterConnection {
     const String endpoint = String(config.printerHost) + ":" + String(config.printerPort) + path;
     if (access.printerTls) {
       if (!clockReady()) return false;
-      secure.setHandshakeTimeout(4);
-      if (*access.printerCa) secure.setCACert(access.printerCa);
-      else secure.useBuiltinCACertBundle();
-      if (!http.begin(secure, "https://" + endpoint)) return false;
+      if (!secure) {
+        tlsLock.lock();
+        secure.emplace();
+        secure->setHandshakeTimeout(4);
+        if (*access.printerCa) secure->setCACert(access.printerCa);
+        else secure->useBuiltinCACertBundle();
+      }
+      if (!http.begin(*secure, "https://" + endpoint)) return false;
       if (*access.printerApiKey) http.addHeader("X-Api-Key", access.printerApiKey);
     } else if (!http.begin(plain, "http://" + endpoint)) {
       return false;
@@ -211,8 +219,7 @@ bool wiping(const char* message) {
          strstr(lowercase, "nozzle clean");
 }
 
-bool printerStatus(PrinterData& out) {
-  PrinterConnection connection;
+bool printerStatus(PrinterConnection& connection, PrinterData& out) {
   auto& http = connection.http;
   if (!connection.open("/printer/info")) return false;
   const int code = http.GET();
@@ -235,7 +242,7 @@ bool printerStatus(PrinterData& out) {
 
 }  // namespace
 
-void fetchPrinterMetadata(const String& path, PrinterData& out, PrinterMetadataStep step) {
+void fetchPrinterMetadata(const String& path, PrinterData& out, PrinterMetadataStep step) try {
   Metadata meta{out.modelGrams, out.estTime, out.totalLayer};
   if (step == PrinterMetadataStep::Lookup) {
     Metadata info;
@@ -250,9 +257,11 @@ void fetchPrinterMetadata(const String& path, PrinterData& out, PrinterMetadataS
   out.modelGrams = meta.grams;
   out.estTime = meta.seconds;
   out.totalLayer = meta.layers;
+} catch (const std::bad_alloc&) {
+  Serial.println("Printer metadata skipped: low memory");
 }
 
-bool fetchActiveJobId(const String& path, PrinterJobId& out) {
+bool fetchActiveJobId(const String& path, PrinterJobId& out) try {
   PrinterConnection connection;
   auto& http = connection.http;
   if (!connection.open("/server/history/list?limit=1&order=desc") ||
@@ -273,13 +282,15 @@ bool fetchActiveJobId(const String& path, PrinterJobId& out) {
   strlcpy(out.id, id, sizeof(out.id));
   out.start = start;
   return true;
+} catch (const std::bad_alloc&) {
+  return false;
 }
 
 bool printerConfigured() {
   return integrationConfig().printerEnabled && *deviceConfig().printerHost;
 }
 
-bool fetchPrinter(PrinterData& out, PrinterFile& file) {
+bool fetchPrinter(PrinterData& out, PrinterFile& file) try {
   file = {};
   static constexpr char path[] =
       "/printer/objects/query?print_stats&virtual_sdcard&display_status&webhooks"
@@ -298,7 +309,7 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) {
   const int code = http.GET();
   if (code != HTTP_CODE_OK) {
     http.end();
-    return !authFailure(code, out) && code > 0 && printerStatus(out);
+    return !authFailure(code, out) && code > 0 && printerStatus(connection, out);
   }
 #ifdef DESKBUDDY_WOKWI
   seedSimulatorClock(http.header("Date").c_str());
@@ -334,7 +345,7 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) {
   const auto hooks = status["webhooks"];
   const char* klippy = hooks["state"] | "ready";
   if (strcmp(klippy, "ready") == 0 && !print["state"].is<const char*>())
-    return printerStatus(out);
+    return printerStatus(connection, out);
 
   PrinterData result;
   result.ok = true;
@@ -408,9 +419,12 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) {
   }
   out = result;
   return true;
+} catch (const std::bad_alloc&) {
+  Serial.println("Printer poll skipped: low memory");
+  return false;
 }
 
-int printerPost(const char* path) {
+int printerPost(const char* path) try {
   if (!path || (strcmp(path, "/printer/print/pause") &&
                 strcmp(path, "/printer/print/resume") &&
                 strcmp(path, "/printer/print/cancel"))) {
@@ -420,4 +434,6 @@ int printerPost(const char* path) {
   PrinterConnection connection;
   if (!connection.open(path)) return 0;
   return connection.http.POST("");
+} catch (const std::bad_alloc&) {
+  return 0;
 }

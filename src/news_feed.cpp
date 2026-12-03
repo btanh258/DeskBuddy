@@ -1,4 +1,5 @@
 #include "daily_news.h"
+#include "background_tls.h"
 #include "version.h"
 
 #include <Arduino.h>
@@ -50,7 +51,8 @@ class NewsFeedReader final : public Stream {
   bool inItem = false, validItem = true;
 };
 
-bool readFeed(const char* url, time_t now, DailyNews& out, const NewsReadHistory& history) {
+bool readFeed(const char* url, time_t now, DailyNews& out, const NewsReadHistory& history) try {
+  const std::lock_guard<std::mutex> lock(backgroundTlsMutex);
   WiFiClientSecure client;
   client.useBuiltinCACertBundle();
   client.setHandshakeTimeout(4);
@@ -65,6 +67,8 @@ bool readFeed(const char* url, time_t now, DailyNews& out, const NewsReadHistory
   if (http.GET() != HTTP_CODE_OK) return false;
   NewsFeedReader reader(now, out, history);
   return http.writeToStream(&reader) > 0;
+} catch (const std::bad_alloc&) {
+  return false;
 }
 
 }  // namespace
