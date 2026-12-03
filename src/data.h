@@ -29,8 +29,14 @@ struct WeatherData {
   int dailyCode[8] = {0};
   int dailyPrecip[8] = {0};
   char sunrise[6] = "--:--", sunset[6] = "--:--";
-  unsigned long updatedMs = 0;
+  uint32_t updatedMs = 0;
 };
+inline bool weatherFresh(const WeatherData& data, uint32_t now) {
+  return data.ok && now - data.updatedMs < WeatherFreshMs;
+}
+inline bool airQualityFresh(const WeatherData& data, uint32_t now) {
+  return data.aqi >= 0 && now - data.aqiUpdatedMs < AirQualityFreshMs;
+}
 const char* wmoText(int code);
 const char* wmoIcon(int code);  // short ASCII glyph, LVGL-safe (no emoji font)
 bool fetchWeather(WeatherData &out);

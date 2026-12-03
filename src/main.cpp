@@ -15,7 +15,6 @@
 #include <sys/time.h>
 #include <time.h>
 #include <atomic>
-#include <new>
 #include <utility>
 #include "device_config.h"
 #include "local_preferences.h"
@@ -40,7 +39,6 @@ constexpr uint32_t Second = 1000;
 constexpr uint32_t WeatherInterval = 15 * 60 * Second;
 constexpr uint32_t AirInterval = 30 * 60 * Second;
 constexpr uint32_t InternetRetry = 30 * Second;
-constexpr uint32_t DailyNewsInterval = 30 * 60 * Second;
 constexpr uint32_t PrinterInterval = 5 * Second;
 constexpr uint32_t TuyaInterval = 3 * Second;
 constexpr uint32_t PurifierInterval = 15 * Second, PurifierRetry = 60 * Second;
@@ -51,7 +49,7 @@ constexpr unsigned PurifierConfirmAttempts = 3;
 std::atomic<bool> networkStarted{false};
 bool brownoutRecovery = false;
 std::atomic<DisplayActivity> displayActivity{DisplayActivity::Visible};
-std::atomic<UiLanguage> newsLanguage{UiLanguage::English};
+std::atomic<bool> weatherRefreshOnWake{false};
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
 std::atomic<bool> sleepRequested{false}, sleepGranted{false};
 #endif
@@ -80,8 +78,6 @@ enum Change : uint32_t {
   UpdateStatusChanged = 1 << 12,
   IdlePowerPromptChanged = 1 << 13,
   TuyaDoneBase = 1 << 14,  // Four consecutive bits, one per device.
-  DailyNewsChanged = 1 << 18,
-  NewsRefreshDone = 1 << 19,
 };
 
 struct Snapshot {
@@ -96,7 +92,6 @@ struct Snapshot {
   char ip[16] = "--";
   char setupPassword[11] = "";
   bool updateAvailable = false;
-  const char* newsRefreshMessage = nullptr;
   char wifiMessage[80] = "";
   char updateMessage[80] = "";
   char toast[80] = "";
@@ -110,44 +105,24 @@ struct Snapshot {
 
 QueueHandle_t commands = nullptr;
 QueueHandle_t internetRequests = nullptr, internetResults = nullptr;
-enum class InternetPoll : uint8_t { Weather, AirQuality, DailyNews };
-// The HTTP task owns this buffer until it sends back the DailyNews result.
-DailyNewsList* newsCache = nullptr;
-struct InternetRequest {
-  InternetPoll kind;
-  NewsEdition edition;
-  NewsReadHistory readHistory;
-  bool manual = false;
-};
+enum class InternetPoll : uint8_t { Weather, AirQuality };
 struct InternetResult {
   InternetPoll kind;
   bool success = false;
   WeatherData data;
-  NewsEdition edition;
-  bool manual = false;
 };
 
 void internetLoop(void*) {
   for (;;) {
-    InternetRequest request;
-    xQueueReceive(internetRequests, &request, portMAX_DELAY);
-    const auto kind = request.kind;
-    InternetResult result{kind, false, {}, {}};
+    InternetPoll kind;
+    xQueueReceive(internetRequests, &kind, portMAX_DELAY);
+    InternetResult result{kind};
 #ifdef DESKBUDDY_PROFILE
     const auto started = profileClock();
 #endif
-    if (kind == InternetPoll::DailyNews) {
-      result.edition = request.edition;
-      result.manual = request.manual;
-      newsCache->edition = request.edition;
-      newsCache->count = 0;
-      result.success = fetchDailyNews(*newsCache, request.readHistory);
-    } else {
-      result.success = kind == InternetPoll::Weather ? fetchWeather(result.data) : fetchAirQuality(result.data);
-    }
+    result.success = kind == InternetPoll::Weather ? fetchWeather(result.data) : fetchAirQuality(result.data);
 #ifdef DESKBUDDY_PROFILE
-    profileNetworkPoll(kind == InternetPoll::Weather ? "weather" :
-                       kind == InternetPoll::AirQuality ? "aqi" : "news", profileClock() - started);
+    profileNetworkPoll(kind == InternetPoll::Weather ? "weather" : "aqi", profileClock() - started);
     profileInternetReport();
 #endif
     if (kind == InternetPoll::Weather) Serial.println(result.success ? "Forecast received" : "Forecast failed");
@@ -158,7 +133,6 @@ SemaphoreHandle_t snapshotLock = nullptr;
 // Only the network task mutates network; only the UI loop reads mailbox copies.
 Snapshot network;
 Snapshot mailbox;
-DailyNews* newsMailbox = nullptr;
 
 void publish(uint32_t changes) {
   xSemaphoreTake(snapshotLock, portMAX_DELAY);
@@ -188,7 +162,6 @@ void paintNetwork(bool render, bool screenVisible, bool quietHours, bool keepAla
   static uint32_t pendingPaint = 0;
   static char pendingError[96], pendingCompletion[72], pendingNotice[96];
   static bool errorQuiet = false, completionQuiet = false;
-  DailyNews latestNews;
 
   if (xSemaphoreTake(snapshotLock, 0) != pdTRUE) return;
   const uint32_t changes = mailbox.changes;
@@ -196,15 +169,11 @@ void paintNetwork(bool render, bool screenVisible, bool quietHours, bool keepAla
     view = mailbox;
     mailbox.changes = 0;
   }
-  const bool paintNews = render && ((pendingPaint | changes) & DailyNewsChanged) && newsMailbox;
-  if (paintNews) latestNews = *newsMailbox;
   xSemaphoreGive(snapshotLock);
   pendingPaint |= changes;
   if (changes & PrinterChanged) g_printerCache = view.printer;
   if (render) {
     if (pendingPaint & WeatherChanged) uiUpdateWeather(view.weather);
-    if (paintNews) uiUpdateDailyNews(latestNews);
-    if (pendingPaint & NewsRefreshDone) uiFinishNewsRefresh(view.newsRefreshMessage);
     if (pendingPaint & PurifierChanged) uiUpdatePurifier(view.purifier);
     if (pendingPaint & PurifierCommandDone) uiPurifierPowerDone();
     if (pendingPaint & (PrinterChanged | LightsChanged)) uiUpdatePrinter(g_printerCache, view.plug);
@@ -688,7 +657,7 @@ class NetworkService {
 #endif
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
       } else if (sleepRequested.load() && !portalActive() && !web.isOpen() &&
-                 !githubInstallPending && !newsRefreshPending && !internetBusy && !observedPrint &&
+                 !githubInstallPending && !internetBusy && !observedPrint &&
                  !network.printer.jobActive && !*network.printer.phase) {
         // Finish network work before letting the UI task stop Wi-Fi and sleep.
         sleepGranted.store(true);
@@ -708,8 +677,8 @@ class NetworkService {
           installGithubUpdate(asset);
         } else {
           web.process();
-          if (!(newsRefreshPending && pollDailyNews()) && !uxQueueMessagesWaiting(commands) && !pollOne() &&
-              !uxQueueMessagesWaiting(commands) && !pollDailyNews()) servicePrinterExtras();
+          if (!uxQueueMessagesWaiting(commands) && !pollOne() &&
+              !uxQueueMessagesWaiting(commands)) servicePrinterExtras();
         }
       }
 #ifdef DESKBUDDY_PROFILE
@@ -733,9 +702,6 @@ class NetworkService {
   unsigned purifierConfirmLeft = 0;
   bool purifierTargetOn = false;
   bool internetBusy = false, printerReadback = false;
-  NewsEdition lastNewsEdition;
-  uint32_t nextNewsFetch = 0, nextDailyNewsCheck = 0;
-  bool newsRefreshPending = false, newsFetchInProgress = false, newsFetchSucceeded = false;
   bool githubCheckPending = false, githubInstallPending = false;
   ReleaseAsset githubCandidate;
 
@@ -746,10 +712,10 @@ class NetworkService {
 
   void refreshIdlePowerPrompt(uint32_t now) {
     const auto& printer = network.printer;
-    const bool idle = online && !portalActive() && plugSampleFresh(network.plug, now, PlugIdleFreshMs) &&
-                      network.plug.on &&
-                      plugOffState(printer, printerSampleFresh(printer, now)) == PlugOffState::Idle;
-    const auto prompt = idlePower.update(now, idle, printerCooledForPowerOff(printer));
+    auto observation = IdlePowerObservation::Unavailable;
+    if (portalActive()) observation = IdlePowerObservation::NotIdle;
+    else if (online) observation = observeIdlePower(printer, network.plug, now);
+    const auto prompt = idlePower.update(now, observation, printerCooledForPowerOff(printer));
     if (prompt != network.idlePowerPrompt) {
       network.idlePowerPrompt = prompt;
       publish(IdlePowerPromptChanged);
@@ -806,10 +772,6 @@ class NetworkService {
   void disconnect() {
     if (!online) return;
     online = false;
-    if (newsRefreshPending) {
-      newsRefreshPending = false;
-      finishNewsRefresh("Wi-Fi offline");
-    }
     githubCheckPending = githubInstallPending = printerReadback = false;
     githubCandidate = {};
     setUpdateAvailable(false);
@@ -1029,72 +991,17 @@ class NetworkService {
     return false;
   }
 
-  void finishNewsRefresh(const char* message) {
-    network.newsRefreshMessage = message;
-    publish(NewsRefreshDone);
-  }
-
-  NewsEdition currentNewsEdition() const {
-    const time_t wall = time(nullptr);
-    std::tm local{};
-    if (wall < ClockValidSince || !localtime_r(&wall, &local)) return {};
-    return newsEdition(local, newsLanguage.load(std::memory_order_relaxed));
-  }
-
-  bool selectUnreadNews(const NewsEdition& date) {
-    if (newsFetchInProgress || !newsCache || !(newsCache->edition == date)) return false;
-    xSemaphoreTake(snapshotLock, portMAX_DELAY);
-    const uint32_t current = newsMailbox->edition == date ? newsMailbox->article : 0;
-    const auto* article = newsCache->nextUnread(newsReadHistory, current);
-    if (article) {
-      *newsMailbox = *article;
-      mailbox.changes |= DailyNewsChanged;
-    }
-    xSemaphoreGive(snapshotLock);
-    return article != nullptr;
-  }
-
   void collectInternet() {
     if (!internetBusy) return;
     InternetResult result;
     if (xQueueReceive(internetResults, &result, 0) != pdTRUE) return;
     internetBusy = false;
-    if (result.kind == InternetPoll::DailyNews) newsFetchInProgress = false;
-    if (!online) {
-      if (result.manual) finishNewsRefresh("Wi-Fi offline");
-      return;
-    }
-    if (result.kind == InternetPoll::DailyNews) {
-      if (!(result.edition == currentNewsEdition())) {
-        if (result.manual) finishNewsRefresh(nullptr);
-        return;
-      }
-      lastNewsEdition = result.edition;
-      newsFetchSucceeded = result.success;
-      nextNewsFetch = millis() + (result.success ? DailyNewsInterval : 5 * 60 * Second);
-      const bool unread = result.success && (result.manual || !newsMailbox->article ||
-                          !(newsMailbox->edition == lastNewsEdition)) && selectUnreadNews(lastNewsEdition);
-      xSemaphoreTake(snapshotLock, portMAX_DELAY);
-      const bool sameEdition = newsMailbox->edition == lastNewsEdition;
-      if (!sameEdition || (!newsMailbox->article && newsCache->count)) {
-        *newsMailbox = newsCache->count ? newsCache->articles[0] : DailyNews{lastNewsEdition};
-        mailbox.changes |= DailyNewsChanged;
-      }
-      const bool hasNews = newsMailbox->article;
-      xSemaphoreGive(snapshotLock);
-      if (result.manual) {
-        const char* message = !result.success ? "Could not load news" :
-                              unread ? nullptr : hasNews ? "No unread news today" : "No matching news";
-        finishNewsRefresh(message);
-      }
-      return;
-    }
+    if (!online) return;
     auto& cached = network.weather;
     const bool forecast = result.kind == InternetPoll::Weather;
-    if (!result.success) {
-      polls[forecast ? 0 : 1] = millis() + InternetRetry;
-      return;
-    }
+    polls[forecast ? 0 : 1] = millis() +
+        (result.success ? (forecast ? WeatherInterval : AirInterval) : InternetRetry);
+    if (!result.success) return;
     if (forecast) {
       result.data.aqi = cached.aqi;
       result.data.aqiUpdatedMs = cached.aqiUpdatedMs;
@@ -1110,53 +1017,10 @@ class NetworkService {
     publish(WeatherChanged);
   }
 
-  bool requestInternet(const InternetRequest& request) {
+  bool requestInternet(InternetPoll request) {
     if (internetBusy || githubCheckPending || githubInstallPending || !internetRequests) return false;
     internetBusy = xQueueSend(internetRequests, &request, 0) == pdTRUE;
     return internetBusy;
-  }
-
-  bool pollDailyNews() {
-    const bool manual = newsRefreshPending;
-    if (!newsMailbox || !newsCache || (!manual && pollingActivity != DisplayActivity::Visible)) return false;
-    const uint32_t now = millis();
-    if (!manual && !due(now, nextDailyNewsCheck)) return false;
-    nextDailyNewsCheck = now + Second;
-    const auto date = currentNewsEdition();
-    if (!date.year) {
-      if (manual) {
-        newsRefreshPending = false;
-        finishNewsRefresh("Wait for network time to sync");
-      }
-      return false;
-    }
-    if (manual && selectUnreadNews(date)) {
-      newsRefreshPending = false;
-      finishNewsRefresh(nullptr);
-      return true;
-    }
-    if (internetBusy) return false;
-    const bool sameEdition = lastNewsEdition == date;
-    const bool hasNews = newsMailbox->edition == date && newsMailbox->article;
-    InternetRequest request{InternetPoll::DailyNews, date, {}, manual};
-    xSemaphoreTake(snapshotLock, portMAX_DELAY);
-    request.readHistory = newsReadHistory;
-    xSemaphoreGive(snapshotLock);
-    const bool limitReached = request.readHistory.limitReached(date);
-    if (sameEdition && (limitReached || !due(now, nextNewsFetch))) {
-      if (manual) {
-        newsRefreshPending = false;
-        finishNewsRefresh(hasNews || limitReached ? "No unread news today" :
-                          newsFetchSucceeded ? "No matching news" : "Could not load news");
-      }
-      return false;
-    }
-    if (!manual && newsCache->edition == date &&
-        newsCache->nextUnread(request.readHistory, hasNews ? newsMailbox->article : 0)) return false;
-    if (!requestInternet(request)) return false;
-    newsFetchInProgress = true;
-    newsRefreshPending = false;
-    return true;
   }
 
   template<typename State, typename Read>
@@ -1201,6 +1065,13 @@ class NetworkService {
   bool pollOne() {
     const uint32_t now = millis();
     const auto activity = displayActivity.load(std::memory_order_relaxed);
+    if (weatherRefreshOnWake.exchange(false, std::memory_order_relaxed)) {
+      if (!weatherFresh(network.weather, now)) {
+        polls[0] = now;
+        nextPoll = 0;
+      }
+      if (!airQualityFresh(network.weather, now)) polls[1] = now;
+    }
     if (activity != pollingActivity) {
       if (activity == DisplayActivity::Visible) {
         polls[2] = polls[3] = polls[4] = now;
@@ -1274,7 +1145,7 @@ class NetworkService {
 #endif
       if (index < 2) {
         const auto kind = index == 0 ? InternetPoll::Weather : InternetPoll::AirQuality;
-        if (!requestInternet({kind, {}, {}})) continue;
+        if (!requestInternet(kind)) continue;
       } else if (index == 3) {
         pollLight(nextTuya);
         if (activity != DisplayActivity::ExtendedDark) nextTuya = (nextTuya + 1) % 4;
@@ -1284,7 +1155,7 @@ class NetworkService {
         publish(PurifierChanged);
       }
       nextPoll = (index + 1) % count;
-      polls[index] = millis() + (index == 4 ? purifierPollInterval() : intervals[index]);
+      if (index >= 3) polls[index] = millis() + (index == 4 ? purifierPollInterval() : intervals[index]);
       return true;
     }
     return false;
@@ -1338,14 +1209,6 @@ class NetworkService {
 
   void handleAction(const Command& command) {
     using Action = NetworkAction;
-    if (command.action == Action::RefreshDailyNews) {
-      const auto date = currentNewsEdition();
-      if (newsMailbox && date.year && selectUnreadNews(date)) finishNewsRefresh(nullptr);
-      else if (!online || portalActive()) finishNewsRefresh("Wi-Fi offline");
-      else if (!newsMailbox || !newsCache || !internetRequests) finishNewsRefresh("Could not load news");
-      else newsRefreshPending = true;
-      return;
-    }
     if (command.action == Action::WifiSetup) {
       openPortal();
       return;
@@ -1518,7 +1381,7 @@ class NetworkService {
         }
         return;
       case Action::EnableWebUpdate: web.open(); return;
-      case Action::WifiSetup: case Action::WifiCancelSetup: case Action::RefreshDailyNews: return;
+      case Action::WifiSetup: case Action::WifiCancelSetup: return;
     }
     if (printer) {
       if (printerResponse == HTTP_CODE_UNAUTHORIZED || printerResponse == HTTP_CODE_FORBIDDEN)
@@ -1535,15 +1398,6 @@ void networkLoop(void*) {
   services.run();
 }
 }  // namespace
-
-void rememberDailyNewsRead(const DailyNews& news) {
-  if (!snapshotLock || !news.article) return;
-  xSemaphoreTake(snapshotLock, portMAX_DELAY);
-  const bool firstRead = !newsReadHistory.contains(news.edition, news.article);
-  if (firstRead) newsReadHistory.mark(news.edition, news.article);
-  xSemaphoreGive(snapshotLock);
-  if (firstRead) persistUserState();
-}
 
 bool networkRequest(NetworkAction action, int a, int b, int c) {
   if (action == NetworkAction::PrinterPause || action == NetworkAction::PrinterCancel ||
@@ -1667,11 +1521,8 @@ void setup() {
   if (!brownoutRecovery && !nightWake) beepTouch();
 
   snapshotLock = xSemaphoreCreateMutex();
-  newsMailbox = new (std::nothrow) DailyNews;
-  newsCache = new (std::nothrow) DailyNewsList;
   commands = xQueueCreate(8, sizeof(Command));
-  newsLanguage.store(uiLanguage, std::memory_order_relaxed);
-  internetRequests = xQueueCreate(1, sizeof(InternetRequest));
+  internetRequests = xQueueCreate(1, sizeof(InternetPoll));
   internetResults = xQueueCreate(1, sizeof(InternetResult));
   if (!internetRequests || !internetResults ||
       xTaskCreatePinnedToCore(internetLoop, "deskbuddy-http", 8192, nullptr, 1,
@@ -1701,7 +1552,6 @@ void loop() {
   const auto uiStarted = profileClock();
 #endif
   uiTick();
-  newsLanguage.store(uiLanguage, std::memory_order_relaxed);
 #ifdef DESKBUDDY_PROFILE
   profileUiTick(profileClock() - uiStarted);
   profileUiReport();
@@ -1710,6 +1560,7 @@ void loop() {
   const uint32_t now = millis();
   const auto activity = uiDisplayActivity(now);
   const bool becameVisible = activity == DisplayActivity::Visible && activity != previousActivity;
+  if (becameVisible) weatherRefreshOnWake.store(true, std::memory_order_relaxed);
   if (activity != previousActivity) {
     displayActivity.store(activity, std::memory_order_relaxed);
     previousActivity = activity;

@@ -20,8 +20,7 @@ enum class NetworkAction {
   GithubInstallUpdate,
   EnableWebUpdate,
   WifiSetup,
-  WifiCancelSetup,
-  RefreshDailyNews
+  WifiCancelSetup
 };
 
 inline constexpr int BulbOffDelays[] = {5, 10, 30, 60};
@@ -59,6 +58,3 @@ bool networkRequest(NetworkAction action, int a = 0, int b = 0, int c = 0);
 
 bool networkRequestForPrint(NetworkAction action, uint32_t session);
 bool networkReplyToIdlePower(bool turnOff, uint32_t prompt);
-
-struct DailyNews;
-void rememberDailyNewsRead(const DailyNews& news);

@@ -36,7 +36,7 @@ constexpr int layerTextWidth = 113;
 constexpr int timeLeftTextWidth = 114;
 
 enum Page { Home, Lights, Printer, Work, Timer, Settings, PageCount };
-enum class View { Main, Menu, Weather, News, Purifier, Hourly, Daily, Bulb, BulbPresets, BulbTimer, Terrarium, FishTank, Plug, PrintDetails, PrintJob, PrintStatus,
+enum class View { Main, Menu, Weather, Purifier, Hourly, Daily, Bulb, BulbPresets, BulbTimer, Terrarium, FishTank, Plug, PrintDetails, PrintJob, PrintStatus,
                   WorkReminders, Medicine, Stopwatch, Alarms, Presets, Display, Wifi, Update, System, Language };
 constexpr bool isTimerTab(View tab) {
   return tab == View::Main || tab == View::Stopwatch || tab == View::Alarms;
@@ -57,7 +57,7 @@ enum Control {
   Backlight, FlipDisplay, SoundToggle, WorkToggle, WorkPause, WaterPlus,
   MedCount, MedTime, MedToggle, ReminderDone, ReminderSnooze,
   TimeEditHour, TimeEditMinute, TimeEditDone, TimeEditCancel, AwakeMode, CycleTheme, SetLanguage,
-  SleepToggle, SleepTime, RefreshNews, OpenView, OpenPage
+  SleepToggle, SleepTime, OpenView, OpenPage
 };
 static_assert(OpenPage < 64 && PageCount <= 8);
 enum class PrintConfirm { None, Pause, Cancel };
@@ -80,8 +80,7 @@ constexpr const char* weekdays[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "S
 
 struct Fields {
   lv_obj_t *clock, *date, *temp, *weather, *weatherArt, *location, *air, *airPill, *forecastTitle;
-  lv_obj_t *lunar, *newsPreview, *newsHeading, *newsBody, *newsCredit, *newsSource;
-  lv_obj_t* newsRefreshButton;
+  lv_obj_t* lunar;
   lv_obj_t *weatherValue[4];
   struct ForecastColumn { lv_obj_t *heading, *top, *bottom; };
   ForecastColumn overviewHourly[overviewColumns];
@@ -124,9 +123,6 @@ bool plugPowerRenderedFresh = false;
 long stopwatchRenderedHundredths = -1;
 uint32_t stopwatchPaintAt = 0;
 WeatherData weatherData;
-DailyNews dailyNews;
-NewsEdition shownNewsEdition;
-bool newsRefreshInProgress = false;
 PurifierData purifierData;
 PrinterData printerData;
 BulbState bulbData;
@@ -838,7 +834,6 @@ void headerIcon(lv_obj_t* parent, View icon) {
     case View::Menu: iconLabel(parent, x, y, menuIcon); break;
     case View::Weather: illustrate(parent, x, y, Artwork::Weather); break;
     case View::Purifier: illustrate(parent, x, y, Artwork::Purifier); break;
-    case View::News: illustrate(parent, x, y, Artwork::Clock); break;
     case View::Terrarium: illustrate(parent, x, y, Artwork::Plant); break;
     case View::FishTank: illustrate(parent, x, y, Artwork::Fish); break;
     case View::Hourly: case View::Daily: illustrate(parent, x, y, Artwork::Forecast); break;
@@ -1034,70 +1029,7 @@ void buildPurifier() {
   }
 }
 
-void paintDailyNews() {
-  if (!fields.newsPreview && !fields.newsBody) return;
-  const bool available = dailyNews.publishedAt && dailyNews.edition == shownNewsEdition;
-  const char* status = shownNewsEdition.year ? "No matching news" : WaitingForTime;
-  if (fields.newsPreview) {
-    if (available && *dailyNews.person &&
-        strncmp(dailyNews.person, dailyNews.headline, strlen(dailyNews.person)) != 0)
-      lv_label_set_text_fmt(fields.newsPreview, "%s " LV_SYMBOL_BULLET " %s", dailyNews.person, dailyNews.headline);
-    else if (available) lv_label_set_text(fields.newsPreview, dailyNews.headline);
-    else put(fields.newsPreview, shownNewsEdition.year ? "No news yet" : status);
-  }
-  if (!fields.newsBody) return;
-  hidden(fields.newsHeading, !available);
-  hidden(fields.newsCredit, !available);
-  hidden(fields.newsSource, !available);
-  if (!available) {
-    put(fields.newsBody, status);
-    return;
-  }
-  rememberDailyNewsRead(dailyNews);
-  putRaw(fields.newsHeading, dailyNews.headline);
-  putRaw(fields.newsBody, dailyNews.summary);
-  std::tm local{};
-  char published[24] = "";
-  if (localtime_r(&dailyNews.publishedAt, &local))
-    strftime(published, sizeof(published), "%d/%m %H:%M", &local);
-  format(fields.newsCredit, "%s " LV_SYMBOL_BULLET " %s",
-         vietnamese() ? "VnExpress" : "VnExpress International", published);
-  putRaw(fields.newsSource, dailyNews.url);
-}
-
-void paintNewsRefreshButton() {
-  caption(fields.newsRefreshButton, newsRefreshInProgress ? "Refreshing..." : "Refresh");
-  enabled(fields.newsRefreshButton, !newsRefreshInProgress);
-}
-
-void buildDailyNews() {
-  header("Today's news", true);
-  auto* reader = box(body, margin, contentTop, contentWidth, footerY - contentTop - margin, surface, cardRadius);
-  lv_obj_add_flag(reader, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_set_scroll_dir(reader, LV_DIR_VER);
-  lv_obj_set_scrollbar_mode(reader, LV_SCROLLBAR_MODE_AUTO);
-  color(reader, night ? sky : accent, LV_PART_SCROLLBAR);
-  lv_obj_set_style_width(reader, 3, LV_PART_SCROLLBAR);
-  lv_obj_set_style_radius(reader, 2, LV_PART_SCROLLBAR);
-  lv_obj_set_style_pad_all(reader, 12, 0);
-  lv_obj_set_style_pad_row(reader, 9, 0);
-  lv_obj_set_flex_flow(reader, LV_FLEX_FLOW_COLUMN);
-  constexpr int readerWidth = contentWidth - 24;
-  fields.newsCredit = label(reader, "", 0, 0, readerWidth, &lv_font_montserrat_12, muted);
-  fields.newsHeading = wrappedLabel(reader, "", 0, 0, readerWidth, &lv_font_montserrat_20, accent);
-  fields.newsBody = wrappedLabel(reader, "", 0, 0, readerWidth);
-  lv_obj_set_style_text_line_space(fields.newsBody, 3, 0);
-  fields.newsSource = wrappedLabel(reader, "", 0, 0, readerWidth, &lv_font_montserrat_12, muted);
-  fields.newsRefreshButton = button(body, "Refresh", margin, footerY, contentWidth, actionHeight,
-                                   RefreshNews, 0, green);
-  paintNewsRefreshButton();
-}
-
 void buildHome() {
-  if (view == View::News) {
-    buildDailyNews();
-    return;
-  }
   if (view == View::Weather) {
     buildWeatherOverview();
     return;
@@ -1150,14 +1082,6 @@ void buildHome() {
   fields.clock = label(timeCard, "--:--", 2, 58, cardWidth - 4, &lv_font_montserrat_48, text, LV_TEXT_ALIGN_CENTER);
   fields.date = label(timeCard, "Syncing time", 4, 114, cardWidth - 8, &lv_font_montserrat_16, muted, LV_TEXT_ALIGN_CENTER);
   fields.lunar = label(timeCard, "", 4, 139, cardWidth - 8, &lv_font_montserrat_14, muted, LV_TEXT_ALIGN_CENTER);
-  auto* news = button(timeCard, "", margin, margin, innerWidth, 52,
-                         OpenView, static_cast<int>(View::News), selectedSurface);
-  label(news, "Today's news", 4, 4, innerWidth - 8, &lv_font_montserrat_12, accent, LV_TEXT_ALIGN_CENTER);
-  fields.newsPreview = label(news, "", 4, 20, innerWidth - 8, &lv_font_montserrat_12, muted,
-                                LV_TEXT_ALIGN_CENTER);
-  lv_obj_set_style_text_line_space(fields.newsPreview, -4, 0);
-  lv_obj_set_height(fields.newsPreview, 30);
-
   constexpr int glyphWidth = 56, glyphHeight = 44;
   fields.weatherArt = box(climate, (cardWidth - glyphWidth) / 2, 13, glyphWidth, glyphHeight, surface);
   lv_obj_set_style_bg_opa(fields.weatherArt, LV_OPA_TRANSP, 0);
@@ -1406,14 +1330,6 @@ void buildPrinter() {
   fields.resumeButton = button(body, "Resume", 164, footerY, 148, actionHeight, PrinterToggle, 1, green);
 }
 
-bool weatherFresh(const WeatherData& data, uint32_t now) {
-  return data.ok && now - data.updatedMs < WeatherFreshMs;
-}
-
-bool airQualityFresh(const WeatherData& data, uint32_t now) {
-  return data.aqi >= 0 && now - data.aqiUpdatedMs < AirQualityFreshMs;
-}
-
 bool printerFresh() {
   return printerSampleFresh(printerData, millis());
 }
@@ -1636,7 +1552,6 @@ void rebuildPage() {
     case Home:
       buildHome();
       uiUpdateWeather(weatherData);
-      paintDailyNews();
       break;
     case Timer:
       buildTimer();
@@ -1895,15 +1810,6 @@ void interact(lv_event_t* event) {
       break;
     }
     case OpenPage: pendingPage = argument; break;
-    case RefreshNews:
-      if (newsRefreshInProgress) break;
-      if (!networkRequest(NetworkAction::RefreshDailyNews)) {
-        uiShowToast("Network busy. Try again.");
-        break;
-      }
-      newsRefreshInProgress = true;
-      paintNewsRefreshButton();
-      break;
     case ForecastMode: rain = !rain; uiUpdateWeather(weatherData); break;
     case CountdownPreset:
       undoSeconds = 0;
@@ -2145,7 +2051,6 @@ bool uiTrackSwipe(lv_indev_t* input, lv_indev_data_t& sample) {
     sample.state = LV_INDEV_STATE_RELEASED;
     return false;
   }
-  if (view == View::News) return false;
   if (pressed) {
     if (!swipeHeld) {
       start = sample.point;
@@ -2421,11 +2326,6 @@ void uiUpdateClock() {
   if (active != Home) return;
   struct tm local{};
   const bool valid = now >= ClockValidSince && localtime_r(&now, &local);
-  const NewsEdition today = valid ? newsEdition(local, uiLanguage) : NewsEdition{};
-  if (!(today == shownNewsEdition)) {
-    shownNewsEdition = today;
-    paintDailyNews();
-  }
   const bool moon = !valid || nightWeatherAt(local.tm_hour);
   if (moon != moonWeather) {
     moonWeather = moon;
@@ -2452,20 +2352,6 @@ void uiUpdateClock() {
   if (lunar.day)
     format(fields.lunar, lunar.leap ? "Lunar %02u/%02u leap" : "Lunar %02u/%02u", lunar.day, lunar.month);
   else put(fields.lunar, "");
-}
-
-void uiUpdateDailyNews(const DailyNews& news) {
-  const bool newArticle = dailyNews.article != news.article || !(dailyNews.edition == news.edition);
-  dailyNews = news;
-  paintDailyNews();
-  if (newArticle && fields.newsBody)
-    lv_obj_scroll_to_y(lv_obj_get_parent(fields.newsBody), 0, LV_ANIM_OFF);
-}
-
-void uiFinishNewsRefresh(const char* message) {
-  newsRefreshInProgress = false;
-  paintNewsRefreshButton();
-  if (message && view == View::News) uiShowToast(message);
 }
 
 namespace {

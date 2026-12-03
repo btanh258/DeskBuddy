@@ -12,7 +12,7 @@ Vuốt ngang trên trang chính hoặc chọn **Menu** để chuyển thẳng t�
 
 | Màn hình | Chức năng |
 | --- | --- |
-| **Home** | Giờ NTP, ngày dương, ngày âm Việt Nam, nhiệt độ, thời tiết và AQI. Chạm **Tin nổi bật hôm nay** để đọc tóm tắt và xem nguồn. Chạm thẻ thời tiết để mở **Weather**, xem số liệu hiện tại và dự báo **24 hours** hoặc **7 days**. |
+| **Home** | Giờ NTP, ngày dương, ngày âm Việt Nam, nhiệt độ, thời tiết và AQI. Chạm thẻ thời tiết để mở **Weather**, xem số liệu hiện tại và dự báo **24 hours** hoặc **7 days**. |
 | **Devices** | Chạm một thẻ để bật/tắt hoặc nhấn giữ để mở tùy chọn. **Bedroom** có độ sáng, tông trắng, chế độ cài sẵn và hẹn tắt. **Terrarium** và **Fish Tank** hiển thị trạng thái kết nối. **Plug i7** hiển thị công suất (W) và dòng điện (A). **Purifier** hiển thị PM2.5, chế độ, nhiệt độ, độ ẩm và tuổi thọ lõi lọc khi đã cấu hình máy lọc. |
 | **3D Printer** | Trạng thái, tiến độ, lớp in, thời gian còn lại và **Pause/Resume**. **Details** có thông số máy, dữ liệu lệnh in và thông báo. Giao diện ẩn dữ liệu Moonraker hết hạn sau 15 giây và công suất ổ cắm hết hạn sau 20 giây. DeskBuddy nhắc tắt nguồn sau 30 phút rảnh khi máy đã nguội. |
 | **Work** | Điều khiển phiên làm việc, theo dõi nhắc vận động và uống nước, ghi thêm cốc nước. **Reminders** có hướng dẫn nghỉ mắt 20-20-20. **Medicine** có lịch từ một đến bốn liều mỗi ngày. |
@@ -66,6 +66,6 @@ Trong VS Code, chạy **Wokwi: Start Simulator**. Có thể bấm chạm hoặc 
 ## Mã nguồn và tài liệu
 
 - `src/main.cpp` điều phối firmware và các dịch vụ mạng. `src/ui.cpp` chứa giao diện LVGL. `src/panel.cpp` xử lý màn hình, cảm ứng và đèn nền.
-- `src/data.cpp`, `src/printer.cpp` và `src/tuya.cpp` xử lý dữ liệu thời tiết, máy in và thiết bị Tuya. `src/daily_news.cpp` lọc tin trong ngày và `src/lunar_calendar.cpp` đổi ngày âm Việt Nam.
+- `src/data.cpp`, `src/printer.cpp` và `src/tuya.cpp` xử lý dữ liệu thời tiết, máy in và thiết bị Tuya. `src/lunar_calendar.cpp` đổi ngày âm Việt Nam.
 - `src/reminders.cpp` và `src/sound.cpp` xử lý lịch nhắc, bộ đếm và âm thanh. `partitions.csv` bố trí hai phân vùng OTA cho flash 4 MB.
 - [Kiểm tra trên board thật](docs/CHECKLIST.md) · [Đo hiệu năng](docs/PERFORMANCE.md) · [Giấy phép MIT](LICENSE)

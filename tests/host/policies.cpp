@@ -4,7 +4,6 @@
 #include "printer_power.h"
 #include "printer_phase.h"
 #include "cst_touch.h"
-#include "daily_news.h"
 #include "lunar_calendar.h"
 #include "night_sleep.h"
 #include "runtime.h"
@@ -109,63 +108,18 @@ int main() {
   civil.tm_year = 200;
   assert(!vietnameseLunarDate(civil).day);
 
-  constexpr time_t newsNow = 1796299200;  // 2026-12-03 12:00 UTC
-  const NewsEdition edition{2026, 12, 3, UiLanguage::Vietnamese};
-  DailyNewsList news{edition};
-  NewsReadHistory readHistory;
-  constexpr auto hearing = R"xml(<title>Jensen Huang điều trần</title>
-      <pubDate>Thu, 03 Dec 2026 17:00:00 +0700</pubDate>
-      <link>https://vnexpress.net/sample-1.html</link>
-      <description><![CDATA[<a href="/"><img src="/img"></a>CEO Nvidia &amp; các nghị sĩ.]]></description>)xml";
-  considerNewsItem(hearing, newsNow, news, readHistory, false);
-  assert(news.count == 1 && news.articles[0].publishedAt == 1796292000);
-  assert(strcmp(news.articles[0].summary, "CEO Nvidia & các nghị sĩ.") == 0);
-  const auto firstId = news.articles[0].article;
-  considerNewsItem(R"xml(<title>Warren Buffett qua đời</title>
-      <pubDate>Wed, 02 Dec 2026 10:00:00 GMT</pubDate>
-      <link>https://vnexpress.net/old.html</link>)xml", newsNow, news, readHistory, true);
-  considerNewsItem(R"xml(<title>CEO Nvidia Jensen Huang trở lại</title>
-      <pubDate>Thu, 03 Dec 2026 13:01:00 GMT</pubDate>
-      <link>https://vnexpress.net/future.html</link>)xml", newsNow, news, readHistory, true);
-  assert(news.count == 1);
-  constexpr auto featuredNews = R"xml(<title>Tin nổi bật về nghiên cứu mới</title>
-      <pubDate>Thu, 03 Dec 2026 08:00:00 GMT</pubDate>
-      <link>https://vnexpress.net/featured.html</link>)xml";
-  considerNewsItem(featuredNews, newsNow, news, readHistory, false);
-  considerNewsItem(R"xml(<title>Hội đồng quản trị bổ nhiệm CEO mới</title>
-      <pubDate>Thu, 03 Dec 2026 09:30:00 GMT</pubDate>
-      <link>https://vnexpress.net/sample-5.html</link>)xml", newsNow, news, readHistory, false);
-  considerNewsItem(R"xml(<title>Hội đồng quản trị bổ nhiệm CEO mới</title>
-      <pubDate>Thu, 03 Dec 2026 09:30:00 GMT</pubDate>
-      <link>https://vnexpress.net/sample-5.html?tracking=1</link>)xml", newsNow, news, readHistory, true);
-  assert(news.count == 3 && strstr(news.articles[0].url, "sample-5.html"));
-  const auto topId = news.articles[0].article;
-  assert(news.nextUnread(readHistory, topId)->article == firstId);
-  considerNewsItem(featuredNews, newsNow, news, readHistory, true);
-  assert(news.count == 3);
-  for (unsigned i = 0; i < 12; ++i) {
-    char item[256];
-    snprintf(item, sizeof(item), "<title>Science news</title>"
-             "<pubDate>Thu, 03 Dec 2026 11:%02u:00 GMT</pubDate>"
-             "<link>https://vnexpress.net/science-%u.html</link>", i, i);
-    considerNewsItem(item, newsNow, news, readHistory, false);
-  }
-  assert(news.count == 10 && strstr(news.articles[2].url, "featured.html"));
-  for (unsigned i = 0; i < news.count; ++i) {
-    const auto* unread = news.nextUnread(readHistory);
-    assert(unread == &news.articles[i]);
-    readHistory.mark(edition, unread->article);
-  }
-  assert(readHistory.limitReached(edition) && !news.nextUnread(readHistory));
-  const NewsEdition followingDay{2026, 12, 4, UiLanguage::Vietnamese};
-  assert(!readHistory.contains(followingDay, topId) && !readHistory.limitReached(followingDay));
   loadUserState();
-  newsReadHistory = readHistory;
-  persistUserState();
-  newsReadHistory = {};
-  loadUserState();
-  assert(newsReadHistory.limitReached(edition));
-  assert(newsReadHistory.contains(edition, firstId) && newsReadHistory.contains(edition, topId));
+
+  WeatherData weather;
+  assert(!weatherFresh(weather, 0) && !airQualityFresh(weather, 0));
+  const uint32_t weatherSample = UINT32_MAX - 100;
+  weather.ok = true;
+  weather.updatedMs = weather.aqiUpdatedMs = weatherSample;
+  weather.aqi = 42;
+  assert(weatherFresh(weather, weatherSample + WeatherFreshMs - 1));
+  assert(!weatherFresh(weather, weatherSample + WeatherFreshMs));
+  assert(airQualityFresh(weather, weatherSample + AirQualityFreshMs - 1));
+  assert(!airQualityFresh(weather, weatherSample + AirQualityFreshMs));
 
   assert(useNightTheme(0));
   for (int minute = 0; minute < 24 * 60; ++minute) {
@@ -241,6 +195,19 @@ int main() {
   printer.issue = PrinterIssue::Unauthorized;
   assert(!canTurnPlugOff(printer, true));
 
+  plug.on = true;
+  assert(observeIdlePower(printer, plug, sampledAt) == IdlePowerObservation::NotIdle);
+  printer.issue = PrinterIssue::None;
+  assert(observeIdlePower(printer, plug, sampledAt) == IdlePowerObservation::Idle);
+  printer.jobActive = true;
+  plug.ok = false;
+  assert(observeIdlePower(printer, plug, sampledAt) == IdlePowerObservation::NotIdle);
+  printer.jobActive = false;
+  assert(observeIdlePower(printer, plug, sampledAt) == IdlePowerObservation::Unavailable);
+  plug.ok = true;
+  plug.on = false;
+  assert(observeIdlePower(printer, plug, sampledAt + PrinterFreshMs) == IdlePowerObservation::NotIdle);
+
   uint8_t touch[7] = {0, 0, 1, 0, 120, 0, 160};
   int x = -1, y = -1;
   assert(decodeCstTouch(touch, 320, 240, x, y) == TouchSample::Pressed && x == 160 && y == 119);
@@ -272,23 +239,40 @@ int main() {
 
   PrinterIdlePowerPrompt idlePrompt;
   const auto interval = PrinterIdlePowerPrompt::IntervalMs;
+  const auto maxGap = PrinterIdlePowerPrompt::MaxObservationGapMs;
+  const auto idle = IdlePowerObservation::Idle;
+  const auto unavailable = IdlePowerObservation::Unavailable;
+  const auto notIdle = IdlePowerObservation::NotIdle;
   const uint32_t idleStart = UINT32_MAX - 100;
-  assert(idlePrompt.update(idleStart, true, true) == 0);
-  assert(idlePrompt.update(idleStart + interval - 1, true, true) == 0);
-  const uint32_t first = idlePrompt.update(idleStart + interval, true, true);
-  assert(first && idlePrompt.update(idleStart + interval + 1, true, true) == first);
+  auto observeUntilDue = [&](uint32_t from) {
+    for (uint32_t elapsed = 0; elapsed < interval; elapsed += maxGap / 2)
+      assert(idlePrompt.update(from + elapsed, idle, true) == 0);
+    assert(idlePrompt.update(from + interval - 1, idle, true) == 0);
+  };
+  observeUntilDue(idleStart);
+  assert(idlePrompt.update(idleStart + interval, unavailable, true) == 0);
+  const uint32_t first = idlePrompt.update(idleStart + interval + 5000, idle, true);
+  assert(first && idlePrompt.update(idleStart + interval + 5001, idle, true) == first);
   const uint32_t replyAt = idleStart + interval + 60000;
+  assert(idlePrompt.update(replyAt, idle, true) == first);
   assert(idlePrompt.defer(first, replyAt));
   assert(!idlePrompt.defer(first, replyAt));
-  assert(idlePrompt.update(replyAt + interval - 1, true, true) == 0);
-  assert(idlePrompt.update(replyAt + interval, true, false) == 0);
-  const uint32_t second = idlePrompt.update(replyAt + interval + 1, true, true);
-  assert(second && second != first && !idlePrompt.defer(first, replyAt + interval + 1));
-  assert(idlePrompt.update(replyAt + interval + 2, false, true) == 0);
-  assert(!idlePrompt.defer(second, replyAt + interval + 2));
-  assert(idlePrompt.update(replyAt + interval + 3, true, true) == 0);
-  assert(idlePrompt.update(replyAt + interval * 2 + 2, true, true) == 0);
-  assert(idlePrompt.update(replyAt + interval * 2 + 3, true, true) != 0);
+  observeUntilDue(replyAt);
+  assert(idlePrompt.update(replyAt + interval, idle, false) == 0);
+  const auto dueAt = replyAt + interval + 1;
+  const uint32_t second = idlePrompt.update(dueAt, idle, true);
+  assert(second && second != first && !idlePrompt.defer(first, dueAt));
+  assert(idlePrompt.update(dueAt + 1, unavailable, true) == 0);
+  assert(!idlePrompt.defer(second, dueAt + 1));
+  const uint32_t restored = idlePrompt.update(dueAt + 5000, idle, true);
+  assert(restored && restored != second);
+  assert(idlePrompt.update(dueAt + 5001, notIdle, true) == 0);
+  assert(!idlePrompt.defer(restored, dueAt + 5001));
+  const auto nextIdleAt = dueAt + 5002;
+  observeUntilDue(nextIdleAt);
+  assert(idlePrompt.update(nextIdleAt + interval, idle, true) != 0);
+  assert(idlePrompt.update(nextIdleAt + interval + 1, unavailable, true) == 0);
+  assert(idlePrompt.update(nextIdleAt + interval + maxGap, idle, true) == 0);
 
   firmware::Version oldVersion, newVersion;
   assert(oldVersion.parse("2.0.1") && newVersion.parse("v2.0.2"));
