@@ -179,9 +179,8 @@ struct ColoredIcon {
   Ink rgb = accent;
 };
 
-void color(lv_obj_t* object, Ink rgb, lv_style_selector_t selector = 0) {
+void color(lv_obj_t* object, lv_color_t value, lv_style_selector_t selector = 0) {
   lv_style_value_t previous{};
-  const lv_color_t value = pigment(rgb);
   if (lv_obj_get_local_style_prop(object, LV_STYLE_BG_COLOR, &previous, selector) != LV_STYLE_RES_FOUND ||
       previous.color.full != value.full)
     lv_obj_set_style_bg_color(object, value, selector);
@@ -190,12 +189,19 @@ void color(lv_obj_t* object, Ink rgb, lv_style_selector_t selector = 0) {
     lv_obj_set_style_bg_opa(object, LV_OPA_COVER, selector);
 }
 
-void textColor(lv_obj_t* object, Ink rgb, lv_style_selector_t selector = 0) {
+void color(lv_obj_t* object, Ink rgb, lv_style_selector_t selector = 0) {
+  color(object, pigment(rgb), selector);
+}
+
+void textColor(lv_obj_t* object, lv_color_t value, lv_style_selector_t selector = 0) {
   lv_style_value_t previous{};
-  const lv_color_t value = pigment(rgb);
   if (lv_obj_get_local_style_prop(object, LV_STYLE_TEXT_COLOR, &previous, selector) != LV_STYLE_RES_FOUND ||
       previous.color.full != value.full)
     lv_obj_set_style_text_color(object, value, selector);
+}
+
+void textColor(lv_obj_t* object, Ink rgb, lv_style_selector_t selector = 0) {
+  textColor(object, pigment(rgb), selector);
 }
 
 void position(lv_obj_t* object, lv_obj_t* parent, int x, int y) {
@@ -343,14 +349,14 @@ void format(lv_obj_t* object, const char* fmt, Args... args) {
 
 constexpr ColoredIcon menuIcon{LV_SYMBOL_BARS, accent}, backIcon{LV_SYMBOL_LEFT, accent};
 constexpr ColoredIcon soundIcon{LV_SYMBOL_VOLUME_MID, purple}, wifiIcon{LV_SYMBOL_WIFI, blue};
-constexpr ColoredIcon updateIcon{LV_SYMBOL_DOWNLOAD, accent}, bellIcon{LV_SYMBOL_BELL, amber};
+constexpr ColoredIcon updateIcon{LV_SYMBOL_DOWNLOAD, amber}, bellIcon{LV_SYMBOL_BELL, amber};
 constexpr ColoredIcon eyeIcon{LV_SYMBOL_EYE_OPEN, accent}, waterIcon{LV_SYMBOL_TINT, blue};
 constexpr ColoredIcon languageIcon{LV_SYMBOL_KEYBOARD, accent}, systemIcon{LV_SYMBOL_SETTINGS, accent};
 
 void iconText(lv_obj_t* field, const char* value, ColoredIcon icon) {
   const auto ink = lv_obj_has_state(lv_obj_get_parent(field), LV_STATE_DISABLED) ? muted : icon.rgb;
   lv_label_set_recolor(field, true);
-  format(field, "#%06lX %s# %s", static_cast<unsigned long>(night ? tones[ink].night : tones[ink].day), icon.symbol, tr(value));
+  format(field, "#%06lX %s# %s", static_cast<unsigned long>(iconRgb(ink)), icon.symbol, tr(value));
 }
 
 void bind(lv_obj_t* object, lv_event_code_t event, Control control, int argument) {
@@ -371,9 +377,11 @@ void buttonColors(lv_obj_t* object, Ink fill) {
     case amber: pressed = amberPressed; foreground = onFill; break;
     case danger: pressed = dangerPressed; foreground = onFill; break;
   }
-  color(object, fill);
-  color(object, pressed, LV_STATE_PRESSED);
-  textColor(object, foreground);
+  // Dark solid fills give white button icons contrast in either palette.
+  const bool useDarkFill = foreground == onFill && fill != warmWhite && fill != coolWhite;
+  color(object, paint(fill, night && !useDarkFill));
+  color(object, paint(pressed, night && !useDarkFill), LV_STATE_PRESSED);
+  textColor(object, paint(foreground, night && !useDarkFill));
 }
 
 lv_obj_t* button(lv_obj_t* parent, const char* value, int x, int y, int w, int h,
@@ -537,7 +545,7 @@ void drawWeatherGlyph(lv_event_t* event) {
     lv_draw_rect_dsc_t style;
     lv_draw_rect_dsc_init(&style);
     style.radius = scale(radius);
-    style.bg_color = pigment(rgb);
+    style.bg_color = rgb == surface ? pigment(rgb) : lv_color_hex(iconRgb(rgb));
     const lv_area_t area = {
         static_cast<lv_coord_t>(bounds.x1 + scale(x)), static_cast<lv_coord_t>(bounds.y1 + scale(y)),
         static_cast<lv_coord_t>(bounds.x1 + scale(x + w) - 1),
@@ -547,7 +555,7 @@ void drawWeatherGlyph(lv_event_t* event) {
   const auto line = [&](int x, int y, int u, int v, Ink rgb) {
     lv_draw_line_dsc_t style;
     lv_draw_line_dsc_init(&style);
-    style.color = pigment(rgb);
+    style.color = lv_color_hex(iconRgb(rgb));
     style.width = scale(1);
     const lv_point_t from = {static_cast<lv_coord_t>(bounds.x1 + scale(x)), static_cast<lv_coord_t>(bounds.y1 + scale(y))};
     const lv_point_t to = {static_cast<lv_coord_t>(bounds.x1 + scale(u)), static_cast<lv_coord_t>(bounds.y1 + scale(v))};
@@ -616,7 +624,8 @@ void drawArtwork(lv_event_t* event) {
   const auto shape = [&](int x, int y, int w, int h, int radius, Ink fill) {
     lv_draw_rect_dsc_t style;
     lv_draw_rect_dsc_init(&style);
-    style.bg_color = pigment(fill);
+    const bool background = fill == canvas || fill == selectedSurface || fill == activeNavigation;
+    style.bg_color = background ? paint(fill, night && fill != activeNavigation) : lv_color_hex(iconRgb(fill));
     style.radius = radius;
     const lv_area_t area = {
       static_cast<lv_coord_t>(bounds.x1 + x), static_cast<lv_coord_t>(bounds.y1 + y),
@@ -627,7 +636,7 @@ void drawArtwork(lv_event_t* event) {
   const auto stroke = [&](int x, int y, int u, int v, Ink fill, int thickness = 2, bool roundStart = true) {
     lv_draw_line_dsc_t style;
     lv_draw_line_dsc_init(&style);
-    style.color = pigment(fill);
+    style.color = lv_color_hex(iconRgb(fill));
     style.width = thickness;
     style.round_start = roundStart;
     style.round_end = true;
@@ -672,7 +681,7 @@ void drawArtwork(lv_event_t* event) {
     case Artwork::Fish: {
       lv_draw_rect_dsc_t tail;
       lv_draw_rect_dsc_init(&tail);
-      tail.bg_color = pigment(blue);
+      tail.bg_color = lv_color_hex(iconRgb(blue));
       const lv_point_t points[] = {
         {static_cast<lv_coord_t>(bounds.x1 + 4), static_cast<lv_coord_t>(bounds.y1 + 8)},
         {static_cast<lv_coord_t>(bounds.x1 + 12), static_cast<lv_coord_t>(bounds.y1 + 14)},
@@ -717,7 +726,7 @@ void drawArtwork(lv_event_t* event) {
       lv_draw_arc_dsc_t ring;
       lv_draw_arc_dsc_init(&ring);
       ring.width = 2;
-      ring.color = pigment(ink);
+      ring.color = lv_color_hex(iconRgb(ink));
       const lv_point_t center{static_cast<lv_coord_t>(bounds.x1 + 14), static_cast<lv_coord_t>(bounds.y1 + 14)};
       lv_draw_arc(draw, &ring, &center, 10, 0, 360);
       stroke(14, 10, 14, 14, ink);
@@ -783,6 +792,17 @@ void drawArtwork(lv_event_t* event) {
       shape(10, 10, 8, 10, 3, blue);
       stroke(9, 17, 10, 21, inset);
       break;
+    case Artwork::System:
+      for (const int pin : {9, 14, 19}) {
+        stroke(pin, 3, pin, 7, primary);
+        stroke(pin, 21, pin, 25, primary);
+        stroke(3, pin, 7, pin, primary);
+        stroke(21, pin, 25, pin, primary);
+      }
+      shape(6, 6, 17, 17, 3, primary);
+      shape(8, 8, 13, 13, 2, inset);
+      shape(11, 11, 7, 7, 1, primary);
+      break;
   }
 }
 
@@ -795,9 +815,14 @@ lv_obj_t* illustrate(lv_obj_t* parent, int x, int y, Artwork art, Ink ink = acce
   return image;
 }
 
+void symbolLabel(lv_obj_t* parent, int x, int y, int w, const lv_font_t* font, ColoredIcon icon) {
+  auto* symbol = label(parent, icon.symbol, x, y, w, font, icon.rgb, LV_TEXT_ALIGN_CENTER);
+  textColor(symbol, lv_color_hex(iconRgb(icon.rgb)));
+}
+
 void iconLabel(lv_obj_t* parent, int x, int y, ColoredIcon icon) {
   const auto* font = &lv_font_montserrat_20;
-  label(parent, icon.symbol, x, y + (28 - font->line_height) / 2, 28, font, icon.rgb, LV_TEXT_ALIGN_CENTER);
+  symbolLabel(parent, x, y + (28 - font->line_height) / 2, 28, font, icon);
 }
 
 void pageIcon(lv_obj_t* parent, Page page, int x, int y, bool selected = false) {
@@ -942,7 +967,7 @@ lv_obj_t* forecastSummaryCard(const char* title, int x, int y, View target) {
   lv_obj_align(heading, LV_ALIGN_TOP_LEFT, 8, 4);
   lv_obj_set_width(heading, weatherTabWidth - 34);
   lv_obj_set_style_text_align(heading, LV_TEXT_ALIGN_LEFT, 0);
-  label(card, LV_SYMBOL_RIGHT, weatherTabWidth - 23, 6, 15, &lv_font_montserrat_12, accent, LV_TEXT_ALIGN_CENTER);
+  symbolLabel(card, weatherTabWidth - 23, 6, 15, &lv_font_montserrat_12, {LV_SYMBOL_RIGHT, accent});
   box(card, margin, 24, weatherTabWidth - 2 * margin, 1, raised);
   return card;
 }
@@ -1133,7 +1158,7 @@ void buildHome() {
   lv_obj_set_style_text_line_space(fields.newsPreview, -4, 0);
   lv_obj_set_height(fields.newsPreview, 30);
 
-  label(climate, LV_SYMBOL_RIGHT, cardWidth - 26, 10, 16, &lv_font_montserrat_14, accent, LV_TEXT_ALIGN_CENTER);
+  symbolLabel(climate, cardWidth - 26, 10, 16, &lv_font_montserrat_14, {LV_SYMBOL_RIGHT, accent});
   constexpr int glyphWidth = 56, glyphHeight = 44;
   fields.weatherArt = box(climate, (cardWidth - glyphWidth) / 2, 13, glyphWidth, glyphHeight, surface);
   lv_obj_set_style_bg_opa(fields.weatherArt, LV_OPA_TRANSP, 0);
@@ -1545,7 +1570,7 @@ void buildSettings() {
     viewRow("Display & sound", margin, contentTop, contentWidth, rowHeight, View::Display, soundIcon);
     viewRow("Wi-Fi", margin, 120, contentWidth, rowHeight, View::Wifi, wifiIcon);
     viewRow("Update", margin, 180, 148, rowHeight, View::Update, updateIcon);
-    viewRow("System", 164, 180, 148, rowHeight, View::System, systemIcon);
+    viewRow("System", 164, 180, 148, rowHeight, View::System, Artwork::System);
   }
 }
 

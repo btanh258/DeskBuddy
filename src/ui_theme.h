@@ -35,4 +35,21 @@ static_assert(sizeof(tones) / sizeof(tones[0]) == aqiMaroon + 1);
 inline lv_color_t paint(Ink ink, bool night) {
   return lv_color_hex(night ? tones[ink].night : tones[ink].day);
 }
+
+// Shared foreground colors chosen for contrast against both card palettes.
+constexpr uint32_t iconRgb(Ink ink) {
+  switch (ink) {
+    case accent: return 0x438869;
+    case green: return 0x458B63;
+    case amber: return 0xA46B30;
+    case blue: return 0x437FA8;
+    case danger: return 0xBE554D;
+    case muted: return 0x847D78;
+    case greenPressed: return 0x2D7B53;
+    case purple: return 0x9871AA;
+    case gold: return 0xAD771D;
+    case sky: return 0x4B7EA2;
+    default: return tones[ink].day;
+  }
+}
 }  // namespace desk_ui
