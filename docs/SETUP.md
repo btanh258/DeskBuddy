@@ -21,6 +21,8 @@ Khi DeskBuddy đang chạy, mỗi thông báo mới bật đèn nền trong 30 g
 
 Tắt đèn nền vẫn giữ thông báo. Nếu có thông báo khác đến, DeskBuddy đưa nó lên trước và tính lại thời gian sáng. Xử lý thông báo trên cùng để trở lại thông báo trước còn hiệu lực. Lời nhắc tắt nguồn máy in tự rút khi điều kiện tắt nguồn không còn thỏa mãn.
 
+Trên trang máy in, trạng thái mất kết nối hoặc lỗi xác thực Moonraker hiện giữa màn hình trong 2 giây. Hộp trạng thái này tự ẩn và không bật đèn nền.
+
 ## Ngủ sâu ban đêm
 
 Trên bản CYD ST7789, mở **Settings → System** để bật hoặc tắt **Deep sleep** và đặt giờ bắt đầu, kết thúc. Mặc định là 23:00–07:00 theo giờ địa phương. Trong khung giờ đã đặt, DeskBuddy có thể ngủ sâu khi đã hết 30 phút không thao tác, kể cả khi chọn **Awake Always**. Báo thức hoặc đếm ngược vừa reo cũng bắt đầu lại khoảng chờ này. Đồng hồ cần có giờ hợp lệ. DeskBuddy hoãn lần vào ngủ khi có bộ đếm ngược đang đặt, stopwatch đang chạy, hộp thoại đang mở, máy in đang in hoặc Pause, hoặc khi cổng cấu hình hay cập nhật đang hoạt động.

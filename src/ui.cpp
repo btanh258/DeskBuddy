@@ -122,6 +122,7 @@ bool printerOfflineNotified = false;
 PrintConfirm printConfirm = PrintConfirm::None;
 uint32_t printConfirmAt = 0, printConfirmSession = 0;
 uint32_t plugArmedAt = 0, tickAt = 0;
+uint32_t printerConnectionToastAt = 0;
 bool printerRenderedFresh = false, weatherRenderedFresh = false, aqiRenderedFresh = false;
 bool plugPowerRenderedFresh = false;
 long stopwatchRenderedHundredths = -1;
@@ -141,6 +142,7 @@ constexpr char WaitingForTime[] = "Waiting for NTP";
 #endif
 char setupPassword[11] = "";
 lv_obj_t *body = nullptr, *headerPanel = nullptr, *reminder = nullptr;
+lv_obj_t* printerConnectionToast = nullptr;
 lv_obj_t* forecastHeaderButton = nullptr;
 bool purifierPowerPending = false;
 uint8_t tuyaPending = 0;
@@ -1671,6 +1673,22 @@ void saveNoticeProgress() {
   }
 }
 
+void clearPrinterConnectionToast() {
+  if (!printerConnectionToast) return;
+  lv_obj_del(printerConnectionToast);
+  printerConnectionToast = nullptr;
+}
+
+void showPrinterConnectionToast(const char* status) {
+  if (!body || reminder) return;
+  clearPrinterConnectionToast();
+  printerConnectionToast = dialogFrame(lv_layer_top(), 16, 84, 288, 72, raised);
+  auto* message = wrappedLabel(printerConnectionToast, status, 0, 0, 260);
+  lv_obj_set_style_text_align(message, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_center(message);
+  printerConnectionToastAt = millis();
+}
+
 void clearNoticeView() {
   if (reminder) {
     lv_obj_add_flag(reminder, LV_OBJ_FLAG_HIDDEN);
@@ -2169,6 +2187,8 @@ void uiTick() {
     undoSeconds = 0;
     uiUpdateTimer();
   }
+  if (printerConnectionToast && millis() - printerConnectionToastAt >= 2000)
+    clearPrinterConnectionToast();
   if (!backlightSleeping && active == Home &&
       (weatherRenderedFresh != weatherFresh(weatherData, now) ||
        aqiRenderedFresh != airQualityFresh(weatherData, now))) uiUpdateWeather(weatherData);
@@ -2285,6 +2305,7 @@ void uiMutePrinterReminder() {
 
 bool uiShowReminder(int kind, int slot, const char* title, const char* message, bool audible) {
   if (!body) return false;
+  clearPrinterConnectionToast();
   saveNoticeProgress();
   auto same = std::find_if(notices.begin(), notices.end(), [&](const Notice& n) {
     return n.kind == kind && n.slot == slot &&
@@ -2793,7 +2814,7 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug) {
                             printer.issue == PrinterIssue::NotConfigured ? "Printer not configured" : "Printer offline";
   if (!fresh && !printerOfflineNotified && printer.issue != PrinterIssue::NotConfigured) {
     printerOfflineNotified = true;
-    uiShowToast(unavailable);
+    showPrinterConnectionToast(unavailable);
   } else if (fresh) {
     printerOfflineNotified = false;
   }
