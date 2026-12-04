@@ -28,17 +28,19 @@ void sleep(const NightSleepPlan& plan, bool stopWifi) {
     Serial.println("Deep sleep deferred: BOOT pin is low");
     return;
   }
-  if (plan.wakeAt <= now) return;
+  const time_t seconds = plan.endAt ? plan.wakeAt - now : nightSleepTestSeconds;
+  if (seconds <= 0) return;
 
   auto result = esp_sleep_enable_ext0_wakeup(wakeButton, LOW);
   if (result == ESP_OK) result = rtc_gpio_pullup_en(wakeButton);
   if (result == ESP_OK)
-    result = esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(plan.wakeAt - now) * 1000000);
+    result = esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(seconds) * 1000000);
   if (result == ESP_OK) result = gpio_hold_en(backlight);
   if (result == ESP_OK) {
     gpio_deep_sleep_hold_en();
     savedSleep = plan;
-    Serial.printf("Deep sleep, wake epoch=%lld\n", static_cast<long long>(plan.wakeAt));
+    if (plan.endAt) Serial.printf("Deep sleep, wake epoch=%lld\n", static_cast<long long>(plan.wakeAt));
+    else Serial.printf("Deep sleep test, wake after %lld s or BOOT\n", static_cast<long long>(seconds));
     Serial.flush();
     const bool wifiStopped = stopWifi && esp_wifi_stop() == ESP_OK;
     result = esp_deep_sleep_try_to_start();
@@ -54,7 +56,7 @@ void sleep(const NightSleepPlan& plan, bool stopWifi) {
 }
 }  // namespace
 
-bool restoreNightSleep() {
+bool restoreNightSleep(bool& testWake) {
   const auto cause = esp_sleep_get_wakeup_cause();
   if (cause != ESP_SLEEP_WAKEUP_UNDEFINED) rtc_gpio_deinit(wakeButton);
   pinMode(wakeButton, INPUT_PULLUP);
@@ -68,6 +70,7 @@ bool restoreNightSleep() {
 
   previousSleep = savedSleep;
   savedSleep = {};
+  testWake = previousSleep.wakeAt != 0 && previousSleep.endAt == 0;
   if (previousSleep.wakeAt) g_timer.swAccumMs = savedStopwatchMs;
   if (cause == ESP_SLEEP_WAKEUP_EXT0) {
     const auto pressedAt = millis();

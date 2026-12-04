@@ -17,11 +17,11 @@ Nếu board thực tế dùng ILI9341, thay `-DST7789_2_DRIVER=1` bằng `-DILI9
 
 ## Thông báo và thời gian sáng màn hình
 
-Khi DeskBuddy đang chạy, mỗi thông báo mới bật đèn nền trong 30 giây, sau đó áp dụng thời gian **Awake**. Với **Awake 10 giây**, nếu không chạm, màn hình tắt ở giây thứ 40. Với **Awake Always**, màn hình tiếp tục sáng. Báo thức và đếm ngược kết thúc dùng trực tiếp thời gian **Awake** như trước.
+Khi DeskBuddy đang chạy, mỗi lời nhắc mới bật đèn nền trong 30 giây, sau đó áp dụng thời gian **Awake**. Với **Awake 10 giây**, nếu không chạm, màn hình tắt ở giây thứ 40. Với **Awake Always**, màn hình tiếp tục sáng. Báo thức và đếm ngược kết thúc dùng trực tiếp thời gian **Awake** như trước.
 
 Tắt đèn nền vẫn giữ thông báo. Nếu có thông báo khác đến, DeskBuddy đưa nó lên trước và tính lại thời gian sáng. Xử lý thông báo trên cùng để trở lại thông báo trước còn hiệu lực. Lời nhắc tắt nguồn máy in tự rút khi điều kiện tắt nguồn không còn thỏa mãn.
 
-Trên trang máy in, trạng thái mất kết nối hoặc lỗi xác thực Moonraker hiện giữa màn hình trong 2 giây. Hộp trạng thái này tự ẩn và không bật đèn nền.
+Thông báo ngắn về trạng thái và phản hồi lệnh, như Wi-Fi ngoại tuyến, máy in mất kết nối hoặc thiết bị không phản hồi, bật đèn nền và hiện giữa màn hình trong 2 giây. Sau khi thông báo tự ẩn, màn hình tiếp tục sáng theo **Awake**. Với **Awake 10 giây**, màn hình tắt ở giây thứ 12 nếu bạn không chạm.
 
 ## Ngủ sâu ban đêm
 
@@ -31,6 +31,8 @@ Trên bản CYD ST7789, mở **Settings → System** để bật hoặc tắt **
 - Nếu không có báo thức trong khung giờ, ESP32 thức ở giờ kết thúc. Nhấn rồi nhả **BOOT** trước mốc đã hẹn sẽ đưa thiết bị trở lại giấc ngủ.
 
 Trong Deep Sleep, DeskBuddy tạm dừng Wi‑Fi, các lời nhắc Work và việc theo dõi máy in. Nhấn **BOOT** để gọi dậy thủ công. Cảm ứng vẫn gọi dậy đèn nền trong trạng thái tắt màn hình thông thường. Thời gian thức thực tế phụ thuộc sai số đồng hồ RTC trên board.
+
+Trong **Settings → System**, nhấn **Test deep sleep** để thử ngay ngoài khung giờ tự động, kể cả khi đã tắt lịch ngủ sâu. Nhấn **BOOT** để thức sớm hoặc chờ khoảng 60 giây. Sau khi thức, DeskBuddy hiện thông báo **Đã thức sau khi thử ngủ sâu**. Dừng bộ đếm hoặc stopwatch đang chạy và hoàn tất cập nhật firmware trước khi thử.
 
 ## Ngôn ngữ
 

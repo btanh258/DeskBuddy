@@ -36,13 +36,21 @@ int main() {
   NotificationWake wake;
   constexpr uint32_t noticeAt = UINT32_MAX - 100;
   assert(wake.canDim(noticeAt + 10000, noticeAt, 10000));  // Ordinary alarm.
-  wake.start(noticeAt);
+  wake.start(noticeAt, 30000);
+  wake.start(noticeAt + 5000, 2000);  // A brief toast cannot cut a reminder short.
   assert(!wake.canDim(noticeAt + 39999, noticeAt, 10000));
-  wake.start(noticeAt + 39000);  // A new notice extends the entire window.
+  wake.start(noticeAt + 39000, 30000);  // A new notice extends the entire window.
   assert(!wake.canDim(noticeAt + 78999, noticeAt, 10000));
   assert(!wake.canDim(noticeAt + 79000, noticeAt + 78000, 10000));
   assert(wake.canDim(noticeAt + 88000, noticeAt + 78000, 10000));
   assert(!wake.canDim(noticeAt + 88000, noticeAt, 0));  // Awake Always.
+  wake.start(noticeAt + 100000, 2000);
+  assert(!wake.canDim(noticeAt + 111999, noticeAt + 100000, 10000));
+  assert(wake.canDim(noticeAt + 112000, noticeAt + 100000, 10000));
+  wake.start(noticeAt + 120000, 30000);
+  wake.start(noticeAt + 149000, 2000);  // The toast ends after the reminder's hold.
+  assert(!wake.canDim(noticeAt + 160999, noticeAt + 149000, 10000));
+  assert(wake.canDim(noticeAt + 161000, noticeAt + 149000, 10000));
 
 #ifdef _WIN32
   _putenv_s("TZ", "UTC0");
@@ -59,6 +67,11 @@ int main() {
   assert(!planNightSleep(evening - 1).wakeAt);
   assert(!planNightSleep(morning).wakeAt);
   const auto morningWake = planNightSleep(evening);
+  const auto testWake = planNightSleepTest(evening);
+  assert(testWake.wakeAt == evening + nightSleepTestSeconds && !testWake.endAt);
+  assert(!resumeNightSleep(evening + 5, testWake).wakeAt);
+  assert(!inAlarmWakeWindow(testWake.wakeAt, testWake));
+  assert(planNightSleepTest(0).wakeAt == nightSleepTestSeconds);
   assert(morningWake.wakeAt == morning && morningWake.endAt == morning);
   assert(resumeNightSleep(evening + 600, morningWake).wakeAt == morning);
   assert(!resumeNightSleep(morning, morningWake).wakeAt);

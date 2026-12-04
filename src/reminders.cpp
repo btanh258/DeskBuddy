@@ -162,7 +162,8 @@ NightSleepPlan planNightSleep(time_t now) {
 }
 
 NightSleepPlan resumeNightSleep(time_t now, const NightSleepPlan& previous) {
-  return nightSleepSettings.enabled && now >= ClockValidSince && now < previous.wakeAt ? previous : NightSleepPlan{};
+  return previous.endAt && nightSleepSettings.enabled && now >= ClockValidSince && now < previous.wakeAt
+      ? previous : NightSleepPlan{};
 }
 
 bool inAlarmWakeWindow(time_t now, const NightSleepPlan& previous) {

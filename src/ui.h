@@ -41,7 +41,7 @@ void uiSetWifi(const char* ssid, const char* ip, const char* setupPassword);
 void uiSetUpdateAvailable(bool available);
 void uiSetWifiStatus(const char* message);
 void uiSetUpdateStatus(const char* message);
-void uiShowToast(const char* msg);  // Dismissible status message
+void uiShowToast(const char* msg);  // Brief, non-modal status message
 void uiBacklight(int pct);      // 10..100
 int uiAwakeSeconds();          // zero keeps the backlight on
 void uiLoadAwakeSeconds(int seconds);

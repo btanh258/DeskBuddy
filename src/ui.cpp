@@ -61,7 +61,7 @@ enum Control {
   Backlight, FlipDisplay, SoundToggle, WorkToggle, WorkPause, WaterPlus,
   MedCount, MedTime, MedToggle, ReminderDone, ReminderSnooze,
   TimeEditHour, TimeEditMinute, TimeEditDone, TimeEditCancel, AwakeMode, CycleTheme, SetLanguage,
-  SleepToggle, SleepTime, OpenView, OpenPage
+  SleepToggle, SleepTime, SleepTest, OpenView, OpenPage
 };
 static_assert(OpenPage < 64 && PageCount <= 8);
 enum class PrintConfirm { None, Pause, Cancel };
@@ -122,7 +122,7 @@ bool printerOfflineNotified = false;
 PrintConfirm printConfirm = PrintConfirm::None;
 uint32_t printConfirmAt = 0, printConfirmSession = 0;
 uint32_t plugArmedAt = 0, tickAt = 0;
-uint32_t printerConnectionToastAt = 0;
+uint32_t toastAt = 0;
 bool printerRenderedFresh = false, weatherRenderedFresh = false, aqiRenderedFresh = false;
 bool plugPowerRenderedFresh = false;
 long stopwatchRenderedHundredths = -1;
@@ -142,7 +142,7 @@ constexpr char WaitingForTime[] = "Waiting for NTP";
 #endif
 char setupPassword[11] = "";
 lv_obj_t *body = nullptr, *headerPanel = nullptr, *reminder = nullptr;
-lv_obj_t* printerConnectionToast = nullptr;
+lv_obj_t* toast = nullptr;
 lv_obj_t* forecastHeaderButton = nullptr;
 bool purifierPowerPending = false;
 uint8_t tuyaPending = 0;
@@ -150,7 +150,6 @@ uint8_t tuyaPending = 0;
 lv_obj_t* reminderAction = nullptr;  // the dialog's primary button
 lv_obj_t* idlePowerMessage = nullptr;
 uint32_t idlePowerPromptShown = 0;
-constexpr int InfoReminder = 11;
 struct Notice {
   int kind, slot;
   std::string title, message;
@@ -161,13 +160,14 @@ struct Notice {
 // Keep only the front notice rendered. Older ones use no LVGL objects.
 std::list<Notice> notices;
 NotificationWake notificationWake;
+constexpr uint32_t ReminderWakeMs = 30000;
+constexpr uint32_t ToastVisibleMs = 2000;
 bool alarmRinging = false;
 
 bool alarmKind(int kind) { return kind == 5 || kind == 6; }
 
-void wakeForNotice(bool hold) {
-  const uint32_t now = millis();
-  if (hold) notificationWake.start(now);
+void wakeForNotice(uint32_t holdMs, uint32_t now = millis()) {
+  if (holdMs) notificationWake.start(now, holdMs);
   lastTouchAt = now;
   if (backlightSleeping) {
     backlightSleeping = false;
@@ -175,6 +175,7 @@ void wakeForNotice(bool hold) {
   }
 }
 void renderNotice(bool arriving);
+void clearToast();
 bool breakCounting = false;          // a break countdown is running
 bool breakFinished = false;          // countdown reached 0; button shows "Done"
 uint32_t breakStartedAt = 0, breakDurationMs = 0;
@@ -1462,7 +1463,12 @@ void buildSettings() {
     toggleState(toggle, nightSleepSettings.enabled);
     sleepTimeButton("Sleep start", margin, nightSleepSettings.startMinute, false);
     sleepTimeButton("Sleep end", 164, nightSleepSettings.endMinute, true);
+#if defined(ST7789_2_DRIVER) || defined(DESKBUDDY_WOKWI)
+    viewRow("Language", margin, 180, 148, rowHeight, View::Language, languageIcon);
+    button(body, "Test deep sleep", 164, 180, 148, rowHeight, SleepTest, 0, activeNavigation);
+#else
     viewRow("Language", margin, 180, contentWidth, rowHeight, View::Language, languageIcon);
+#endif
   } else if (view == View::Language) {
     header("Language", true);
     const char* names[] = {"English", "Tiếng Việt"};
@@ -1560,6 +1566,7 @@ void buildWork() {
 }
 
 void rebuildPage() {
+  clearToast();
   printConfirm = PrintConfirm::None;
   plugConfirmation = PlugOffState::Blocked;
   stopwatchRenderedHundredths = -1;
@@ -1673,20 +1680,10 @@ void saveNoticeProgress() {
   }
 }
 
-void clearPrinterConnectionToast() {
-  if (!printerConnectionToast) return;
-  lv_obj_del(printerConnectionToast);
-  printerConnectionToast = nullptr;
-}
-
-void showPrinterConnectionToast(const char* status) {
-  if (!body || reminder) return;
-  clearPrinterConnectionToast();
-  printerConnectionToast = dialogFrame(lv_layer_top(), 16, 84, 288, 72, raised);
-  auto* message = wrappedLabel(printerConnectionToast, status, 0, 0, 260);
-  lv_obj_set_style_text_align(message, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_center(message);
-  printerConnectionToastAt = millis();
+void clearToast() {
+  if (!toast) return;
+  lv_obj_del(toast);
+  toast = nullptr;
 }
 
 void clearNoticeView() {
@@ -1843,7 +1840,7 @@ void interact(lv_event_t* event) {
   if ((eventCode == LV_EVENT_SHORT_CLICKED || eventCode == LV_EVENT_LONG_PRESSED) &&
       (deviceTouchMoved || deviceTouchOrigin != source)) return;
   const bool reminderControl = control == ReminderDone || control == ReminderSnooze;
-  if (!reminderControl && control != SoundToggle && eventCode != LV_EVENT_VALUE_CHANGED) {
+  if (!reminderControl && control != SoundToggle && control != SleepTest && eventCode != LV_EVENT_VALUE_CHANGED) {
     beepTouch();
   }
   switch (control) {
@@ -1976,6 +1973,7 @@ void interact(lv_event_t* event) {
       persistUserState();
       break;
     case SleepTime: showTimeEditor(argument ? TimeEdit::SleepEnd : TimeEdit::SleepStart); break;
+    case SleepTest: requestNightSleepTest(); break;
     case Backlight: uiBacklight(lv_slider_get_value(source)); break;
     case AwakeMode:
       awakeMode = (awakeMode + 1) % AwakeModeCount;
@@ -2187,8 +2185,7 @@ void uiTick() {
     undoSeconds = 0;
     uiUpdateTimer();
   }
-  if (printerConnectionToast && millis() - printerConnectionToastAt >= 2000)
-    clearPrinterConnectionToast();
+  if (toast && millis() - toastAt >= ToastVisibleMs) clearToast();
   if (!backlightSleeping && active == Home &&
       (weatherRenderedFresh != weatherFresh(weatherData, now) ||
        aqiRenderedFresh != airQualityFresh(weatherData, now))) uiUpdateWeather(weatherData);
@@ -2201,7 +2198,7 @@ void uiTick() {
     entry->finished = true;
     notices.splice(notices.begin(), notices, entry);
     clearNoticeView();
-    wakeForNotice(true);
+    wakeForNotice(ReminderWakeMs);
     renderNotice(true);
     break;
   }
@@ -2216,7 +2213,7 @@ void uiTick() {
 #ifdef DESKBUDDY_WOKWI
       Serial.printf("Break finished %d\n", reminderKind);
 #endif
-      wakeForNotice(true);
+      wakeForNotice(ReminderWakeMs);
       if (!alarmRinging) alarmLoopStart();
     } else {
       const uint32_t leftSec = (breakDurationMs - elapsed + 999) / 1000;
@@ -2275,7 +2272,14 @@ void uiLoadAwakeSeconds(int seconds) {
 }
 
 void uiShowToast(const char* msg) {
-  uiShowReminder(InfoReminder, -1, "", msg, false);
+  if (!body) return;
+  clearToast();
+  toast = dialogFrame(lv_layer_top(), 16, 84, 288, 72, raised);
+  auto* message = wrappedLabel(toast, msg, 0, 0, 260);
+  lv_obj_set_style_text_align(message, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_center(message);
+  toastAt = millis();
+  wakeForNotice(ToastVisibleMs, toastAt);
 }
 
 bool uiModalBusy() { return reminder || timeEditor; }
@@ -2305,11 +2309,10 @@ void uiMutePrinterReminder() {
 
 bool uiShowReminder(int kind, int slot, const char* title, const char* message, bool audible) {
   if (!body) return false;
-  clearPrinterConnectionToast();
+  clearToast();
   saveNoticeProgress();
   auto same = std::find_if(notices.begin(), notices.end(), [&](const Notice& n) {
-    return n.kind == kind && n.slot == slot &&
-           (kind != InfoReminder || n.message == message);
+    return n.kind == kind && n.slot == slot;
   });
   if (same != notices.end()) {
     same->title = title;
@@ -2320,7 +2323,7 @@ bool uiShowReminder(int kind, int slot, const char* title, const char* message, 
     notices.push_front({kind, slot, title, message, audible});
   }
   clearNoticeView();
-  wakeForNotice(!alarmKind(kind));
+  wakeForNotice(alarmKind(kind) ? 0 : ReminderWakeMs);
   renderNotice(true);
   return true;
 }
@@ -2351,20 +2354,6 @@ void renderNotice(bool arriving) {
     else if (kind >= 1 && kind <= 3) workReminderLoopStart();
     else if (kind == PrintCompleteReminder && arriving) beepPrintComplete();
     else if (kind == PrinterErrorReminder) printerErrorLoopStart();
-  }
-  if (kind == InfoReminder) {
-    // Leave the control below usable for messages asking for a second tap.
-    auto* parent = notices.size() > 1 ? modalBackdrop() : lv_layer_top();
-    lv_point_t textSize;
-    lv_txt_get_size(&textSize, tr(message), uiFont(&lv_font_montserrat_14), 0, 0, 216, LV_TEXT_FLAG_NONE);
-    const int bannerHeight = std::max(52, static_cast<int>(textSize.y) + 16);
-    auto* banner = dialogFrame(parent, margin, 4, contentWidth, bannerHeight, raised);
-    lv_obj_add_flag(banner, LV_OBJ_FLAG_CLICKABLE);
-    reminder = parent == lv_layer_top() ? banner : parent;
-    auto* field = paragraph(banner, 8, 6, 216, bannerHeight - 12);
-    putParagraph(field, message);
-    reminderAction = button(banner, "OK", 232, 4, 64, 44, ReminderDone, 0, green);
-    return;
   }
   reminder = modalBackdrop();
   auto icon = bellIcon;
@@ -2814,7 +2803,7 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug) {
                             printer.issue == PrinterIssue::NotConfigured ? "Printer not configured" : "Printer offline";
   if (!fresh && !printerOfflineNotified && printer.issue != PrinterIssue::NotConfigured) {
     printerOfflineNotified = true;
-    showPrinterConnectionToast(unavailable);
+    uiShowToast(unavailable);
   } else if (fresh) {
     printerOfflineNotified = false;
   }

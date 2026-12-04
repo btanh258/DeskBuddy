@@ -51,7 +51,9 @@ bool brownoutRecovery = false;
 std::atomic<DisplayActivity> displayActivity{DisplayActivity::Visible};
 std::atomic<bool> weatherRefreshOnWake{false};
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
-std::atomic<bool> sleepRequested{false}, sleepGranted{false};
+enum class SleepRequest { None, Scheduled, Test };
+std::atomic<SleepRequest> sleepRequested{SleepRequest::None}, sleepGranted{SleepRequest::None};
+uint32_t sleepTestRequestedAt = 0;
 #endif
 
 struct Command {
@@ -68,6 +70,7 @@ enum Change : uint32_t {
   LightsChanged = 1 << 2,
   WifiChanged = 1 << 3,
   WifiStatusChanged = 1 << 4,
+  ToastChanged = 1 << 5,
   UpdateAvailableChanged = 1 << 9,
   PrintCompleted = 1 << 6,
   PrinterAlert = 1 << 7,
@@ -93,6 +96,7 @@ struct Snapshot {
   bool updateAvailable = false;
   char wifiMessage[80] = "";
   char updateMessage[80] = "";
+  char toast[80] = "";
   char printerAlert[96] = "";
   bool printerAlertQuiet = false;
   char printerNotice[96] = "";
@@ -101,8 +105,6 @@ struct Snapshot {
   uint32_t idlePowerPrompt = 0;
 };
 
-struct ToastMessage { char text[80]; };
-QueueHandle_t toastMessages = nullptr;
 QueueHandle_t commands = nullptr;
 QueueHandle_t internetRequests = nullptr, internetResults = nullptr;
 enum class InternetPoll : uint8_t { Weather, AirQuality };
@@ -153,9 +155,8 @@ void updateStatus(const char* message) {
 }
 
 void notify(const char* message) {
-  ToastMessage toast;
-  strlcpy(toast.text, message, sizeof(toast.text));
-  xQueueSend(toastMessages, &toast, portMAX_DELAY);
+  strlcpy(network.toast, message, sizeof(network.toast));
+  publish(ToastChanged);
 }
 
 void paintNetwork(bool render, bool quietHours) {
@@ -225,8 +226,7 @@ void paintNetwork(bool render, bool quietHours) {
       plugSampleFresh(view.plug, now, PlugIdleFreshMs) && view.plug.on &&
       canTurnPlugOff(view.printer, printerFresh);
   uiSyncIdlePowerPrompt(canOfferPowerOff ? view.idlePowerPrompt : 0);
-  ToastMessage toast;
-  if (toastMessages && xQueueReceive(toastMessages, &toast, 0) == pdTRUE) uiShowToast(toast.text);
+  if (changes & ToastChanged) uiShowToast(view.toast);
 }
 
 bool due(uint32_t now, uint32_t deadline) {
@@ -648,6 +648,9 @@ class NetworkService {
       maintainConnection();
       refreshIdlePowerPrompt(millis());
       collectInternet();
+#if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
+      const auto sleep = sleepRequested.load();
+#endif
       Command command;
       if (xQueueReceive(commands, &command, 0) == pdTRUE) {
 #ifdef DESKBUDDY_PROFILE
@@ -659,13 +662,13 @@ class NetworkService {
         profileCommand(waited, profileClock() - started);
 #endif
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
-      } else if (sleepRequested.load() && !portalActive() && !web.isOpen() &&
-                 !githubInstallPending && !internetBusy && !observedPrint &&
-                 !network.printer.jobActive && !*network.printer.phase) {
-        // Finish network work before letting the UI task stop Wi-Fi and sleep.
-        sleepGranted.store(true);
-        while (sleepRequested.load()) delay(5);
-        sleepGranted.store(false);
+      } else if (sleep != SleepRequest::None && !web.isOpen() && !githubInstallPending &&
+                 (sleep == SleepRequest::Test || (!portalActive() && !internetBusy && !observedPrint &&
+                  !network.printer.jobActive && !*network.printer.phase))) {
+        // Hand off between network operations so sleep cannot interrupt an update.
+        sleepGranted.store(sleep);
+        while (sleepRequested.load() == sleep) delay(5);
+        sleepGranted.store(SleepRequest::None);
 #endif
       } else if (online && !portalActive()) {
         if (githubCheckPending && !internetBusy) {
@@ -1420,30 +1423,53 @@ bool networkReplyToIdlePower(bool turnOff, uint32_t prompt) {
   return prompt && commands && xQueueSend(commands, &command, 0) == pdTRUE;
 }
 
+void requestNightSleepTest() {
+#if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
+  sleepTestRequestedAt = millis();
+  sleepRequested.store(SleepRequest::Test);
+#else
+  uiShowToast("Deep sleep test requires a CYD board");
+#endif
+}
+
 namespace {
 uint32_t lastSecond = 0;
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
+void tryNightSleep(const NightSleepPlan& plan) {
+  persistUserState(true);
+  uiSetSleepBacklight(true);
+  enterNightSleep(plan);
+  uiSetSleepBacklight(false);  // Deep sleep returns only if entry was rejected.
+  sleepRequested.store(SleepRequest::None);
+}
+
 void updateNightSleep(DisplayActivity activity, time_t wallTime, uint32_t now, bool periodic) {
   static NightSleepPlan plan;
   static uint32_t retryAt = 0;
+  const bool timerActive = g_timer.cdLeftSec > 0 || g_timer.cdDone || g_timer.swRunning;
+  if (sleepRequested.load() == SleepRequest::Test) {
+    if (timerActive || uiModalBusy() || now - sleepTestRequestedAt >= 5 * Second) {
+      sleepRequested.store(SleepRequest::None);
+      uiShowToast("Deep sleep test unavailable");
+    } else if (!commands || sleepGranted.load() == SleepRequest::Test) {
+      tryNightSleep(planNightSleepTest(wallTime));
+      uiShowToast("Could not enter deep sleep");
+    }
+    return;
+  }
   const bool canSleep = uiInactiveForNightSleep(now) ||
                         (activity == DisplayActivity::Dark && resumingSleepAfterAlarm(wallTime));
-  if (!nightSleepSettings.enabled || !canSleep || uiModalBusy() ||
-      g_timer.cdLeftSec > 0 || g_timer.cdDone || g_timer.swRunning || (retryAt && !due(now, retryAt))) {
-    sleepRequested.store(false);
+  if (!nightSleepSettings.enabled || !canSleep || uiModalBusy() || timerActive || (retryAt && !due(now, retryAt))) {
+    sleepRequested.store(SleepRequest::None);
     return;
   }
   retryAt = 0;
   if (periodic) {
     plan = planNightSleep(wallTime);
-    sleepRequested.store(plan.wakeAt != 0);
+    sleepRequested.store(plan.wakeAt ? SleepRequest::Scheduled : SleepRequest::None);
   }
-  if (sleepRequested.load() && sleepGranted.load()) {
-    persistUserState(true);
-    uiSetSleepBacklight(true);
-    enterNightSleep(plan);
-    uiSetSleepBacklight(false);  // Deep sleep returns only if entry was rejected.
-    sleepRequested.store(false);
+  if (sleepRequested.load() == SleepRequest::Scheduled && sleepGranted.load() == SleepRequest::Scheduled) {
+    tryNightSleep(plan);
     retryAt = millis() + 30 * Second;
   }
 }
@@ -1501,8 +1527,9 @@ void setup() {
   setenv("TZ", deviceConfig().timeZone, 1);
   tzset();
   loadUserState();
+  bool sleepTestWake = false;
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
-  const bool nightWake = restoreNightSleep();
+  const bool nightWake = restoreNightSleep(sleepTestWake);
 #else
   const bool nightWake = false;
 #endif
@@ -1520,11 +1547,11 @@ void setup() {
   uiUpdateClock();
   uiUpdateTimer();
   uiUpdateWork();
+  if (sleepTestWake) uiShowToast("Deep sleep test complete");
   uiTick();
   if (!brownoutRecovery && !nightWake) beepTouch();
 
   snapshotLock = xSemaphoreCreateMutex();
-  toastMessages = xQueueCreate(8, sizeof(ToastMessage));
   commands = xQueueCreate(8, sizeof(Command));
   internetRequests = xQueueCreate(1, sizeof(InternetPoll));
   internetResults = xQueueCreate(1, sizeof(InternetResult));
@@ -1536,7 +1563,7 @@ void setup() {
     internetRequests = internetResults = nullptr;
     Serial.println("Weather service unavailable");
   }
-  if (!snapshotLock || !commands || !toastMessages ||
+  if (!snapshotLock || !commands ||
       xTaskCreatePinnedToCore(networkLoop, "deskbuddy-net", 10240, nullptr, 1,
                              nullptr, 0) != pdPASS) {
     commands = nullptr;

@@ -4,22 +4,23 @@
 
 class NotificationWake {
  public:
-  void start(uint32_t now) {
+  void start(uint32_t now, uint32_t durationMs) {
+    const uint32_t elapsed = now - startedAt;
+    if (elapsed < holdMs && durationMs <= holdMs - elapsed) return;
     startedAt = now;
-    holding = true;
+    holdMs = durationMs;
   }
 
   bool canDim(uint32_t now, uint32_t lastTouch, uint32_t awakeMs) {
     if (!awakeMs) return false;
-    if (holding) {
-      constexpr uint32_t holdMs = 30000;
+    if (holdMs) {
       if (now - startedAt < holdMs + awakeMs) return false;
-      holding = false;
+      holdMs = 0;
     }
     return now - lastTouch >= awakeMs;
   }
 
  private:
   uint32_t startedAt = 0;
-  bool holding = false;
+  uint32_t holdMs = 0;
 };
