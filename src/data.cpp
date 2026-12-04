@@ -108,7 +108,7 @@ bool readForecast(JsonDocument& doc) {
   filter["hourly"]["precipitation"] = true;
   filter["daily"] = true;
   return getWeatherJson(
-      String("https://api.open-meteo.com/v1/forecast?") + weatherCoordinates() +
+      String("https://api.open-meteo.com/v1/forecast?models=icon_global&") + weatherCoordinates() +
           "&current=temperature_2m,relative_humidity_2m,apparent_temperature,"
           "precipitation_probability,weather_code,wind_speed_10m"
           "&hourly=temperature_2m,weather_code,precipitation"
