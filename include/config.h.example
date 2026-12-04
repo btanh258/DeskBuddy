@@ -16,11 +16,11 @@
 #define TZ_INFO "ICT-7"  // Vietnam, UTC+7. NTP: pool.ntp.org
 #define NTP_SERVER "pool.ntp.org"
 
-// ---- Weather — Tan Phu, Dong Nai (Open-Meteo, no API key) ----
-// GeoHack: Tan Phu district, Dong Nai = 11.272, 107.4367
+// ---- Weather — Tân Phú, Đồng Nai (Open-Meteo, no API key) ----
+// GeoHack: Tân Phú district, Đồng Nai = 11.272, 107.4367
 #define WEATHER_LAT 11.272
 #define WEATHER_LON 107.437
-#define WEATHER_LOCATION "Tan Phu, Dong Nai"
+#define WEATHER_LOCATION "Tân Phú, Đồng Nai"
 #define WEATHER_TZ "auto" // Open-Meteo IANA time zone or auto from coordinates
 
 // ---- Printer — Creality SPARKX i7, Klipper/Moonraker on LAN ----

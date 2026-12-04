@@ -12,7 +12,7 @@ struct WeatherData {
   float temp = 0, feels = 0, humidity = 0, precipProb = 0, wind = 0;
   int code = 0;
   char cond[28] = "--";
-  char location[32] = "Tan Phu, Dong Nai";
+  char location[128] = "";
   // Next 24 hours in eight 3-hour bins, starting at the current hour.
   float hourlyTemp[8] = {NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN};
   int hourlyHour[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
@@ -41,6 +41,7 @@ const char* wmoText(int code);
 const char* wmoIcon(int code);  // short ASCII glyph, LVGL-safe (no emoji font)
 bool fetchWeather(WeatherData &out);
 bool fetchAirQuality(WeatherData &out);
+void setWeatherLocation(WeatherData& out);
 
 struct PurifierData {
   bool configured = false, sampled = false, online = false;

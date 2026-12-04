@@ -61,7 +61,7 @@ enum Control {
   Backlight, FlipDisplay, SoundToggle, WorkToggle, WorkPause, WaterPlus,
   MedCount, MedTime, MedToggle, ReminderDone, ReminderSnooze,
   TimeEditHour, TimeEditMinute, TimeEditDone, TimeEditCancel, AwakeMode, CycleTheme, SetLanguage,
-  SleepToggle, SleepTime, SleepTest, OpenView, OpenPage
+  SleepToggle, SleepTime, SleepOptions, SleepAction, SleepDismiss, OpenView, OpenPage
 };
 static_assert(OpenPage < 64 && PageCount <= 8);
 enum class PrintConfirm { None, Pause, Cancel };
@@ -100,7 +100,7 @@ struct Fields {
   lv_obj_t *wifi, *ip, *wifiDetail, *wifiSetupButton, *status, *brightnessValue, *otaUrl, *githubUpdateButton;
   lv_obj_t *workTime, *workState, *workButton, *workPause;
   lv_obj_t *water, *move, *waterReminder, *medCount, *medRow[WORK_MED_MAX];
-  lv_obj_t *medTime[WORK_MED_MAX], *medToggle[WORK_MED_MAX];
+  lv_obj_t *medTime[WORK_MED_MAX], *medToggle[WORK_MED_MAX], *medTaken[WORK_MED_MAX];
 } fields;
 
 Page active = Home;
@@ -185,6 +185,7 @@ uint32_t breakLastShown = 0;         // last whole second shown on the button
 
 enum class TimeEdit { Alarm, Medicine, SleepStart, SleepEnd };
 lv_obj_t *timeEditor = nullptr, *editTimeLabel = nullptr, *editTimeSave = nullptr;
+lv_obj_t* sleepActions = nullptr;
 TimeEdit editKind = TimeEdit::Alarm;
 int editSlot = -1;
 int draftMinute = 0;
@@ -194,6 +195,7 @@ uint32_t undoAt = 0;
 constexpr uint32_t UndoWindowMs = 5000;
 
 void interact(lv_event_t* event);
+void closeSleepActions();
 enum class WeatherGlyph { None, Sun, PartlyCloudy, Cloud, Fog, Rain, Snow, Storm };
 WeatherGlyph dayGlyphs[7] = {};
 WeatherGlyph homeGlyph = WeatherGlyph::None;
@@ -1007,9 +1009,9 @@ void buildWeatherOverview() {
   box(current, 150, 8, 1, currentHeight - 16, raised);
   fields.weather = label(current, "Weather offline", 160, 5, 136, &lv_font_montserrat_14);
   fields.location = label(current, "Location --", 160, 26, 136, &lv_font_montserrat_12, muted);
-  lv_label_set_long_mode(fields.location, LV_LABEL_LONG_WRAP);
-  lv_obj_set_style_text_line_space(fields.location, vietnamese() ? -3 : -1, 0);
-  lv_obj_set_height(fields.location, LV_SIZE_CONTENT);
+  lv_obj_set_style_text_font(fields.location, &desk_font_vi_12, 0);
+  lv_obj_set_style_text_line_space(fields.location, -3, 0);
+  lv_label_set_long_mode(fields.location, LV_LABEL_LONG_CLIP);
 
   auto* metrics = box(body, margin, metricsY, contentWidth, metricsHeight, surface, cardRadius);
   constexpr int metricEdges[] = {0, 72, 160, 232, contentWidth};
@@ -1460,17 +1462,18 @@ void buildSettings() {
   } else if (view == View::System) {
     header("System", true);
     auto* sleep = box(body, margin, contentTop, contentWidth, rowHeight, surface, cardRadius);
-    label(sleep, "Deep sleep", 14, 17, 194);
+    auto* sleepTitle = box(sleep, 8, 4, 194, touchHeight, surface);
+    label(sleepTitle, "Deep sleep", 6, 13, 188);
+#if defined(ST7789_2_DRIVER) || defined(DESKBUDDY_WOKWI)
+    lv_obj_add_flag(sleepTitle, LV_OBJ_FLAG_CLICKABLE);
+    bind(sleepTitle, LV_EVENT_LONG_PRESSED, SleepOptions, 0);
+    bind(sleepTitle, LV_EVENT_KEY, SleepOptions, 0);
+#endif
     auto* toggle = button(sleep, "", 214, 4, 82, touchHeight, SleepToggle);
     toggleState(toggle, nightSleepSettings.enabled);
     sleepTimeButton("Sleep start", margin, nightSleepSettings.startMinute, false);
     sleepTimeButton("Sleep end", 164, nightSleepSettings.endMinute, true);
-#if defined(ST7789_2_DRIVER) || defined(DESKBUDDY_WOKWI)
-    viewRow("Language", margin, 180, 148, rowHeight, View::Language, languageIcon);
-    button(body, "Test deep sleep", 164, 180, 148, rowHeight, SleepTest, 0, activeNavigation);
-#else
     viewRow("Language", margin, 180, contentWidth, rowHeight, View::Language, languageIcon);
-#endif
   } else if (view == View::Language) {
     header("Language", true);
     const char* names[] = {"English", "Tiếng Việt"};
@@ -1532,6 +1535,10 @@ void buildWork() {
       auto* row = box(body, margin + 156 * (i % 2), 120 + (rowHeight + margin) * (i / 2), 148, rowHeight, canvas);
       fields.medRow[i] = row;
       fields.medTime[i] = timeButton(row, 0, 0, 88, rowHeight, MedTime, i, &lv_font_montserrat_20);
+      lv_obj_align(fields.medTime[i], LV_ALIGN_CENTER, -7, 0);
+      fields.medTaken[i] = label(lv_obj_get_parent(fields.medTime[i]), LV_SYMBOL_OK, 67, 19, 14,
+                                 &lv_font_montserrat_12, muted);
+      lv_obj_set_style_text_font(fields.medTaken[i], &lv_font_montserrat_12, 0);
       fields.medToggle[i] = button(row, "Off", 94, 0, 54, rowHeight, MedToggle, i, surface);
     }
     return;
@@ -1569,6 +1576,7 @@ void buildWork() {
 
 void rebuildPage() {
   clearToast();
+  closeSleepActions();
   printConfirm = PrintConfirm::None;
   plugConfirmation = PlugOffState::Blocked;
   stopwatchRenderedHundredths = -1;
@@ -1794,6 +1802,34 @@ void closeTimeEditor() {
   editSlot = -1;
 }
 
+void closeSleepActions() {
+  if (!sleepActions) return;
+  deviceTouchOrigin = nullptr;
+  lv_obj_add_flag(sleepActions, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_del_async(sleepActions);
+  sleepActions = nullptr;
+}
+
+void runSleepAction(bool immediate) {
+  closeSleepActions();
+  if (immediate) requestNightSleepNow();
+  else requestNightSleepTest();
+}
+
+void showSleepActions() {
+  if (uiModalBusy()) return;
+  sleepActions = modalBackdrop();
+  bind(sleepActions, LV_EVENT_CLICKED, SleepDismiss, 0);
+  auto* dialog = dialogFrame(sleepActions, margin, 34, contentWidth, 172, accent);
+  lv_obj_add_flag(dialog, LV_OBJ_FLAG_CLICKABLE);
+  illustrate(dialog, 10, 10, Artwork::System);
+  label(dialog, "Deep sleep", 46, 12, 246, &lv_font_montserrat_20);
+  auto* test = button(dialog, "Test deep sleep", 12, 52, 280, actionHeight, SleepAction, 0, surface);
+  auto* now = button(dialog, "Deep sleep now", 12, 110, 280, actionHeight, SleepAction, 1, activeNavigation);
+  bind(test, LV_EVENT_KEY, SleepDismiss, 0);
+  bind(now, LV_EVENT_KEY, SleepDismiss, 0);
+}
+
 void showTimeEditor(TimeEdit kind, int slot = -1) {
   if (!body || reminder || timeEditor) return;
   if (kind == TimeEdit::Alarm && (slot < 0 || slot >= 2)) return;
@@ -1840,13 +1876,14 @@ void interact(lv_event_t* event) {
   const auto control = static_cast<Control>(encoded % 64);
   auto* source = lv_event_get_target(event);
   const auto eventCode = lv_event_get_code(event);
+  if (eventCode == LV_EVENT_KEY && lv_event_get_key(event) != (control == SleepDismiss ? LV_KEY_ESC : LV_KEY_ENTER)) return;
   const bool printerTap = eventCode == LV_EVENT_CLICKED && (control == PrinterToggle || control == PrinterCancel);
   if ((printerTap || eventCode == LV_EVENT_SHORT_CLICKED || eventCode == LV_EVENT_LONG_PRESSED) &&
       (deviceTouchMoved || deviceTouchOrigin != source)) return;
   const bool reminderControl = control == ReminderDone || control == ReminderSnooze;
   if (reminderControl && (!reminder || lv_obj_get_parent(lv_obj_get_parent(source)) != reminder ||
                           deviceTouchOrigin != source)) return;
-  if (!reminderControl && control != SoundToggle && control != SleepTest && eventCode != LV_EVENT_VALUE_CHANGED) {
+  if (!reminderControl && control != SoundToggle && control != SleepAction && eventCode != LV_EVENT_VALUE_CHANGED) {
     beepTouch();
   }
   switch (control) {
@@ -1979,7 +2016,26 @@ void interact(lv_event_t* event) {
       persistUserState();
       break;
     case SleepTime: showTimeEditor(argument ? TimeEdit::SleepEnd : TimeEdit::SleepStart); break;
-    case SleepTest: requestNightSleepTest(); break;
+    case SleepOptions:
+      if (active != Settings || view != View::System || uiModalBusy()) break;
+      if (eventCode == LV_EVENT_LONG_PRESSED) {
+        uiCancelSwipe();
+        if (auto* input = lv_indev_get_act()) lv_indev_wait_release(input);
+      }
+      showSleepActions();
+      break;
+    case SleepAction: {
+      const auto* input = lv_indev_get_act();
+      if (sleepActions && lv_obj_get_parent(lv_obj_get_parent(source)) == sleepActions &&
+          (!input || lv_indev_get_type(input) != LV_INDEV_TYPE_POINTER ||
+           (!deviceTouchMoved && deviceTouchOrigin == source))) runSleepAction(argument != 0);
+      break;
+    }
+    case SleepDismiss:
+      if ((source == sleepActions && !deviceTouchMoved) ||
+          (eventCode == LV_EVENT_KEY && sleepActions && lv_obj_get_parent(lv_obj_get_parent(source)) == sleepActions))
+        closeSleepActions();
+      break;
     case Backlight: uiBacklight(lv_slider_get_value(source)); break;
     case AwakeMode:
       awakeMode = (awakeMode + 1) % AwakeModeCount;
@@ -2048,18 +2104,21 @@ void interact(lv_event_t* event) {
 
 #ifdef DESKBUDDY_WOKWI
 void uiSimNextPage() {
-  if (!reminder && !timeEditor) pendingPage = (active + 1) % PageCount;
+  if (sleepActions) closeSleepActions();
+  else if (!uiModalBusy()) pendingPage = (active + 1) % PageCount;
 }
 
 // Sim only: act as if the dialog's primary button was tapped (Start /
 // Done / Stop / Log water / Taken). reminderActionTap() lives in the
 // anonymous namespace above, but it is callable from here (same file).
 void uiSimReminderAction() {
+  if (sleepActions) { runSleepAction(false); return; }
   if (!reminder) return;
   reminderActionTap();
   beepTouch();
 }
 void uiSimReminderSnooze() {
+  if (sleepActions) { runSleepAction(true); return; }
   if (!reminder) return;
   reminderSnoozeTap();
   beepTouch();
@@ -2265,6 +2324,8 @@ void uiSetSleepBacklight(bool entering) {
   panelBacklight(entering || backlightSleeping ? 0 : backlight);
 }
 
+bool uiSleepGestureInProgress() { return touchDown || wakingTouch; }
+
 void uiBacklight(int percent) {
   backlight = constrain(percent, 10, 100);
   if (!backlightSleeping) panelBacklight(backlight);
@@ -2293,7 +2354,7 @@ void uiShowToast(const char* msg) {
   wakeForNotice(ToastVisibleMs, toastAt);
 }
 
-bool uiModalBusy() { return reminder || timeEditor; }
+bool uiModalBusy() { return reminder || timeEditor || sleepActions; }
 
 PendingMedicine uiPendingMedicine() {
   PendingMedicine pending{workLocalDay()};
@@ -2329,6 +2390,7 @@ void uiMutePrinterReminder() {
 
 bool uiShowReminder(int kind, int slot, const char* title, const char* message, bool audible, int day) {
   if (!body || (medicineKind(kind) && day < 0)) return false;
+  closeSleepActions();
   clearToast();
   saveNoticeProgress();
   auto same = std::find_if(notices.begin(), notices.end(), [&](const Notice& n) {
@@ -2585,9 +2647,12 @@ void updateDailyForecast(const WeatherData& current) {
 
 void updateWeatherOverview(const WeatherData& current) {
   const char* location = current.location[0] ? current.location : tr("Location --");
-  const bool wraps = lv_txt_get_width(location, strlen(location), uiFont(&lv_font_montserrat_12), 0, LV_TEXT_FLAG_NONE) >
+  const auto* font = &desk_font_vi_12;
+  constexpr int lineSpace = -3;
+  const bool wraps = lv_txt_get_width(location, strlen(location), font, 0, LV_TEXT_FLAG_NONE) >
                      lv_obj_get_style_width(fields.location, LV_PART_MAIN);
-  lv_obj_set_y(fields.location, wraps ? (vietnamese() ? 20 : 21) : 26);
+  lv_obj_set_y(fields.location, wraps ? 20 : 26);
+  lv_obj_set_height(fields.location, wraps ? 2 * font->line_height + lineSpace : font->line_height);
   putRaw(fields.location, location);
   for (int i = 0; i < overviewColumns; ++i) {
     const auto& hourly = fields.overviewHourly[i];
@@ -2973,7 +3038,7 @@ void uiUpdateWork() {
       hidden(fields.medRow[i], i >= g_work.medCount);
       const auto& med = g_work.meds[i];
       format(fields.medTime[i], "%02d:%02d", med.hour, med.minute);
-      textColor(fields.medTime[i], med.taken ? green : text);
+      hidden(fields.medTaken[i], !med.taken);
       toggleState(fields.medToggle[i], med.enabled);
     }
   }

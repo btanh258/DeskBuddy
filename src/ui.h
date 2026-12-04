@@ -19,6 +19,7 @@ enum class DisplayActivity { Visible, Dark, ExtendedDark };
 DisplayActivity uiDisplayActivity(uint32_t now);
 bool uiInactiveForNightSleep(uint32_t now);
 void uiSetSleepBacklight(bool entering);
+bool uiSleepGestureInProgress();
 void uiUpdateClock();           // every second
 void uiUpdateWeather(const WeatherData &w);
 void uiUpdatePurifier(const PurifierData& data);

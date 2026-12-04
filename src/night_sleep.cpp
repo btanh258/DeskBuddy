@@ -28,19 +28,22 @@ void sleep(const NightSleepPlan& plan, bool stopWifi) {
     Serial.println("Deep sleep deferred: BOOT pin is low");
     return;
   }
-  const time_t seconds = plan.endAt ? plan.wakeAt - now : nightSleepTestSeconds;
-  if (seconds <= 0) return;
+  const bool timerWake = plan.mode == NightSleepMode::Test || plan.wakeAt != 0;
+  const time_t seconds = plan.mode == NightSleepMode::Test ? nightSleepTestSeconds : plan.wakeAt - now;
+  if (plan.mode == NightSleepMode::None || (timerWake && seconds <= 0)) return;
 
   auto result = esp_sleep_enable_ext0_wakeup(wakeButton, LOW);
   if (result == ESP_OK) result = rtc_gpio_pullup_en(wakeButton);
-  if (result == ESP_OK)
+  if (result == ESP_OK && timerWake)
     result = esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(seconds) * 1000000);
   if (result == ESP_OK) result = gpio_hold_en(backlight);
   if (result == ESP_OK) {
     gpio_deep_sleep_hold_en();
     savedSleep = plan;
-    if (plan.endAt) Serial.printf("Deep sleep, wake epoch=%lld\n", static_cast<long long>(plan.wakeAt));
-    else Serial.printf("Deep sleep test, wake after %lld s or BOOT\n", static_cast<long long>(seconds));
+    if (plan.mode == NightSleepMode::Test)
+      Serial.printf("Deep sleep test, wake after %lld s or BOOT\n", static_cast<long long>(seconds));
+    else if (timerWake) Serial.printf("Deep sleep, wake epoch=%lld or BOOT\n", static_cast<long long>(plan.wakeAt));
+    else Serial.println("Manual deep sleep, wake with BOOT");
     Serial.flush();
     const bool wifiStopped = stopWifi && esp_wifi_stop() == ESP_OK;
     result = esp_deep_sleep_try_to_start();
@@ -70,9 +73,9 @@ bool restoreNightSleep(bool& testWake) {
 
   previousSleep = savedSleep;
   savedSleep = {};
-  testWake = previousSleep.wakeAt != 0 && previousSleep.endAt == 0;
-  if (previousSleep.wakeAt) g_timer.swAccumMs = savedStopwatchMs;
-  if (cause == ESP_SLEEP_WAKEUP_EXT0) {
+  testWake = previousSleep.mode == NightSleepMode::Test;
+  if (previousSleep.mode != NightSleepMode::None) g_timer.swAccumMs = savedStopwatchMs;
+  if (cause == ESP_SLEEP_WAKEUP_EXT0 && previousSleep.mode != NightSleepMode::Manual) {
     const auto pressedAt = millis();
     while (digitalRead(wakeButton) == LOW && millis() - pressedAt < 2000) delay(10);
     const auto plan = resumeNightSleep(time(nullptr), previousSleep);

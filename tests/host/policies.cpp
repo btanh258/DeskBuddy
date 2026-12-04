@@ -68,11 +68,11 @@ int main() {
   assert(!planNightSleep(morning).wakeAt);
   const auto morningWake = planNightSleep(evening);
   const auto testWake = planNightSleepTest(evening);
-  assert(testWake.wakeAt == evening + nightSleepTestSeconds && !testWake.endAt);
+  assert(testWake.mode == NightSleepMode::Test && testWake.wakeAt == evening + nightSleepTestSeconds && !testWake.endAt);
   assert(!resumeNightSleep(evening + 5, testWake).wakeAt);
   assert(!inAlarmWakeWindow(testWake.wakeAt, testWake));
   assert(planNightSleepTest(0).wakeAt == nightSleepTestSeconds);
-  assert(morningWake.wakeAt == morning && morningWake.endAt == morning);
+  assert(morningWake.mode == NightSleepMode::Scheduled && morningWake.wakeAt == morning && morningWake.endAt == morning);
   assert(resumeNightSleep(evening + 600, morningWake).wakeAt == morning);
   assert(!resumeNightSleep(morning, morningWake).wakeAt);
   assert(!inAlarmWakeWindow(morning - 120, morningWake));
@@ -112,6 +112,36 @@ int main() {
   nightSleepSettings = {false, 22 * 60, 7 * 60};
   assert(!planNightSleep(evening).wakeAt && !resumeNightSleep(evening + 600, morningWake).wakeAt);
 
+  const auto bootOnly = planNightSleepNow(0);
+  assert(bootOnly.mode == NightSleepMode::Manual && !bootOnly.wakeAt && !bootOnly.endAt);
+  assert(resumeNightSleep(0, bootOnly).mode == NightSleepMode::None);
+  assert(planNightSleepNow(morning - 1).wakeAt == morning);
+  assert(planNightSleepNow(morning).wakeAt == morning + 86400);
+  const auto daytimeWake = planNightSleepNow(evening - 2 * 3600);
+  assert(daytimeWake.mode == NightSleepMode::Manual && daytimeWake.wakeAt == morning && !daytimeWake.endAt);
+  nightSleepSettings.enabled = true;
+  assert(resumeNightSleep(evening + 600, daytimeWake).mode == NightSleepMode::None);
+  assert(!inAlarmWakeWindow(morning, daytimeWake));
+
+  g_timer.alarms[0] = {5, 0, true, "Alarm 1", 126090};
+  g_timer.alarms[1] = {8, 0, true, "Alarm 2", 126090};
+  const auto manualAlarmWake = planNightSleepNow(evening);
+  assert(manualAlarmWake.wakeAt == alarm - nightAlarmLeadSeconds);
+  assert(!inAlarmWakeWindow(alarm, manualAlarmWake));
+  assert(planNightSleepNow(alarm - nightAlarmLeadSeconds).mode == NightSleepMode::None);
+  assert(planNightSleepNow(alarm).mode == NightSleepMode::None);
+  g_timer.alarms[0].firedDay = 126091;
+  assert(planNightSleepNow(alarm + 1).wakeAt == morning);
+  g_timer = {};
+
+  assert(nightSleepCanPauseNetwork(NightSleepMode::Manual, false, false, false));
+  assert(!nightSleepCanPauseNetwork(NightSleepMode::Manual, true, false, false));
+  assert(!nightSleepCanPauseNetwork(NightSleepMode::Manual, false, true, false));
+  assert(!nightSleepCanPauseNetwork(NightSleepMode::Manual, false, false, true));
+  assert(!nightSleepCanPauseNetwork(NightSleepMode::None, false, false, false));
+  assert(nightSleepCanPauseNetwork(NightSleepMode::Test, false, true, true));
+  assert(!nightSleepCanPauseNetwork(NightSleepMode::Test, true, false, false));
+
 #ifdef _WIN32
   _putenv_s("TZ", "ICT-7");
   _tzset();
@@ -128,6 +158,7 @@ int main() {
   assert(!planNightSleep(vietnamEnd).wakeAt);
   g_timer.alarms[0] = {0, 0, true, "New year", 126364};
   assert(planNightSleep(vietnamStart).wakeAt == vietnamStart + 3600 - nightAlarmLeadSeconds);
+  assert(planNightSleepNow(vietnamStart).wakeAt == vietnamStart + 3600 - nightAlarmLeadSeconds);
   g_timer = {};
 #ifdef _WIN32
   _putenv_s("TZ", "UTC0");

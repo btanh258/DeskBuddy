@@ -29,6 +29,20 @@ time_t localTimeAt(struct tm day, int hour, int minute, int dayOffset = 0) {
   return mktime(&day);
 }
 
+time_t wakeBeforeAlarm(time_t now, const struct tm& local, time_t wake) {
+  for (const auto& alarm : g_timer.alarms) {
+    if (!alarm.enabled) continue;
+    auto at = localTimeAt(local, alarm.hour, alarm.minute);
+    if (at <= now || alarm.firedDay >= dayKey(local)) {
+      if (at <= now && alarm.firedDay < dayKey(local)) return 0;  // Today's alarm is still due.
+      at = localTimeAt(local, alarm.hour, alarm.minute, 1);
+    }
+    if (at <= now) return 0;
+    wake = std::min(wake, at - nightAlarmLeadSeconds);
+  }
+  return wake > now ? wake : 0;
+}
+
 void upgradeDay(int& key, const struct tm& calendar) {
   // Earlier firmware saved only the day of year in the same NVS keys.
   if (key >= 0 && key < 366) {
@@ -165,27 +179,29 @@ NightSleepPlan planNightSleep(time_t now) {
                                overnight && afterStart ? 1 : 0);
   if (end <= now) return {};
 
-  time_t wake = end;
-  for (const auto& alarm : g_timer.alarms) {
-    if (!alarm.enabled) continue;
-    auto at = localTimeAt(local, alarm.hour, alarm.minute);
-    if (at <= now || alarm.firedDay >= dayKey(local)) {
-      if (at <= now && alarm.firedDay < dayKey(local)) return {};  // Today's alarm is still due.
-      at = localTimeAt(local, alarm.hour, alarm.minute, 1);
-    }
-    if (at <= now) return {};
-    wake = std::min(wake, at - nightAlarmLeadSeconds);
-  }
-  return wake > now ? NightSleepPlan{wake, end} : NightSleepPlan{};
+  const auto wake = wakeBeforeAlarm(now, local, end);
+  return wake ? NightSleepPlan{wake, end, NightSleepMode::Scheduled} : NightSleepPlan{};
+}
+
+NightSleepPlan planNightSleepNow(time_t now) {
+  struct tm local{};
+  if (now < ClockValidSince || !localtime_r(&now, &local)) return {0, 0, NightSleepMode::Manual};
+  const int endMinute = nightSleepSettings.endMinute;
+  auto end = localTimeAt(local, endMinute / 60, endMinute % 60);
+  if (end <= now) end = localTimeAt(local, endMinute / 60, endMinute % 60, 1);
+  const auto wake = wakeBeforeAlarm(now, local, end);
+  return wake ? NightSleepPlan{wake, 0, NightSleepMode::Manual} : NightSleepPlan{};
 }
 
 NightSleepPlan resumeNightSleep(time_t now, const NightSleepPlan& previous) {
-  return previous.endAt && nightSleepSettings.enabled && now >= ClockValidSince && now < previous.wakeAt
+  return previous.mode == NightSleepMode::Scheduled && nightSleepSettings.enabled &&
+         now >= ClockValidSince && now < previous.wakeAt
       ? previous : NightSleepPlan{};
 }
 
 bool inAlarmWakeWindow(time_t now, const NightSleepPlan& previous) {
-  return previous.wakeAt >= ClockValidSince && now >= previous.wakeAt && now < previous.endAt;
+  return previous.mode == NightSleepMode::Scheduled && previous.wakeAt >= ClockValidSince &&
+         now >= previous.wakeAt && now < previous.endAt;
 }
 
 bool printerQuietHours(time_t now) {

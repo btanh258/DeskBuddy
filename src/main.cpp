@@ -52,9 +52,8 @@ bool brownoutRecovery = false;
 std::atomic<DisplayActivity> displayActivity{DisplayActivity::Visible};
 std::atomic<bool> weatherRefreshOnWake{false};
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
-enum class SleepRequest { None, Scheduled, Test };
-std::atomic<SleepRequest> sleepRequested{SleepRequest::None}, sleepGranted{SleepRequest::None};
-uint32_t sleepTestRequestedAt = 0;
+std::atomic<NightSleepMode> sleepRequested{NightSleepMode::None}, sleepGranted{NightSleepMode::None};
+uint32_t sleepActionRequestedAt = 0;
 #endif
 
 struct Command {
@@ -689,12 +688,12 @@ class NetworkService {
         profileCommand(waited, profileClock() - started);
 #endif
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
-      } else if (sleep != SleepRequest::None && !web.isOpen() && !githubInstallPending &&
-                 (sleep == SleepRequest::Test || (!portalActive() && !internetBusy))) {
+      } else if (nightSleepCanPauseNetwork(sleep, web.isOpen() || githubCheckPending || githubInstallPending,
+                                           portalActive(), internetBusy)) {
         // Hand off between network operations so sleep cannot interrupt an update.
         sleepGranted.store(sleep);
         while (sleepRequested.load() == sleep) delay(5);
-        sleepGranted.store(SleepRequest::None);
+        sleepGranted.store(NightSleepMode::None);
 #endif
       } else if (online && !portalActive()) {
         if (githubCheckPending && !internetBusy) {
@@ -1524,10 +1523,19 @@ bool networkReplyToIdlePower(bool turnOff, uint32_t prompt) {
 
 void requestNightSleepTest() {
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
-  sleepTestRequestedAt = millis();
-  sleepRequested.store(SleepRequest::Test);
+  sleepActionRequestedAt = millis();
+  sleepRequested.store(NightSleepMode::Test);
 #else
   uiShowToast("Deep sleep test requires a CYD board");
+#endif
+}
+
+void requestNightSleepNow() {
+#if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
+  sleepActionRequestedAt = millis();
+  sleepRequested.store(NightSleepMode::Manual);
+#else
+  uiShowToast("Deep sleep requires a CYD board");
 #endif
 }
 
@@ -1539,37 +1547,46 @@ void tryNightSleep(const NightSleepPlan& plan) {
   uiSetSleepBacklight(true);
   enterNightSleep(plan);
   uiSetSleepBacklight(false);  // Deep sleep returns only if entry was rejected.
-  sleepRequested.store(SleepRequest::None);
+  sleepRequested.store(NightSleepMode::None);
 }
 
 void updateNightSleep(time_t wallTime, bool periodic) {
   static uint32_t retryAt = 0;
   const uint32_t now = millis();
   const bool timerActive = g_timer.cdLeftSec > 0 || g_timer.cdDone || g_timer.swRunning;
-  if (sleepRequested.load() == SleepRequest::Test) {
-    if (timerActive || uiModalBusy() || now - sleepTestRequestedAt >= 5 * Second) {
-      sleepRequested.store(SleepRequest::None);
-      uiShowToast("Deep sleep test unavailable");
-    } else if (!commands || sleepGranted.load() == SleepRequest::Test) {
-      tryNightSleep(planNightSleepTest(wallTime));
-      uiShowToast("Could not enter deep sleep");
+  const auto action = sleepRequested.load();
+  if (action == NightSleepMode::Manual || action == NightSleepMode::Test) {
+    const bool test = action == NightSleepMode::Test;
+    const char* unavailable = test ? "Deep sleep test unavailable" : "Deep sleep unavailable";
+    if (timerActive || uiModalBusy() || now - sleepActionRequestedAt >= 5 * Second) {
+      sleepRequested.store(NightSleepMode::None);
+      uiShowToast(unavailable);
+    } else if ((test || !uiSleepGestureInProgress()) && (!commands || sleepGranted.load() == action)) {
+      const auto plan = test ? planNightSleepTest(wallTime) : planNightSleepNow(time(nullptr));
+      if (plan.mode == NightSleepMode::None) {
+        sleepRequested.store(NightSleepMode::None);
+        uiShowToast(unavailable);
+      } else {
+        tryNightSleep(plan);
+        uiShowToast("Could not enter deep sleep");
+      }
     }
     return;
   }
   const bool canSleep = uiInactiveForNightSleep(now) ||
                         (uiDisplayActivity(now) != DisplayActivity::Visible && resumingSleepAfterAlarm(wallTime));
   if (!nightSleepSettings.enabled || !canSleep || uiModalBusy() || timerActive || (retryAt && !due(now, retryAt))) {
-    sleepRequested.store(SleepRequest::None);
+    sleepRequested.store(NightSleepMode::None);
     return;
   }
   retryAt = 0;
   if (periodic) {
-    sleepRequested.store(planNightSleep(wallTime).wakeAt ? SleepRequest::Scheduled : SleepRequest::None);
+    sleepRequested.store(planNightSleep(wallTime).mode);
   }
-  if (sleepRequested.load() == SleepRequest::Scheduled && (!commands || sleepGranted.load() == SleepRequest::Scheduled)) {
+  if (sleepRequested.load() == NightSleepMode::Scheduled && (!commands || sleepGranted.load() == NightSleepMode::Scheduled)) {
     const auto plan = planNightSleep(time(nullptr));
     if (!plan.wakeAt) {
-      sleepRequested.store(SleepRequest::None);
+      sleepRequested.store(NightSleepMode::None);
       return;
     }
     tryNightSleep(plan);
@@ -1624,6 +1641,7 @@ void setup() {
   Serial.println(firmwareBoardMarker());
   const bool trialBoot = firmwareBootPending();
   deviceConfigBegin(trialBoot);
+  setWeatherLocation(network.weather);
   if (!printerConfigured()) network.printer.issue = PrinterIssue::NotConfigured;
   network.purifier.configured = purifierConfigured();
   if (*purifierConfig().name)
@@ -1638,6 +1656,7 @@ void setup() {
   const bool nightWake = false;
 #endif
   uiBegin();
+  uiUpdateWeather(network.weather);
   Serial.println("Display ready");
   const bool audioReady = soundBegin();
   Serial.printf("Audio %s, GPIO %u, volume %u%%\n", audioReady ? "ready" : "init failed",

@@ -213,6 +213,13 @@ const char* airQualityLabel(int aqi) {
 const char* wmoText(int code) { return conditionFor(code).name; }
 const char* wmoIcon(int code) { return conditionFor(code).icon; }
 
+void setWeatherLocation(WeatherData& out) {
+  const auto& location = deviceConfig().weatherLocation;
+  static_assert(sizeof(out.location) >= sizeof(location), "Preserve complete UTF-8 location labels");
+  const bool legacyDefault = strcmp(location, "Tan Phu, Dong Nai") == 0;
+  strlcpy(out.location, legacyDefault ? "Tân Phú, Đồng Nai" : location, sizeof(out.location));
+}
+
 bool fetchWeather(WeatherData& out) {
   JsonDocument doc;
   if (!readForecast(doc)) return false;
@@ -235,7 +242,7 @@ bool fetchWeather(WeatherData& out) {
   result.pm25 = out.pm25;
   strlcpy(result.aqiText, out.aqiText, sizeof(result.aqiText));
   strlcpy(result.cond, wmoText(result.code), sizeof(result.cond));
-  strlcpy(result.location, deviceConfig().weatherLocation, sizeof(result.location));
+  setWeatherLocation(result);
   result.updatedMs = millis();
   result.ok = true;
   out = result;

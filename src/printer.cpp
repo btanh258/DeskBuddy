@@ -20,28 +20,49 @@
 
 namespace {
 
+struct CrealityStatus {
+  const char* phase = nullptr;
+  std::optional<uint32_t> errorCode;
+};
+
+CrealityStatus crealityStatus(JsonObjectConst snapshot) {
+  CrealityStatus report;
+  report.phase = crealityPrintPhase(snapshot["state"] | -1, snapshot["selfTestStep"] | -1);
+  const auto code = snapshot["err"]["errcode"];
+  if (code.is<uint32_t>()) report.errorCode = code.as<uint32_t>();
+  return report;
+}
+
+// Only a valid vendor snapshot can clear a previously reported fault.
+uint32_t crealityError = 0;
+
+void formatCrealityError(PrinterData& out) {
+  snprintf(out.message, sizeof(out.message), "Creality %lu", static_cast<unsigned long>(crealityError));
+}
+
 // The LAN service sends a JSON snapshot on connect. Read just that first text
 // frame. The host can send several KiB of unrelated printer settings.
 class CrealitySnapshot {
  public:
-  const char* phase(const char* host) {
-    if (!client.connect(host, 9999, 650) || !upgrade(host)) return nullptr;
+  CrealityStatus read(const char* host) {
+    if (!client.connect(host, 9999, 650) || !upgrade(host)) return {};
     // The printer sends one unmasked, unfragmented text frame on connection.
-    if (nextByte() != 0x81) return nullptr;
+    if (nextByte() != 0x81) return {};
     int size = nextByte();
     if (size == 126) {
       const int high = nextByte();
       const int low = nextByte();
-      if (high < 0 || low < 0) return nullptr;
+      if (high < 0 || low < 0) return {};
       size = high * 256 + low;
-    } else if (size >= 127) return nullptr;
-    if (size <= 0 || size > 16384) return nullptr;
+    } else if (size >= 127) return {};
+    if (size <= 0 || size > 16384) return {};
     remaining = size;
     JsonDocument filter, snapshot;
     filter["state"] = true;
     filter["selfTestStep"] = true;
-    if (deserializeJson(snapshot, *this, DeserializationOption::Filter(filter))) return nullptr;
-    return crealityPrintPhase(snapshot["state"] | -1, snapshot["selfTestStep"] | -1);
+    filter["err"]["errcode"] = true;
+    if (deserializeJson(snapshot, *this, DeserializationOption::Filter(filter))) return {};
+    return crealityStatus(snapshot.as<JsonObjectConst>());
   }
 
   int read() {
@@ -347,6 +368,11 @@ bool printerStatus(PrinterConnection& connection, PrinterData& out) {
   out.error = strcmp(state, "shutdown") == 0 || strcmp(state, "error") == 0;
   if (strcmp(state, "ready") != 0)
     copyMessage(out.message, sizeof(out.message), status["state_message"] | "");
+  else if (crealityError) {
+    out.error = true;
+    strlcpy(out.state, "error", sizeof(out.state));
+    formatCrealityError(out);
+  }
   out.ok = true;
   return true;
 }
@@ -471,12 +497,15 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) try {
   const int prepare = status["gcode_macro START_PRINT"]["prepare"] | -1;
   const bool sdActive = sd["is_active"] | false;
   const char* vendorPhase = nullptr;
+  const bool startingPrint = !strcmp(job, "printing") && (print["info"]["current_layer"] | (sd["layer"] | 0)) == 0;
   if (result.klippyReady && prepare >= 0 && !integrationConfig().printerTls &&
-      (prepare > 0 || !strcmp(job, "complete") || !strcmp(job, "standby") ||
-       (!strcmp(job, "printing") && (print["info"]["current_layer"] | (sd["layer"] | 0)) == 0))) {
-    vendorPhase = CrealitySnapshot().phase(deviceConfig().printerHost);
+      (crealityError || prepare > 0 || !strcmp(job, "complete") || !strcmp(job, "standby") || startingPrint)) {
+    const auto vendor = CrealitySnapshot().read(deviceConfig().printerHost);
+    if (vendor.errorCode) crealityError = *vendor.errorCode;
+    vendorPhase = vendor.phase;
   }
-  const char* operation = result.klippyReady ? printerOperation(job, prepare, vendorPhase, busy, sdActive) : nullptr;
+  const char* operation = result.klippyReady && !crealityError
+      ? printerOperation(job, prepare, vendorPhase, busy, sdActive) : nullptr;
   if (operation) {
     result.completionPending = !strcmp(job, "complete");
     strlcpy(result.phase, operation, sizeof(result.phase));
@@ -490,7 +519,7 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) try {
   const char* error = vendorError(sd["last_error"]);
   const bool printError = strcmp(job, "error") == 0;
   result.error = strcmp(klippy, "error") == 0 || strcmp(klippy, "shutdown") == 0 ||
-                 printError || (result.jobActive && *error);
+                 printError || (result.klippyReady && crealityError) || ((result.jobActive || prepare > 0) && *error);
   const char* displayMessage = display["message"] | "";
   const char* printMessage = print["message"] | "";
   if (result.error && result.klippyReady) {
@@ -504,7 +533,8 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) try {
          !terminal && (result.jobActive || busy) ?
              (*printMessage ? printMessage : displayMessage) : "")
       : (hooks["state_message"] | "");
-  copyMessage(result.message, sizeof(result.message), message);
+  if (result.klippyReady && crealityError && !(printError && *printMessage)) formatCrealityError(result);
+  else copyMessage(result.message, sizeof(result.message), message);
   if (!result.klippyReady) {
     out = result;
     return true;
