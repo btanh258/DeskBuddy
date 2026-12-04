@@ -1,6 +1,7 @@
 #include "device_config.h"
 
 #include <Preferences.h>
+#include <atomic>
 #include <memory>
 #include <new>
 
@@ -44,7 +45,8 @@ struct StoredConfig {
 static_assert(sizeof(StoredConfig) == 3632, "Keep the v2 storage layout");
 
 StoredConfig current{buildConfig, buildPurifier, buildIntegrations, 0};
-bool storageReady = false;
+std::atomic<bool> storageReady{false}, writesDeferred{false};
+bool migrationPending = false;
 
 template <typename T>
 bool load(Preferences& storage, const char* key, T& value) {
@@ -93,7 +95,10 @@ uint32_t buildId() {
 
 }  // namespace
 
-void deviceConfigBegin() {
+void deviceConfigBegin(bool trialBoot) {
+  writesDeferred.store(trialBoot);
+  storageReady.store(false);
+  migrationPending = false;
   Preferences storage;
   if (!storage.begin(storageNamespace, false)) return;
 
@@ -138,7 +143,23 @@ void deviceConfigBegin() {
     migrated = true;
   }
 #endif
-  storageReady = readable && (!migrated || writeConfig(storage, current));
+  // Keep the last confirmed app's NVS record intact during a trial boot.
+  migrationPending = trialBoot && readable && migrated;
+  storageReady.store(readable && (trialBoot || !migrated || writeConfig(storage, current)));
+}
+
+bool deviceConfigReadyForBoot() { return storageReady.load(); }
+
+bool deviceConfigFinishTrialBoot() {
+  bool saved = storageReady.load();
+  if (migrationPending) {
+    Preferences storage;
+    saved = storage.begin(storageNamespace, false) && writeConfig(storage, current);
+    migrationPending = false;
+    storageReady.store(saved);
+  }
+  writesDeferred.store(false);
+  return saved;
 }
 
 const DeviceConfig& deviceConfig() {
@@ -155,7 +176,7 @@ const IntegrationConfig& integrationConfig() {
 
 bool saveDeviceConfig(const DeviceConfig& device, const PurifierConfig& purifier,
                       const IntegrationConfig& integrations) {
-  if (!valid(device) || !valid(purifier) || !valid(integrations)) return false;
+  if (writesDeferred.load() || !valid(device) || !valid(purifier) || !valid(integrations)) return false;
   const auto next = std::unique_ptr<StoredConfig>(new (std::nothrow) StoredConfig{
       device, purifier, integrations, current.buildId});
   Preferences storage;
@@ -163,11 +184,11 @@ bool saveDeviceConfig(const DeviceConfig& device, const PurifierConfig& purifier
   return next && storage.begin(storageNamespace, false) && writeConfig(storage, *next);
 }
 
-bool deviceConfigReady() { return storageReady; }
+bool deviceConfigReady() { return !writesDeferred.load() && storageReady.load(); }
 
 bool deviceConfigAllowsGithubOta() {
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
-  return storageReady;
+  return deviceConfigReady();
 #else
   return false;
 #endif

@@ -74,8 +74,10 @@ def image_has_trailer(blob):
             blob[-TRAILER_SIZE:-TRAILER_SIZE + len(TRAILER_MAGIC)] == TRAILER_MAGIC)
 
 
-def signed_manifest(image, private_key, target_version, magic):
+def signed_manifest(image, private_key, public, target_version, magic):
     validate_image(image, target_version)
+    if public not in image:
+        raise ValueError("Firmware does not embed the signing key's public half.")
     manifest = MANIFEST.pack(magic, CYD_BOARD, *target_version, len(image), hashlib.sha256(image).digest())
     signature = openssl("dgst", "-sha256", "-sign", str(private_key), data=manifest)
     if not 8 <= len(signature) <= MAX_SIGNATURE:
@@ -89,7 +91,7 @@ def package(image_path, private_key, version, output):
     if image_has_trailer(image):
         verify(image_path, public, version)
         image = image[:-TRAILER_SIZE]
-    output.write_bytes(signed_manifest(image, private_key, version_parts(version), MAGIC) + image)
+    output.write_bytes(signed_manifest(image, private_key, public, version_parts(version), MAGIC) + image)
 
 
 def package_universal(image_path, private_key, version, output):
@@ -97,16 +99,12 @@ def package_universal(image_path, private_key, version, output):
     image = image_path.read_bytes()
     if image_has_trailer(image):
         verify(image_path, public, version)
-        if public not in image[:-TRAILER_SIZE]:
-            raise ValueError("Firmware does not embed the signing key's public half.")
         if image_path != output:
             output.write_bytes(image)
         return
     if len(image) + TRAILER_SIZE > MAX_IMAGE_SIZE:
         raise ValueError("Signed firmware does not fit in the CYD OTA slot.")
-    if public not in image:
-        raise ValueError("Firmware does not embed the signing key's public half.")
-    trailer = signed_manifest(image, private_key, version_parts(version), TRAILER_MAGIC)
+    trailer = signed_manifest(image, private_key, public, version_parts(version), TRAILER_MAGIC)
     output.write_bytes(image + trailer.ljust(TRAILER_SIZE, b"\0"))
 
 
@@ -133,6 +131,8 @@ def verify(package_path, public_pem, version):
     if len(signature) != signature_size or len(image) != size or hashlib.sha256(image).digest() != digest:
         raise ValueError("Signed package image length or SHA-256 does not match.")
     validate_image(image, (major, minor, patch))
+    if public not in image:
+        raise ValueError("Firmware does not embed the signing key's public half.")
     with TemporaryDirectory() as scratch:
         pem = Path(scratch) / "key.pem"
         sig = Path(scratch) / "signature.der"

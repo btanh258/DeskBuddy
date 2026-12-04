@@ -87,6 +87,25 @@ class PackageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ota.package(raw, self.private_key, "2.0.2", self.root / "unexpected.bin")
 
+    def test_both_signers_require_matching_embedded_key(self):
+        raw = self.root / "missing-key.bin"
+        output = self.root / "unexpected-package.bin"
+        other_public = ota.public_key(self.other_key)
+        for embedded_key in (b"", other_public):
+            raw.write_bytes(self.image.replace(self.public, embedded_key))
+            for sign in (ota.package, ota.package_universal):
+                with self.subTest(signer=sign.__name__, has_key=bool(embedded_key)):
+                    with self.assertRaisesRegex(ValueError, "does not embed"):
+                        sign(raw, self.private_key, "2.0.2", output)
+                    self.assertFalse(output.exists())
+
+    def test_verifier_rejects_legacy_package_without_embedded_key(self):
+        image = self.image.replace(self.public, b"")
+        manifest = ota.MANIFEST.pack(ota.MAGIC, ota.CYD_BOARD, 2, 0, 2, len(image), hashlib.sha256(image).digest())
+        signature = ota.openssl("dgst", "-sha256", "-sign", str(self.private_key), data=manifest)
+        with self.assertRaisesRegex(ValueError, "does not embed"):
+            self.check(manifest + ota.SIGNATURE_SIZE.pack(len(signature)) + signature + image)
+
 
 if __name__ == "__main__":
     unittest.main()

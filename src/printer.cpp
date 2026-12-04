@@ -1,5 +1,6 @@
 #include "data.h"
 #include "background_tls.h"
+#include "bounded_http_client.h"
 #include "device_config.h"
 #include "printer_power.h"
 #include "printer_phase.h"
@@ -123,9 +124,9 @@ class CrealitySnapshot {
 };
 
 struct PrinterConnection {
-  WiFiClient plain;
+  BoundedHttpClient<WiFiClient> plain;
   std::unique_lock<std::mutex> tlsLock{backgroundTlsMutex, std::defer_lock};
-  std::optional<WiFiClientSecure> secure;
+  std::optional<BoundedHttpClient<WiFiClientSecure>> secure;
   HTTPClient http;
 
   bool open(const String& path) {
@@ -139,16 +140,18 @@ struct PrinterConnection {
     if (access.printerTls) {
       if (!clockReady()) return false;
       if (!secure) {
-        tlsLock.lock();
+        if (!tlsLock.try_lock()) return false;
         secure.emplace();
         secure->setHandshakeTimeout(4);
         if (*access.printerCa) secure->setCACert(access.printerCa);
         else secure->useBuiltinCACertBundle();
       }
+      secure->startRequest(9000);
       if (!http.begin(*secure, "https://" + endpoint)) return false;
       if (*access.printerApiKey) http.addHeader("X-Api-Key", access.printerApiKey);
-    } else if (!http.begin(plain, "http://" + endpoint)) {
-      return false;
+    } else {
+      plain.startRequest(6000);
+      if (!http.begin(plain, "http://" + endpoint)) return false;
     }
     http.addHeader("Cache-Control", "no-cache, no-store");
     return true;
@@ -475,7 +478,7 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) try {
   }
   const char* operation = result.klippyReady ? printerOperation(job, prepare, vendorPhase, busy, sdActive) : nullptr;
   if (operation) {
-    result.completionPending = !strcmp(operation, "Busy") && !sdActive;
+    result.completionPending = !strcmp(job, "complete");
     strlcpy(result.phase, operation, sizeof(result.phase));
     if (terminal || !strcmp(job, "standby")) strlcpy(result.state, operation, sizeof(result.state));
   }
@@ -540,7 +543,7 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) try {
   } else if (!result.error && !operation && strcmp(job, "standby") == 0 && busy) {
     strlcpy(result.phase, "Busy", sizeof(result.phase));
   }
-  if (*filename && result.jobActive) {
+  if (*filename && (result.jobActive || !strcmp(job, "complete"))) {
     file.path = filename;
     file.size = sd["file_size"] | 0U;
     file.eventTime = doc["result"]["eventtime"] | -1.0;

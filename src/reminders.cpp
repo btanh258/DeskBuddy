@@ -42,6 +42,8 @@ void syncWaterDate(const struct tm& calendar) {
   const int today = dayKey(calendar);
   if (previousKey >= 0 && g_work.waterYday != today) g_work.waterGlasses = 0;
   g_work.waterYday = today;
+  g_work.waterGlasses = std::min(WORK_WATER_MAX, g_work.waterGlasses + g_work.pendingWaterGlasses);
+  g_work.pendingWaterGlasses = 0;
 }
 
 unsigned long lastWorkTick = 0;
@@ -87,7 +89,7 @@ bool sittingReminderDue(long elapsed, long interval, long& snoozeAt) {
   return elapsed >= interval;
 }
 
-int medicationTick(bool overlayBusy, uint8_t pendingDoses) {
+int medicationTick(bool overlayBusy, PendingMedicine pendingDoses) {
   struct tm calendar{};
   time_t now;
   if (!readClock(calendar, now)) return 0;
@@ -98,7 +100,6 @@ int medicationTick(bool overlayBusy, uint8_t pendingDoses) {
   int pending = -1;
   for (int i = 0; i < WORK_MED_MAX; ++i) {
     auto& dose = g_work.meds[i];
-    if ((pendingDoses & (1U << i)) || (overlayBusy && i == g_work.medEventSlot)) continue;
     upgradeDay(dose.firedYday, calendar);
     if (dose.firedYday > today) continue;
     if (dose.firedYday != today) {
@@ -110,6 +111,8 @@ int medicationTick(bool overlayBusy, uint8_t pendingDoses) {
       dose.taken = false;
       dose.snoozeUntil = 0;
     }
+    if ((pendingDoses.day == today && (pendingDoses.slots & (1U << i))) ||
+        (overlayBusy && i == g_work.medEventSlot && dose.firedYday == today)) continue;
     if (i >= g_work.medCount || !dose.enabled || dose.taken || dose.dismissedDay == today) continue;
 
     if (dose.snoozeUntil) {
@@ -131,7 +134,22 @@ int medicationTick(bool overlayBusy, uint8_t pendingDoses) {
   return 4;
 }
 
+MedDose* activeDose(int slot, int day, time_t& now) {
+  struct tm calendar{};
+  if (slot < 0 || slot >= g_work.medCount || slot >= WORK_MED_MAX || !readClock(calendar, now) ||
+      day != dayKey(calendar)) return nullptr;
+  auto& dose = g_work.meds[slot];
+  return dose.enabled && dose.firedYday == day && !dose.taken && dose.dismissedDay != day &&
+         now >= dose.snoozeUntil ? &dose : nullptr;
+}
+
 }  // namespace
+
+int workLocalDay() {
+  struct tm calendar{};
+  time_t now;
+  return readClock(calendar, now) ? dayKey(calendar) : -1;
+}
 
 NightSleepPlan planNightSleep(time_t now) {
   const auto& settings = nightSleepSettings;
@@ -241,7 +259,7 @@ void alarmScheduleChanged(int slot, bool timeChanged) {
   }
 }
 
-int workTick1s(bool overlayBusy, uint8_t pendingDoses) {
+int workTick1s(bool overlayBusy, PendingMedicine pendingDoses) {
   advanceSitting();
   const int medicationReminder = medicationTick(overlayBusy, pendingDoses);
   if (medicationReminder) return medicationReminder;
@@ -284,34 +302,43 @@ void workPauseToggle() {
 void workAddGlass() {
   struct tm calendar{};
   time_t now;
-  if (readClock(calendar, now)) syncWaterDate(calendar);
-  if (g_work.waterGlasses < 99) ++g_work.waterGlasses;
+  const bool dayKnown = readClock(calendar, now);
+  if (dayKnown) syncWaterDate(calendar);
+  int& count = dayKnown ? g_work.waterGlasses : g_work.pendingWaterGlasses;
+  if (count < WORK_WATER_MAX) ++count;
 }
 
 void workSnoozeWater() { g_work.snoozeWaterAt = g_work.sitSec + WORK_SNOOZE_SEC; }
 void workSnoozeMove() { g_work.snoozeMoveAt = g_work.sitSec + WORK_SNOOZE_SEC; }
 void workSnoozeEye() { g_work.snoozeEyeAt = g_work.sitSec + WORK_SNOOZE_SEC; }
 
-void workMedTaken(int slot) {
-  if (slot < 0 || slot >= WORK_MED_MAX) return;
-  auto& dose = g_work.meds[slot];
-  dose.taken = true;
-  dose.snoozeUntil = 0;
+bool workMedTaken(int slot, int day) {
+  time_t now;
+  auto* dose = activeDose(slot, day, now);
+  if (!dose) return false;
+  dose->taken = true;
+  dose->snoozeUntil = 0;
   g_work.medEventSlot = -1;
+  return true;
 }
 
-void workMedDismiss(int slot) {
-  if (slot < 0 || slot >= WORK_MED_MAX) return;
-  auto& dose = g_work.meds[slot];
-  dose.dismissedDay = dose.firedYday;
-  dose.snoozeUntil = 0;
+bool workMedDismiss(int slot, int day) {
+  time_t now;
+  auto* dose = activeDose(slot, day, now);
+  if (!dose) return false;
+  dose->dismissedDay = day;
+  dose->snoozeUntil = 0;
   g_work.medEventSlot = -1;
+  return true;
 }
 
-void workMedSnooze(int slot) {
-  if (slot < 0 || slot >= WORK_MED_MAX) return;
-  g_work.meds[slot].snoozeUntil = time(nullptr) + WORK_SNOOZE_SEC;
+bool workMedSnooze(int slot, int day) {
+  time_t now;
+  auto* dose = activeDose(slot, day, now);
+  if (!dose) return false;
+  dose->snoozeUntil = now + WORK_SNOOZE_SEC;
   g_work.medEventSlot = -1;
+  return true;
 }
 
 void workSetMedCount(int count) { g_work.medCount = constrain(count, 1, WORK_MED_MAX); }

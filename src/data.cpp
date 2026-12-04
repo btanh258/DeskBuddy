@@ -1,13 +1,12 @@
 #include "data.h"
 #include "background_tls.h"
+#include "bounded_http_client.h"
 #include "device_config.h"
 #include "sim_clock.h"
 
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
 
 namespace {
 
@@ -65,22 +64,11 @@ String forecastTimezone() {
 // "Weather offline". Accept either representation everywhere below.
 bool isNumber(JsonVariantConst value) { return value.is<float>() || value.is<int>(); }
 
-class WeatherClient : public WiFiClientSecure {
- public:
-  using WiFiClientSecure::read;
-
-  int read() override {
-    const int value = WiFiClientSecure::read();
-    // Arduino Stream retries immediately when a byte has not arrived.
-    if (value < 0) vTaskDelay(1);
-    return value;
-  }
-};
-
 bool getWeatherJson(const String& url, JsonDocument& doc,
                     const JsonDocument& filter) try {
-  const std::lock_guard<std::mutex> lock(backgroundTlsMutex);
-  WeatherClient client;
+  const std::unique_lock<std::mutex> lock(backgroundTlsMutex, std::try_to_lock);
+  if (!lock) return false;
+  BoundedHttpClient<WiFiClientSecure> client;
 #ifdef DESKBUDDY_WOKWI
   // Allow the simulated weather connection to obtain a date even while its clock is unset.
   client.setInsecure();
@@ -99,6 +87,7 @@ bool getWeatherJson(const String& url, JsonDocument& doc,
     http.collectHeaders(headers, 1);
   }
 #endif
+  client.startRequest(12000);
   const int code = http.GET();
 #ifdef DESKBUDDY_WOKWI
   if (code > 0) seedSimulatorClock(http.header("Date").c_str());
@@ -131,12 +120,13 @@ bool readForecast(JsonDocument& doc) {
 
 int hourAt(const char* timestamp) {
   if (!timestamp || strlen(timestamp) < 16 || timestamp[10] != 'T') return -1;
+  if (timestamp[11] < '0' || timestamp[11] > '9' || timestamp[12] < '0' || timestamp[12] > '9') return -1;
   const int hour = (timestamp[11] - '0') * 10 + timestamp[12] - '0';
   return hour >= 0 && hour < 24 ? hour : -1;
 }
 
-bool fillHourly(JsonObjectConst hourly, const char* currentTime, WeatherData& result) {
-  if (hourAt(currentTime) < 0) return false;
+void fillHourly(JsonObjectConst hourly, const char* currentTime, WeatherData& result) {
+  if (hourAt(currentTime) < 0) return;
 
   auto times = hourly["time"].as<JsonArrayConst>();
   size_t start = 0;
@@ -148,13 +138,16 @@ bool fillHourly(JsonObjectConst hourly, const char* currentTime, WeatherData& re
 
   constexpr size_t hoursPerBin = 3;
   constexpr size_t sampleCount = sizeof(result.hourlyHour) / sizeof(result.hourlyHour[0]);
-  if (start + sampleCount * hoursPerBin >= times.size()) return false;
   for (size_t i = 0; i < sampleCount; ++i) {
     const size_t index = start + i * hoursPerBin;
+    if (index >= times.size()) break;
     const int hour = hourAt(times[index].as<const char*>());
-    auto temp = hourly["temperature_2m"][index];
-    auto code = hourly["weather_code"][index];
-    if (hour < 0 || !isNumber(temp) || !code.is<int>()) return false;
+    if (hour < 0) continue;
+    result.hourlyHour[i] = hour;
+    const auto temp = hourly["temperature_2m"][index];
+    const auto code = hourly["weather_code"][index];
+    if (isNumber(temp)) result.hourlyTemp[i] = temp.as<float>();
+    if (code.is<int>()) result.hourlyCode[i] = code.as<int>();
 
     // Open-Meteo timestamps precipitation at the end of its accumulation hour.
     // For a bin starting at 18:00, add the amounts at 19:00, 20:00 and 21:00.
@@ -162,20 +155,18 @@ bool fillHourly(JsonObjectConst hourly, const char* currentTime, WeatherData& re
     for (size_t offset = 1; offset <= hoursPerBin; ++offset) {
       const size_t next = index + offset;
       const auto precipitation = hourly["precipitation"][next];
-      if (hourAt(times[next].as<const char*>()) != (hour + static_cast<int>(offset)) % 24) {
-        return false;
+      if (!isNumber(precipitation) ||
+          hourAt(times[next].as<const char*>()) != (hour + static_cast<int>(offset)) % 24) {
+        precipitationTotal = NAN;
+        break;
       }
-      precipitationTotal += isNumber(precipitation) ? precipitation.as<float>() : NAN;
+      precipitationTotal += precipitation.as<float>();
     }
-    result.hourlyHour[i] = hour;
-    result.hourlyTemp[i] = temp.as<float>();
-    result.hourlyCode[i] = code.as<int>();
     result.hourlyPrecipMm[i] = precipitationTotal;
   }
-  return true;
 }
 
-bool fillDaily(JsonObjectConst daily, WeatherData& result) {
+void fillDaily(JsonObjectConst daily, WeatherData& result) {
   static constexpr const char* days[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
   constexpr size_t dayCount = sizeof(result.dailyDay) / sizeof(result.dailyDay[0]);
   for (size_t i = 0; i < dayCount; ++i) {
@@ -184,10 +175,7 @@ bool fillDaily(JsonObjectConst daily, WeatherData& result) {
     auto code = daily["weather_code"][i];
     auto high = daily["temperature_2m_max"][i];
     auto low = daily["temperature_2m_min"][i];
-    if (sscanf(date, "%4d-%2d-%2d", &year, &month, &day) != 3 ||
-        !code.is<int>() || !isNumber(high)) {
-      return false;
-    }
+    if (sscanf(date, "%4d-%2d-%2d", &year, &month, &day) != 3) continue;
 
     struct tm calendar{};
     calendar.tm_year = year - 1900;
@@ -195,11 +183,11 @@ bool fillDaily(JsonObjectConst daily, WeatherData& result) {
     calendar.tm_mday = day;
     calendar.tm_hour = 12;
     calendar.tm_isdst = -1;
-    if (mktime(&calendar) == (time_t)-1) return false;
+    if (mktime(&calendar) == (time_t)-1) continue;
 
     strlcpy(result.dailyDay[i], days[calendar.tm_wday], sizeof(result.dailyDay[i]));
-    result.dailyCode[i] = code.as<int>();
-    result.dailyMax[i] = high.as<float>();
+    if (code.is<int>()) result.dailyCode[i] = code.as<int>();
+    result.dailyMax[i] = isNumber(high) ? high.as<float>() : NAN;
     result.dailyMin[i] = isNumber(low) ? low.as<float>() : NAN;
     result.dailyPrecip[i] = daily["precipitation_probability_max"][i] | -1;
   }
@@ -208,7 +196,6 @@ bool fillDaily(JsonObjectConst daily, WeatherData& result) {
   const char* sunset = daily["sunset"][0] | "";
   if (hourAt(sunrise) >= 0) strlcpy(result.sunrise, sunrise + 11, sizeof(result.sunrise));
   if (hourAt(sunset) >= 0) strlcpy(result.sunset, sunset + 11, sizeof(result.sunset));
-  return true;
 }
 
 const char* airQualityLabel(int aqi) {
@@ -235,10 +222,8 @@ bool fetchWeather(WeatherData& out) {
   }
 
   WeatherData result;
-  if (!fillHourly(doc["hourly"].as<JsonObjectConst>(), current["time"] | "", result) ||
-      !fillDaily(doc["daily"].as<JsonObjectConst>(), result)) {
-    return false;
-  }
+  fillHourly(doc["hourly"].as<JsonObjectConst>(), current["time"] | "", result);
+  fillDaily(doc["daily"].as<JsonObjectConst>(), result);
   result.temp = current["temperature_2m"].as<float>();
   result.feels = current["apparent_temperature"] | static_cast<float>(NAN);
   result.humidity = current["relative_humidity_2m"] | static_cast<float>(NAN);

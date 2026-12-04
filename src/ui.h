@@ -32,9 +32,9 @@ constexpr int PrinterErrorReminder = 7;
 constexpr int PrintCompleteReminder = 8;
 constexpr int MissedMedicineReminder = 9;
 constexpr int IdlePowerReminder = 10;
-bool uiShowReminder(int kind, int slot, const char* title, const char* msg, bool audible = true);
+bool uiShowReminder(int kind, int slot, const char* title, const char* msg, bool audible = true, int day = -1);
 bool uiModalBusy();              // reminder or time editor is up
-uint8_t uiPendingDoseMask();
+PendingMedicine uiPendingMedicine();
 void uiMutePrinterReminder();
 void uiSyncIdlePowerPrompt(uint32_t prompt);
 void uiSetWifi(const char* ssid, const char* ip, const char* setupPassword);

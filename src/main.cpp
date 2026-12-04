@@ -6,6 +6,7 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <WiFiManager.h>
+#include <esp_wifi.h>
 #include <esp_ota_ops.h>
 #include <esp_system.h>
 #include <freertos/FreeRTOS.h>
@@ -502,11 +503,17 @@ struct FirmwareDownload {
   size_t received = 0;
   size_t total = 0;
   ~FirmwareDownload() { image.abort(); }
+  void reset() {
+    image.abort();
+    received = total = 0;
+  }
 };
+
+enum class GithubRetry { Stop, Resume, SwitchSource };
 
 // A 200 response to a Range request starts a new image. A 206 may only append at the exact offset.
 const char* receiveGithubFirmware(HTTPClient& http, int code, const ReleaseAsset& asset,
-                                  FirmwareDownload& download, bool& retry) {
+                                  FirmwareDownload& download, GithubRetry& retry) {
   if (code == HTTP_CODE_PARTIAL_CONTENT) {
     if (!firmware::matchesResumeRange(http.header("Content-Range").c_str(), download.received,
                                       download.total, http.getSize())) return "Firmware size rejected";
@@ -517,6 +524,7 @@ const char* receiveGithubFirmware(HTTPClient& http, int code, const ReleaseAsset
     download.received = 0;
     download.image.begin(download.total, &asset.version);
   }
+  const auto start = download.received;
   Serial.printf("GitHub OTA HTTP=%d start=%u total=%u\n", code,
                 static_cast<unsigned>(download.received), static_cast<unsigned>(download.total));
   auto& stream = http.getStream();
@@ -541,13 +549,14 @@ const char* receiveGithubFirmware(HTTPClient& http, int code, const ReleaseAsset
   }
   if (download.received != download.total) {
     Serial.printf("GitHub OTA interrupted at %u bytes\n", static_cast<unsigned>(download.received));
-    retry = true;
+    retry = download.received > start ? GithubRetry::Resume : GithubRetry::SwitchSource;
     return "Firmware download incomplete";
   }
   return download.image.finish() ? nullptr : download.image.error();
 }
 
-const char* downloadGithubFirmware(const ReleaseAsset& asset, bool direct, FirmwareDownload& download, bool& retry) try {
+const char* downloadGithubFirmware(const ReleaseAsset& asset, bool direct, FirmwareDownload& download,
+                                   GithubRetry& retry) try {
   String url = direct ? asset.directUrl : asset.url;
   for (unsigned hop = 0; hop <= 4; ++hop) {
     WiFiClientSecure client;
@@ -574,38 +583,42 @@ const char* downloadGithubFirmware(const ReleaseAsset& asset, bool direct, Firmw
     const int tlsError = client.lastError(detail, sizeof(detail));
     Serial.printf("GitHub OTA host=%s HTTP=%d TLS=%d (%s) free=%u largest=%u\n",
                   url.substring(8, url.indexOf('/', 8)).c_str(), code, tlsError, detail,
-                  ESP.getFreeHeap(), ESP.getMaxAllocHeap());
-    retry = code <= 0 || code == 403 || code == 404 || code == 408 || code == 429 || code >= 500;
+                  static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
+    if (code <= 0 || code == 403 || code == 404 || code == 408 || code == 416 || code == 429 || code >= 500)
+      retry = GithubRetry::SwitchSource;
     return "Firmware download failed";
   }
   Serial.println("GitHub OTA refused an invalid or excessive redirect");
   return "Firmware download failed";
 } catch (const std::bad_alloc&) {
   Serial.println("GitHub OTA: low memory");
-  download.image.abort();
-  download.received = 0;
-  download.total = 0;
-  retry = true;
+  retry = GithubRetry::SwitchSource;
   return "Firmware download failed";
 }
 
 void installGithubUpdate(const ReleaseAsset& asset) {
   updateStatus("Downloading firmware...");
   FirmwareDownload download;
+  bool direct = true;
   for (unsigned attempt = 0; attempt < 3; ++attempt) {
-    bool retry = false;
-    // Keep a partial transfer on the API origin, which also handles release checks.
-    const bool direct = attempt != 1 || download.received != 0;
+    auto retry = GithubRetry::Stop;
     const char* error = downloadGithubFirmware(asset, direct, download, retry);
     if (!error) {
+      Serial.println("GitHub OTA image verified and boot slot selected");
       updateStatus("Update installed. Rebooting...");
       delay(500);
       ESP.restart();
       return;
     }
-    if (!retry || attempt == 2) {
+    if (retry == GithubRetry::Stop || attempt == 2) {
+      Serial.printf("GitHub OTA failed: %s\n", error);
       updateStatus(error);
       return;
+    }
+    if (retry == GithubRetry::SwitchSource) {
+      // A configured repository may serve different bytes on the two paths.
+      download.reset();
+      direct = !direct;
     }
     delay((attempt + 1) * 500);
   }
@@ -629,10 +642,24 @@ class NetworkService {
     manager.setConnectTimeout(8);
     manager.setSaveConnectTimeout(8);
     manager.setEnableConfigPortal(false);
+    manager.setPreSaveConfigCallback([this] { portalTriedCredentials = true; });
     const char* setupMenu[] = {"wifi", "custom", "exit"};
     manager.setMenu(setupMenu, sizeof(setupMenu) / sizeof(setupMenu[0]));
     manager.setCustomMenuHTML("<form action='/deskbuddy-devices'><button>DeskBuddy devices</button></form><br>");
-    manager.setWebServerCallback([this] { registerIntegrationPortal(*manager.server); });
+    manager.setShowInfoUpdate(false);
+    manager.setWebServerCallback([this] {
+      const auto apAddress = WiFi.softAPIP();
+      manager.server.reset(new WebServer(apAddress == IPAddress() ? IPAddress(127, 0, 0, 1) : apAddress));
+      auto& server = *manager.server;
+      const auto rejectUpdate = [&server] {
+        server.send(404, "text/plain", "Use DeskBuddy Settings to install signed firmware.");
+      };
+      // WiFiManager 2.0.17 invokes this callback before adding its own routes.
+      // WebServer selects the first matching handler for both requests and uploads.
+      server.on("/update", HTTP_ANY, rejectUpdate, nullptr);
+      server.on("/u", HTTP_ANY, rejectUpdate, nullptr);
+      registerIntegrationPortal(server);
+    });
     if (!manager.autoConnect("DeskBuddy-Setup")) {
       const auto& config = deviceConfig();
       if (*config.wifiSsid && strcmp(config.wifiSsid, "YOUR_WIFI_SSID") != 0) {
@@ -696,7 +723,8 @@ class NetworkService {
  private:
   WebUpdate web;
   PrinterIdlePowerPrompt idlePower;
-  bool online = false, observedPrint = false;
+  bool online = false;
+  String observedPrintPath;
   bool lastPrinterError = false;
   char lastPrinterMessage[sizeof(network.printer.message)] = "";
   bool clockWasValid = false, mdns = false;
@@ -740,6 +768,8 @@ class NetworkService {
 #ifndef DESKBUDDY_WOKWI
   WiFiManager manager;
   bool fallbackPending = false;
+  bool portalTriedCredentials = false;
+  wifi_config_t portalPreviousWifi{};
   uint32_t fallbackDeadline = 0;
 #endif
 
@@ -759,15 +789,25 @@ class NetworkService {
 #else
     if (portalActive()) return;
     fallbackPending = false;
+    if (esp_wifi_get_config(WIFI_IF_STA, &portalPreviousWifi) != ESP_OK) {
+      portalPreviousWifi = {};
+      wifiStatus("Wi-Fi setup could not start");
+      return;
+    }
     disconnect();
+    portalTriedCredentials = false;
     randomAccessCode(network.setupPassword);
     manager.startConfigPortal("DeskBuddy-Setup", network.setupPassword);
-    if (portalActive()) {
+    // WiFiManager sets a submitted profile before testing it. Keep trials in RAM
+    // while the portal is served, even if starting the AP restarted the driver.
+    if (portalActive() && esp_wifi_set_storage(WIFI_STORAGE_RAM) == ESP_OK) {
       strlcpy(network.ssid, "DeskBuddy-Setup", sizeof(network.ssid));
       strlcpy(network.ip, WiFi.softAPIP().toString().c_str(), sizeof(network.ip));
       publish(WifiChanged);
       wifiStatus("Join DeskBuddy-Setup using the key shown above.");
     } else {
+      if (portalActive()) manager.stopConfigPortal();
+      portalPreviousWifi = {};
       network.setupPassword[0] = '\0';
       wifiStatus("Wi-Fi setup could not start");
     }
@@ -821,8 +861,45 @@ class NetworkService {
   }
 
 #ifndef DESKBUDDY_WOKWI
-  void finishPortal(bool cancelled) {
+  void restorePortalWifi() {
+    WiFi.setAutoReconnect(false);
+    WiFi.disconnect(false, false, 500);
+    if (esp_wifi_set_storage(WIFI_STORAGE_RAM) == ESP_OK &&
+        esp_wifi_set_config(WIFI_IF_STA, &portalPreviousWifi) == ESP_OK &&
+        esp_wifi_set_storage(WIFI_STORAGE_FLASH) == ESP_OK) {
+      WiFi.setAutoReconnect(true);
+      if (portalPreviousWifi.sta.ssid[0]) WiFi.reconnect();
+      return;
+    }
+
+    // If the driver was still connecting, initialize it again from the
+    // original persistent profile, which the trial did not overwrite.
+    WiFi.persistent(true);
+    WiFi.mode(WIFI_OFF);
+    if (WiFi.mode(WIFI_STA)) {
+      if (brownoutRecovery) WiFi.setTxPower(WIFI_POWER_8_5dBm);
+      WiFi.setAutoReconnect(true);
+      WiFi.begin();
+    }
+  }
+
+  void finishPortal(bool cancelled, bool connectedWithNewCredentials = false) {
     network.setupPassword[0] = '\0';
+    const bool triedCredentials = portalTriedCredentials;
+    portalTriedCredentials = false;
+    bool saved = false;
+    if (connectedWithNewCredentials && triedCredentials) {
+      wifi_config_t verified{};
+      saved = esp_wifi_get_config(WIFI_IF_STA, &verified) == ESP_OK &&
+              esp_wifi_set_storage(WIFI_STORAGE_FLASH) == ESP_OK &&
+              esp_wifi_set_config(WIFI_IF_STA, &verified) == ESP_OK;
+    }
+    if (triedCredentials && !saved) {
+      restorePortalWifi();
+    } else if (!saved) {
+      esp_wifi_set_storage(WIFI_STORAGE_FLASH);
+    }
+    portalPreviousWifi = {};
     if (WiFi.status() == WL_CONNECTED) {
       connect();
       if (cancelled) wifiStatus("Setup cancelled. Connected.");
@@ -833,16 +910,16 @@ class NetworkService {
     strlcpy(network.ip, "--", sizeof(network.ip));
     publish(WifiChanged);
     wifiStatus(cancelled ? "Wi-Fi setup cancelled." : "Wi-Fi setup ended. Open Settings to retry.");
-    WiFi.reconnect();
+    if (!triedCredentials) WiFi.reconnect();
   }
 #endif
 
   void maintainConnection() {
 #ifndef DESKBUDDY_WOKWI
     if (portalActive()) {
-      manager.process();
+      const bool connectedWithNewCredentials = manager.process();
       if (portalActive()) return;
-      finishPortal(false);
+      finishPortal(false, connectedWithNewCredentials);
     }
     if (fallbackPending) {
       if (WiFi.status() == WL_CONNECTED) {
@@ -873,14 +950,15 @@ class NetworkService {
 
   void acceptPrinter(PrinterData& current, PrinterFile&& file) {
     uint32_t changes = PrinterChanged;
-    const bool sameObservedJob = observedPrint && !strcmp(current.filename, network.printer.filename);
+    const bool sameObservedJob = observedPrintPath.length() && file.path == observedPrintPath;
     if (sameObservedJob && strcmp(current.state, "complete") == 0) {
       strlcpy(network.completedFilename, strcmp(current.filename, "--") != 0
                  ? current.filename : "Print complete", sizeof(network.completedFilename));
       network.printCompletedQuiet = printerQuietHours(time(nullptr));
       changes |= PrintCompleted;
     }
-    observedPrint = current.jobActive || (current.completionPending && sameObservedJob);
+    if (current.jobActive) observedPrintPath = file.path;
+    else if (!current.completionPending || !sameObservedJob) observedPrintPath.clear();
     if (current.jobActive && file.path.length()) {
       const auto& previous = network.printer;
       if (!previous.session || file.path != printerFile.path || file.size != printerFile.size ||
@@ -942,7 +1020,7 @@ class NetworkService {
   void servicePrinterExtras() {
     auto& data = network.printer;
     const uint32_t now = millis();
-    if (!data.session || !printerSampleFresh(data, now)) return;
+    if (printerTlsBusy() || !data.session || !printerSampleFresh(data, now)) return;
     if (!*printerJob.id && due(now, nextHistory)) {
       if (fetchActiveJobId(printerFile.path, printerJob)) {
         data.cancelReady = true;
@@ -1028,6 +1106,8 @@ class NetworkService {
     return internetBusy;
   }
 
+  bool printerTlsBusy() const { return internetBusy && integrationConfig().printerTls; }
+
   template<typename State, typename Read>
   void readLight(State& state, Read&& read) {
     auto next = state;
@@ -1090,7 +1170,7 @@ class NetworkService {
       }
       pollingActivity = activity;
     }
-    if (printerReadback || due(now, polls[2])) {
+    if (!printerTlsBusy() && (printerReadback || due(now, polls[2]))) {
       printerReadback = false;
       pollPrinter();
       polls[2] = millis() + PrinterInterval;
@@ -1239,6 +1319,26 @@ class NetworkService {
       if (command.action == Action::GithubCheckUpdate || command.action == Action::GithubInstallUpdate ||
           command.action == Action::EnableWebUpdate) updateStatus("Connect to Wi-Fi first.");
       else notify("Wi-Fi offline");
+      return;
+    }
+
+    const bool expiresBeforeDispatch = command.action == Action::PurifierPower ||
+        (tuyaCommandDevice(command.action, command.a) >= 0 && command.action != Action::PlugPower &&
+         command.action != Action::BulbOffTimer);
+    if (expiresBeforeDispatch && millis() - command.queuedAt >= 5 * Second) {
+      if (command.action == Action::PurifierPower) publish(PurifierCommandDone);
+      notify("Device command expired");
+      return;
+    }
+    const bool readsPrinter = command.action == Action::PrinterPause || command.action == Action::PrinterResume ||
+        command.action == Action::PrinterCancel || (command.action == Action::PlugPower && command.a == 0) ||
+        (command.action == Action::PrinterIdlePowerReply && command.a != 0);
+    if (readsPrinter && printerTlsBusy()) {
+      if (command.action == Action::PrinterIdlePowerReply) {
+        idlePower.defer(command.idlePowerPrompt, millis());
+        refreshIdlePowerPrompt(millis());
+      }
+      notify("Network busy. Try again.");
       return;
     }
 
@@ -1489,7 +1589,7 @@ void updateReminders() {
     snprintf(timeStr, sizeof(timeStr), "%02d:%02d", alarm.hour, alarm.minute);
     if (uiShowReminder(6, slot, label, timeStr)) alarm.firedDay = day;
   }
-  switch (workTick1s(false, uiPendingDoseMask())) {
+  switch (workTick1s(false, uiPendingMedicine())) {
     case 1:
       uiShowReminder(1, -1, "Drink water", "1 glass - 250 ml");
       break;
@@ -1506,7 +1606,7 @@ void updateReminders() {
       snprintf(label, sizeof(label), tr("Dose %d - %02d:%02d"),
                i + 1, g_work.meds[i].hour, g_work.meds[i].minute);
       uiShowReminder(g_work.medEventMissed ? MissedMedicineReminder : 4, i,
-                     g_work.medEventMissed ? "Missed reminder" : "Medicine", label);
+                     g_work.medEventMissed ? "Missed reminder" : "Medicine", label, true, g_work.meds[i].firedYday);
       break;
     }
   }
@@ -1522,7 +1622,8 @@ void setup() {
   Serial.printf("DeskBuddy " DESKBUDDY_VERSION " reset=%d watchdog=%s\n",
                 static_cast<int>(resetReason), watchdogReset ? "yes" : "no");
   Serial.println(firmwareBoardMarker());
-  deviceConfigBegin();
+  const bool trialBoot = firmwareBootPending();
+  deviceConfigBegin(trialBoot);
   if (!printerConfigured()) network.printer.issue = PrinterIssue::NotConfigured;
   network.purifier.configured = purifierConfigured();
   if (*purifierConfig().name)
@@ -1552,7 +1653,7 @@ void setup() {
   uiUpdateWork();
   if (sleepTestWake) uiShowToast("Deep sleep test complete");
   uiTick();
-  if (!brownoutRecovery && !nightWake) beepTouch();
+  if (!brownoutRecovery && !nightWake && !trialBoot) beepTouch();
 
   snapshotLock = xSemaphoreCreateMutex();
   commands = xQueueCreate(8, sizeof(Command));
@@ -1590,7 +1691,11 @@ void loop() {
   profileUiTick(profileClock() - uiStarted);
   profileUiReport();
 #endif
-  verifyFirmwareBoot(deviceConfigReady() && networkStarted.load() && internetRequests && uiFlushCount());
+  // A failed weather worker allocation is recoverable. Confirm using the
+  // display and the core network service, and let a trial boot finish first.
+  const auto boot = verifyFirmwareBoot(deviceConfigReadyForBoot(), uiFlushCount() != 0, networkStarted.load());
+  if (boot == FirmwareBootResult::Confirmed && !deviceConfigFinishTrialBoot())
+    Serial.println("Could not save confirmed device configuration");
   const uint32_t now = millis();
   const auto activity = uiDisplayActivity(now);
   const bool becameVisible = activity == DisplayActivity::Visible && activity != previousActivity;
@@ -1633,7 +1738,7 @@ void loop() {
   }
   if (snapshotLock) paintNetwork(screenVisible || darkPaint, quietHours);
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
-  updateNightSleep(wallTime, periodic);
+  if (boot != FirmwareBootResult::Pending) updateNightSleep(wallTime, periodic);
 #endif
 #ifdef DESKBUDDY_WOKWI
   static uint32_t lastReport = 0;

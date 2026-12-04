@@ -5,7 +5,9 @@
 
 bool signedFirmwareAvailable();
 const char* firmwareBoardMarker();
-void verifyFirmwareBoot(bool healthy);
+bool firmwareBootPending();
+enum class FirmwareBootResult { Running, Pending, Confirmed };
+FirmwareBootResult verifyFirmwareBoot(bool configReady, bool displayReady, bool wifiReady);
 
 class SignedFirmware {
  public:

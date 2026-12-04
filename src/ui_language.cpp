@@ -83,6 +83,7 @@ constexpr Translation translations[] = {
     {"Deep sleep test requires a CYD board", "Cần bo CYD để thử ngủ sâu"},
     {"Deep sleep test unavailable", "Chưa thể thử ngủ sâu lúc này"},
     {"Details", "Chi tiết"},
+    {"Device command expired", "Lệnh thiết bị đã hết hạn"},
     {"Device did not accept the command", "Thiết bị từ chối lệnh"},
     {"Device did not respond", "Thiết bị không phản hồi"},
     {"Devices", "Thiết bị"},

@@ -79,12 +79,18 @@ bool probeTouch() {
   delay(100);
   if (!Wire.begin(33, 32, 400000)) return false;
   Wire.setTimeOut(8);
-  Wire.beginTransmission(touchAddress);
-  if (Wire.endTransmission() != 0) return false;
-  touchRegister(0xFE, 0x01);
-  touchRegister(0xEC, 0x01);
-  touchRegister(0xFA, 0x70);
-  return true;
+  // CST may answer late after a cold start. Bound retries before switching
+  // GPIOs to the XPT2046 SPI fallback.
+  for (int attempt = 0; attempt < 8; ++attempt) {
+    if (attempt) delay(25);
+    Wire.beginTransmission(touchAddress);
+    if (Wire.endTransmission() != 0) continue;
+    touchRegister(0xFE, 0x01);
+    touchRegister(0xEC, 0x01);
+    touchRegister(0xFA, 0x70);
+    return true;
+  }
+  return false;
 }
 
 TouchSample getCapacitivePoint(int& x, int& y) {

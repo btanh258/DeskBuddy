@@ -215,20 +215,40 @@ extern "C" bool verifyRollbackLater() { return true; }
 #error "Signed CYD OTA requires a rollback-enabled ESP32 configuration"
 #endif
 
-void verifyFirmwareBoot(bool healthy) {
+namespace {
+bool& pendingBoot() {
   static bool pending = [] {
     esp_ota_img_states_t state;
-    return esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
-           state == ESP_OTA_IMG_PENDING_VERIFY;
+    const auto* running = esp_ota_get_running_partition();
+    const bool trial = esp_ota_get_state_partition(running, &state) == ESP_OK &&
+                       state == ESP_OTA_IMG_PENDING_VERIFY;
+    if (trial) Serial.printf("OTA trial boot: %s, %s\n", DESKBUDDY_VERSION, running->label);
+    return trial;
   }();
-  if (!pending) return;
-  if (healthy && esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
+  return pending;
+}
+}
+
+bool firmwareBootPending() { return pendingBoot(); }
+
+FirmwareBootResult verifyFirmwareBoot(bool configReady, bool displayReady, bool wifiReady) {
+  auto& pending = pendingBoot();
+  if (!pending) return FirmwareBootResult::Running;
+  const bool healthy = configReady && displayReady && wifiReady;
+  const auto confirmation = healthy ? esp_ota_mark_app_valid_cancel_rollback() : ESP_ERR_INVALID_STATE;
+  if (healthy && confirmation == ESP_OK) {
     pending = false;
     Serial.println("OTA boot verified");
-  } else if (millis() >= 20000) {
-    pending = false;
-    Serial.println("OTA boot check failed; requesting rollback");
-    if (esp_ota_mark_app_invalid_rollback_and_reboot() != ESP_OK)
-      Serial.println("OTA rollback unavailable; recover by USB");
+    return FirmwareBootResult::Confirmed;
   }
+  if (millis() >= 20000) {
+    pending = false;
+    Serial.printf("OTA boot check failed: config=%d display=%d wifi=%d confirm=%s; requesting rollback\n",
+                  configReady, displayReady, wifiReady, esp_err_to_name(confirmation));
+    Serial.flush();
+    const auto result = esp_ota_mark_app_invalid_rollback_and_reboot();
+    Serial.printf("OTA rollback returned: %s\n", esp_err_to_name(result));
+    // Leave normal operation available if rollback is unavailable.
+  }
+  return pending ? FirmwareBootResult::Pending : FirmwareBootResult::Running;
 }

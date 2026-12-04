@@ -3,6 +3,7 @@
 #include "night_sleep.h"
 #include "ui_language.h"
 #include <Preferences.h>
+#include <algorithm>
 #include <cstring>
 #include <cstdio>
 
@@ -19,7 +20,11 @@ struct DoseCheckpoint {
   int32_t hour, minute, enabled, fired, dismissed, taken, nextMinute, reserved;
 };
 
-static_assert(sizeof(SessionCheckpoint) == 36 && sizeof(DoseCheckpoint) == 40);
+struct WaterCheckpoint {
+  int32_t day, glasses, pending;
+};
+
+static_assert(sizeof(SessionCheckpoint) == 36 && sizeof(DoseCheckpoint) == 40 && sizeof(WaterCheckpoint) == 12);
 
 class LocalPreferences {
  public:
@@ -69,8 +74,15 @@ class LocalPreferences {
       g_work.snoozeEyeAt = checkpoint.snoozeEye;
     }
     savedSession = session();
-    g_work.waterGlasses = max<int32_t>(0, state.getInt("wk_wtr", 0));
-    g_work.waterYday = state.getInt("wk_wyd", -1);
+    WaterCheckpoint water;
+    if (state.getBytesLength("water_v1") != sizeof(water) ||
+        state.getBytes("water_v1", &water, sizeof(water)) != sizeof(water)) {
+      water = {state.getInt("wk_wyd", -1), state.getInt("wk_wtr", 0), 0};
+    }
+    g_work.waterYday = water.day;
+    g_work.waterGlasses = std::clamp<int32_t>(water.glasses, 0, WORK_WATER_MAX);
+    g_work.pendingWaterGlasses = std::clamp<int32_t>(water.pending, 0, WORK_WATER_MAX);
+    savedWater = {g_work.waterYday, g_work.waterGlasses, g_work.pendingWaterGlasses};
     g_work.medCount = constrain(state.getInt("dose_count", state.getInt("wk_medn", 2)), 1, WORK_MED_MAX);
     // Only old firmware wrote these keys. New installs never inherit the
     // previous implicit enabled defaults just because the water log was used.
@@ -129,8 +141,9 @@ class LocalPreferences {
       if (memcmp(&savedSession, &current, sizeof(current)) != 0 &&
           state.putBytes("work_v1", &current, sizeof(current)) == sizeof(current)) savedSession = current;
     }
-    saveInt("wk_wtr", g_work.waterGlasses, work.waterGlasses);
-    saveInt("wk_wyd", g_work.waterYday, work.waterYday);
+    const WaterCheckpoint water{g_work.waterYday, g_work.waterGlasses, g_work.pendingWaterGlasses};
+    if (memcmp(&savedWater, &water, sizeof(water)) != 0 &&
+        state.putBytes("water_v1", &water, sizeof(water)) == sizeof(water)) savedWater = water;
     saveInt("dose_count", g_work.medCount, work.medCount);
     for (int i = 0; i < WORK_MED_MAX; ++i) {
       const auto& dose = g_work.meds[i];
@@ -151,6 +164,7 @@ class LocalPreferences {
   TimerMgr::Alarm alarms[2];
   NightSleepSettings savedSleepSettings;
   WorkMgr work;
+  WaterCheckpoint savedWater{};
   uint32_t lastWorkSave = 0;
   SessionCheckpoint savedSession{};
 

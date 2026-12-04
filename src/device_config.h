@@ -47,7 +47,9 @@ struct IntegrationConfig {
     uint8_t purifierEnabled;
 };
 
-void deviceConfigBegin();
+void deviceConfigBegin(bool trialBoot = false);
+bool deviceConfigReadyForBoot();
+bool deviceConfigFinishTrialBoot();
 const DeviceConfig& deviceConfig();
 const PurifierConfig& purifierConfig();
 const IntegrationConfig& integrationConfig();

@@ -152,7 +152,7 @@ lv_obj_t* reminderAction = nullptr;  // the dialog's primary button
 lv_obj_t* idlePowerMessage = nullptr;
 uint32_t idlePowerPromptShown = 0;
 struct Notice {
-  int kind, slot;
+  int kind, slot, day;
   std::string title, message;
   bool audible;
   bool counting = false, finished = false;
@@ -166,6 +166,7 @@ constexpr uint32_t ToastVisibleMs = 2000;
 bool alarmRinging = false;
 
 bool alarmKind(int kind) { return kind == 5 || kind == 6; }
+bool medicineKind(int kind) { return kind == 4 || kind == MissedMedicineReminder; }
 
 void wakeForNotice(uint32_t holdMs, uint32_t now = millis()) {
   if (holdMs) notificationWake.start(now, holdMs);
@@ -1689,6 +1690,7 @@ void clearToast() {
 
 void clearNoticeView() {
   if (reminder) {
+    deviceTouchOrigin = nullptr;
     lv_obj_add_flag(reminder, LV_OBJ_FLAG_HIDDEN);
     lv_obj_del_async(reminder);
   }
@@ -1755,7 +1757,7 @@ void reminderSnoozeTap() {
   if (reminderKind == 1) workSnoozeWater();
   if (reminderKind == 2) workSnoozeMove();
   if (reminderKind == 3) workSnoozeEye();
-  if (reminderKind == 4) { workMedSnooze(reminderSlot); persistUserState(); }
+  if (reminderKind == 4 && workMedSnooze(reminderSlot, notices.front().day)) persistUserState();
   hideReminder();
 }
 
@@ -1770,10 +1772,10 @@ void reminderActionTap() {
     startBreakCountdown(reminderKind);
     return;
   }
-  if (reminderKind == 1) workAddGlass();
-  if (reminderKind == 4) workMedTaken(reminderSlot);
-  if (reminderKind == MissedMedicineReminder) workMedDismiss(reminderSlot);
-  if (reminderKind == 4 || reminderKind == MissedMedicineReminder) persistUserState();
+  if (reminderKind == 1) { workAddGlass(); persistUserState(); }
+  if ((reminderKind == 4 && workMedTaken(reminderSlot, notices.front().day)) ||
+      (reminderKind == MissedMedicineReminder && workMedDismiss(reminderSlot, notices.front().day)))
+    persistUserState();
   hideReminder();
 }
 
@@ -1838,9 +1840,12 @@ void interact(lv_event_t* event) {
   const auto control = static_cast<Control>(encoded % 64);
   auto* source = lv_event_get_target(event);
   const auto eventCode = lv_event_get_code(event);
-  if ((eventCode == LV_EVENT_SHORT_CLICKED || eventCode == LV_EVENT_LONG_PRESSED) &&
+  const bool printerTap = eventCode == LV_EVENT_CLICKED && (control == PrinterToggle || control == PrinterCancel);
+  if ((printerTap || eventCode == LV_EVENT_SHORT_CLICKED || eventCode == LV_EVENT_LONG_PRESSED) &&
       (deviceTouchMoved || deviceTouchOrigin != source)) return;
   const bool reminderControl = control == ReminderDone || control == ReminderSnooze;
+  if (reminderControl && (!reminder || lv_obj_get_parent(lv_obj_get_parent(source)) != reminder ||
+                          deviceTouchOrigin != source)) return;
   if (!reminderControl && control != SoundToggle && control != SleepTest && eventCode != LV_EVENT_VALUE_CHANGED) {
     beepTouch();
   }
@@ -1993,7 +1998,7 @@ void interact(lv_event_t* event) {
       persistUserState();
       break;
     case WorkPause: workPauseToggle(); persistUserState(); break;
-    case WaterPlus: workAddGlass(); break;
+    case WaterPlus: workAddGlass(); persistUserState(); break;
     case MedCount:
       workSetMedCount(g_work.medCount % WORK_MED_MAX + 1);
       persistUserState();
@@ -2086,7 +2091,7 @@ void uiCancelSwipe() { swipeHeld = false; }
 bool uiTrackSwipe(lv_indev_t* input, lv_indev_data_t& sample) {
   static lv_point_t start{}, last{};
   static bool eligible = false, startsOnSlider = false;
-  static int verticalTravel = 0;
+  static int horizontalTravel = 0, verticalTravel = 0;
 #ifdef DESKBUDDY_WOKWI
   static unsigned samples = 0;
 #endif
@@ -2107,13 +2112,15 @@ bool uiTrackSwipe(lv_indev_t* input, lv_indev_data_t& sample) {
   if (pressed) {
     if (!swipeHeld) {
       start = sample.point;
-      auto* target = lv_indev_search_obj(lv_scr_act(), &start);
+      auto* target = lv_indev_search_obj(lv_layer_sys(), &start);
+      if (!target) target = lv_indev_search_obj(lv_layer_top(), &start);
+      if (!target) target = lv_indev_search_obj(lv_scr_act(), &start);
       deviceTouchMoved = false;
       deviceTouchOrigin = target;
       const bool pageSwipe = view == View::Main || (active == Timer && isTimerTab(view));
       startsOnSlider = !uiModalBusy() && target && lv_obj_check_type(target, &lv_slider_class);
       eligible = pageSwipe && !uiModalBusy() && !startsOnSlider;
-      verticalTravel = 0;
+      horizontalTravel = verticalTravel = 0;
 #ifdef DESKBUDDY_WOKWI
       samples = 0;
 #endif
@@ -2124,9 +2131,9 @@ bool uiTrackSwipe(lv_indev_t* input, lv_indev_data_t& sample) {
     swipeHeld = true;
     last = sample.point;
     constexpr int tapTravel = 16;
-    if (abs(static_cast<int>(last.x - start.x)) >= tapTravel || abs(static_cast<int>(last.y - start.y)) >= tapTravel)
-      deviceTouchMoved = true;
+    horizontalTravel = max(horizontalTravel, abs(static_cast<int>(last.x - start.x)));
     verticalTravel = max(verticalTravel, abs(static_cast<int>(last.y - start.y)));
+    deviceTouchMoved = horizontalTravel >= tapTravel || verticalTravel >= tapTravel;
     if (uiModalBusy()) eligible = false;
     return false;
   }
@@ -2138,7 +2145,7 @@ bool uiTrackSwipe(lv_indev_t* input, lv_indev_data_t& sample) {
 #endif
   if (!eligible || uiModalBusy() || abs(dx) < 42 || abs(dx) * 2 < verticalTravel * 3) {
     // A drag across a fixed page must not activate a button, especially Cancel print.
-    if (input && !startsOnSlider && (verticalTravel >= 20 || abs(dx) >= 42))
+    if (input && !startsOnSlider && (verticalTravel >= 20 || horizontalTravel >= 42))
       lv_indev_reset(input, nullptr);
     return false;
   }
@@ -2288,13 +2295,22 @@ void uiShowToast(const char* msg) {
 
 bool uiModalBusy() { return reminder || timeEditor; }
 
-uint8_t uiPendingDoseMask() {
-  uint8_t mask = 0;
-  for (const auto& n : notices) {
-    if ((n.kind == 4 || n.kind == MissedMedicineReminder) && n.slot >= 0 && n.slot < WORK_MED_MAX)
-      mask |= 1U << n.slot;
+PendingMedicine uiPendingMedicine() {
+  PendingMedicine pending{workLocalDay()};
+  if (pending.day < 0) return pending;
+  const auto expired = [&pending](const Notice& notice) {
+    return medicineKind(notice.kind) && notice.day != pending.day;
+  };
+  const bool replaceFront = !notices.empty() && expired(notices.front());
+  notices.remove_if(expired);
+  if (replaceFront) {
+    clearNoticeView();
+    renderNotice(false);
   }
-  return mask;
+  for (const auto& n : notices) {
+    if (medicineKind(n.kind) && n.slot >= 0 && n.slot < WORK_MED_MAX) pending.slots |= 1U << n.slot;
+  }
+  return pending;
 }
 
 void uiSyncIdlePowerPrompt(uint32_t prompt) {
@@ -2311,12 +2327,12 @@ void uiMutePrinterReminder() {
     if (n.kind == PrinterErrorReminder || n.kind == PrintCompleteReminder) n.audible = false;
 }
 
-bool uiShowReminder(int kind, int slot, const char* title, const char* message, bool audible) {
-  if (!body) return false;
+bool uiShowReminder(int kind, int slot, const char* title, const char* message, bool audible, int day) {
+  if (!body || (medicineKind(kind) && day < 0)) return false;
   clearToast();
   saveNoticeProgress();
   auto same = std::find_if(notices.begin(), notices.end(), [&](const Notice& n) {
-    return n.kind == kind && n.slot == slot;
+    return n.kind == kind && n.slot == slot && n.day == day;
   });
   if (same != notices.end()) {
     same->title = title;
@@ -2324,7 +2340,7 @@ bool uiShowReminder(int kind, int slot, const char* title, const char* message, 
     same->audible = audible;
     notices.splice(notices.begin(), notices, same);
   } else {
-    notices.push_front({kind, slot, title, message, audible});
+    notices.push_front({kind, slot, day, title, message, audible});
   }
   clearNoticeView();
   const bool alarm = alarmKind(kind);
@@ -2364,7 +2380,7 @@ void renderNotice(bool arriving) {
   }
   reminder = modalBackdrop();
   auto icon = bellIcon;
-  const bool medicine = kind == 4 || kind == MissedMedicineReminder;
+  const bool medicine = medicineKind(kind);
   if (kind == 1) {
     icon = waterIcon;
   } else if (kind == 3) {
@@ -2520,9 +2536,11 @@ void updateHourlyForecast(const WeatherData& current) {
   }
   for (int i = 0; i < 8; ++i) {
     const float val = rain ? current.hourlyPrecipMm[i] : current.hourlyTemp[i];
+    const bool available = weatherRenderedFresh && current.hourlyHour[i] >= 0;
     int barHeight = 2;
-    if (weatherRenderedFresh && isfinite(val)) {
-      format(fields.hour[i], "%dh", current.hourlyHour[i]);
+    if (available) format(fields.hour[i], "%dh", current.hourlyHour[i]);
+    else put(fields.hour[i], "--");
+    if (available && isfinite(val)) {
       char value[24];
       snprintf(value, sizeof(value), rain ? "%.1f" : "%.0f", val);
       const auto* font = uiFont(lv_txt_get_width(value, strlen(value), &lv_font_montserrat_14, 0, LV_TEXT_FLAG_NONE) <= hourColumnWidth
@@ -2536,8 +2554,6 @@ void updateHourlyForecast(const WeatherData& current) {
         : (high > low ? 4 + static_cast<int>(heightRange * (val - low) / (high - low)) : 8);
       barHeight = constrain(barHeight, 2, HourBarMaxHeight);
     } else {
-      if (weatherRenderedFresh) format(fields.hour[i], "%dh", current.hourlyHour[i]);
-      else put(fields.hour[i], "--");
       put(fields.hourValue[i], "--");
     }
     color(fields.bar[i], rain ? blue : amber);
@@ -2551,7 +2567,7 @@ void updateDailyForecast(const WeatherData& current) {
   const int days = detailed ? 7 : overviewColumns;
   for (int i = 0; i < days; ++i) {
     const bool available = weatherRenderedFresh && current.dailyDay[i][0];
-    const auto glyph = available ? glyphForCode(current.dailyCode[i]) : WeatherGlyph::None;
+    const auto glyph = available && current.dailyCode[i] >= 0 ? glyphForCode(current.dailyCode[i]) : WeatherGlyph::None;
     if (dayGlyphs[i] != glyph) {
       dayGlyphs[i] = glyph;
       lv_obj_invalidate(fields.dayGlyph[i]);
@@ -2578,7 +2594,7 @@ void updateWeatherOverview(const WeatherData& current) {
     const int hour = overviewHours[i];
     const float temperature = current.hourlyTemp[hour];
     const float precipitation = current.hourlyPrecipMm[hour];
-    if (weatherRenderedFresh) format(hourly.heading, "%dh", current.hourlyHour[hour]);
+    if (weatherRenderedFresh && current.hourlyHour[hour] >= 0) format(hourly.heading, "%dh", current.hourlyHour[hour]);
     else put(hourly.heading, "--");
     if (weatherRenderedFresh && isfinite(temperature)) format(hourly.top, "%.0f\xC2\xB0", temperature);
     else put(hourly.top, "--");
@@ -2975,7 +2991,8 @@ void uiUpdateWork() {
     caption(fields.workPause, g_work.paused ? "Resume" : "Pause");
     hidden(fields.workPause, !g_work.running);
   }
-  format(fields.water, "Water %d/%d", g_work.waterGlasses, WORK_WATER_GOAL);
+  const int water = min(WORK_WATER_MAX, g_work.waterGlasses + g_work.pendingWaterGlasses);
+  format(fields.water, "Water %d/%d", water, WORK_WATER_GOAL);
   if (!fields.move) return;
   if (g_work.running) {
     const long moveLeft = g_work.snoozeMoveAt >= 0 ? g_work.snoozeMoveAt - g_work.sitSec : WORK_MOVE_EVERY_SEC - g_work.sinceMove;

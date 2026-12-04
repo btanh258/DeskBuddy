@@ -14,10 +14,10 @@ struct WeatherData {
   char cond[28] = "--";
   char location[32] = "Tan Phu, Dong Nai";
   // Next 24 hours in eight 3-hour bins, starting at the current hour.
-  float hourlyTemp[8] = {0};
-  int hourlyHour[8] = {0};
-  int hourlyCode[8] = {0};
-  float hourlyPrecipMm[8] = {0};  // total precipitation, mm per 3-hour bin
+  float hourlyTemp[8] = {NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN};
+  int hourlyHour[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
+  int hourlyCode[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
+  float hourlyPrecipMm[8] = {NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN};  // mm per 3-hour bin
   // Air quality (Open-Meteo air-quality API, no key): -1 = not available
   uint32_t aqiUpdatedMs = 0;
   int aqi = -1;                    // US AQI
@@ -26,7 +26,7 @@ struct WeatherData {
   // 8 days incl. today
   char dailyDay[8][4] = {"", "", "", "", "", "", "", ""};
   float dailyMax[8] = {0}, dailyMin[8] = {0};
-  int dailyCode[8] = {0};
+  int dailyCode[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
   int dailyPrecip[8] = {0};
   char sunrise[6] = "--:--", sunset[6] = "--:--";
   uint32_t updatedMs = 0;
@@ -165,6 +165,7 @@ void alarmScheduleChanged(int slot, bool timeChanged = false);
 #define WORK_WATER_EVERY_SEC 3600  // 60 min sitting -> 1 glass (250 ml)
 #define WORK_EYE_EVERY_SEC 1200    // 20 min screen -> look far 20 s
 #define WORK_WATER_GOAL 8          // glasses per day
+#define WORK_WATER_MAX 99
 #define WORK_SNOOZE_SEC 600        // snooze a reminder for 10 min
 #define WORK_MED_MAX 4             // up to 4 doses per day
 struct MedDose {
@@ -184,16 +185,21 @@ struct WorkMgr {
   int medEventSlot=-1;           // slot of the med reminder being shown
   bool medEventMissed=false;
   // water counter (per calendar day)
-  int waterGlasses=0, waterYday=-1;
+  int waterGlasses=0, waterYday=-1, pendingWaterGlasses=0;
   // medication: user picks count (1..4) + time per dose, on this device
   int medCount=2;
   MedDose meds[WORK_MED_MAX];
 };
 extern WorkMgr g_work;
+struct PendingMedicine {
+  int day = -1;
+  uint8_t slots = 0;
+};
+int workLocalDay();
 // Called approximately once a second from the UI loop. Timers use elapsed
 // monotonic time and keep counting while a reminder overlay is visible.
 // Returns 0 none, 1 water, 2 move, 3 eye, 4 medication.
-int workTick1s(bool overlayBusy, uint8_t pendingDoses = 0);
+int workTick1s(bool overlayBusy, PendingMedicine pendingDoses = {});
 void workStart();                 // Start session (resets sit timers)
 void workStop();                  // End session (resets sit timers)
 void workPauseToggle();           // Pause / resume sitting timer
@@ -202,9 +208,9 @@ void workSnoozeWater();           // water reminder again in 10 min
 void workSnoozeMove();            // move reminder again in 10 min
 void workSnoozeEye();             // eye reminder again in 10 min
 
-void workMedTaken(int slot);      // mark dose taken, dismiss reminder
-void workMedDismiss(int slot);    // acknowledge a missed reminder without recording it as taken
-void workMedSnooze(int slot);     // medication again in 10 min
+bool workMedTaken(int slot, int day);
+bool workMedDismiss(int slot, int day);
+bool workMedSnooze(int slot, int day);
 void workSetMedCount(int n);      // 1..4 doses per day
 void workSetMedTime(int slot, int minuteOfDay);
 

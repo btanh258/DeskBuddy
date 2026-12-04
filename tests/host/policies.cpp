@@ -355,35 +355,46 @@ int main() {
   secondDose.hour = 8;
   secondDose.minute = 40;
   secondDose.enabled = true;
-  assert(workTick1s(false, 1) == 4 && g_work.medEventSlot == 1);
-  assert(workTick1s(false, 3) == 0);
+  const int medicineDay = workLocalDay();
+  assert(workTick1s(false, {medicineDay, 1}) == 4 && g_work.medEventSlot == 1);
+  assert(workTick1s(false, {medicineDay, 3}) == 0);
   secondDose.enabled = false;
-  workMedDismiss(0);
+  assert(workMedDismiss(0, medicineDay));
   assert(!dose.taken && workTick1s(false) == 0);
 
   now = Day + 86400 + 8 * 3600;
   assert(workTick1s(false) == 4 && !g_work.medEventMissed);
-  workMedSnooze(0);
+  assert(workMedSnooze(0, workLocalDay()));
+  assert(!workMedTaken(0, workLocalDay()));  // The previous dialog cannot act during snooze.
   now += 599;
   assert(workTick1s(false) == 0);
   ++now;
   assert(workTick1s(false) == 4 && !g_work.medEventMissed);
-  workMedTaken(0);
+  assert(workMedTaken(0, workLocalDay()));
   assert(dose.taken && workTick1s(false) == 0);
   workSetMedTime(0, 9 * 60);
   now += 3600;
   assert(dose.hour == 8 && dose.nextMinute == 9 * 60 && dose.taken && workTick1s(false) == 0);
   now = Day + 2 * 86400 + 9 * 3600;
   assert(workTick1s(false) == 4 && dose.hour == 9 && dose.nextMinute == -1);
-  workMedTaken(0);
+  assert(workMedTaken(0, workLocalDay()));
 
   now = Day + 3 * 86400 + 23 * 3600 + 55 * 60;
   dose.hour = 23;
   dose.minute = 55;
   assert(workTick1s(false) == 4 && !g_work.medEventMissed);
-  workMedSnooze(0);
+  const int previousMedicineDay = workLocalDay();
+  assert(workMedSnooze(0, previousMedicineDay));
   now += 600;
   assert(workTick1s(false) == 0 && dose.snoozeUntil == 0);
+  now = Day + 4 * 86400 + 23 * 3600 + 55 * 60;
+  assert(workTick1s(false, {previousMedicineDay, 1}) == 4);
+  assert(dose.firedYday == workLocalDay());
+  assert(!workMedSnooze(0, previousMedicineDay));
+  assert(!workMedDismiss(0, previousMedicineDay));
+  assert(!workMedTaken(0, previousMedicineDay));
+  assert(!dose.taken && dose.snoozeUntil == 0);
+  assert(workMedTaken(0, workLocalDay()));
 
   now = Day + 4 * 86400 + 9 * 3600;
   g_timer.alarms[0].hour = 8;
@@ -404,6 +415,18 @@ int main() {
   Preferences storage;
   storage.putBytes("v1", &legacy, sizeof(legacy));
   storage.putBytes("purifier-v1", &legacyPurifier, sizeof(legacyPurifier));
+
+  deviceConfigBegin(true);
+  assert(deviceConfigReadyForBoot() && !deviceConfigReady());
+  assert(integrationConfig().printerEnabled && integrationConfig().purifierEnabled);
+  assert(!saveDeviceConfig(legacy, legacyPurifier, integrationConfig()));
+  assert(!storage.isKey("v2"));
+  Preferences::writable = false;
+  assert(!deviceConfigFinishTrialBoot() && !deviceConfigReady() && !storage.isKey("v2"));
+  Preferences::writable = true;
+
+  deviceConfigBegin(true);
+  assert(deviceConfigFinishTrialBoot() && deviceConfigReady() && storage.isKey("v2"));
   deviceConfigBegin();
   assert(deviceConfigReady() && integrationConfig().printerEnabled && integrationConfig().purifierEnabled);
   assert(storage.isKey("v2") && storage.isKey("v1"));
@@ -439,7 +462,7 @@ int main() {
   assert(g_work.meds[0].enabled && g_work.meds[0].minute == 15 && !g_work.meds[1].enabled);
   now = Day + 7 * 3600 + 15 * 60;
   assert(workTick1s(false) == 4);
-  workMedTaken(0);
+  assert(workMedTaken(0, workLocalDay()));
   workSetMedTime(0, 6 * 60);
   persistUserState();
   g_work = {};
@@ -463,6 +486,31 @@ int main() {
   loadUserState();
   assert(g_work.sitSec == 33 && g_work.running);
   assert(g_work.meds[0].enabled && g_work.meds[0].hour == 10 && !g_work.meds[1].enabled);
+
+  now = Day;
+  assert(storage.putInt("wk_wyd", workLocalDay()));
+  assert(storage.putInt("wk_wtr", 3));
+  loadUserState();
+  assert(g_work.waterGlasses == 3 && g_work.pendingWaterGlasses == 0);
+  now = 0;
+  workAddGlass();
+  persistUserState();
+  g_work = {};
+  loadUserState();
+  assert(g_work.waterGlasses == 3 && g_work.pendingWaterGlasses == 1);
+  now = Day + 86400 + 3600;
+  workTick1s(false);
+  assert(g_work.waterGlasses == 1 && g_work.pendingWaterGlasses == 0);
+  persistUserState();
+  g_work = {};
+  loadUserState();
+  workTick1s(false);
+  assert(g_work.waterGlasses == 1 && g_work.pendingWaterGlasses == 0);
+  now = 0;
+  workAddGlass();
+  now = Day + 86400 + 7200;
+  workTick1s(false);
+  assert(g_work.waterGlasses == 2 && g_work.pendingWaterGlasses == 0);
 
   const uint8_t damaged = 0;
   storage.putBytes("v2", &damaged, 1);
