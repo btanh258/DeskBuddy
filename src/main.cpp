@@ -663,8 +663,8 @@ class NetworkService {
 #endif
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
       } else if (sleep != SleepRequest::None && !web.isOpen() && !githubInstallPending &&
-                 (sleep == SleepRequest::Test || (!portalActive() && !internetBusy && !observedPrint &&
-                  !network.printer.jobActive && !*network.printer.phase))) {
+                 (sleep == SleepRequest::Test || (!portalActive() && !internetBusy &&
+                  !printerSleep.blocksSleep(millis())))) {
         // Hand off between network operations so sleep cannot interrupt an update.
         sleepGranted.store(sleep);
         while (sleepRequested.load() == sleep) delay(5);
@@ -697,6 +697,9 @@ class NetworkService {
  private:
   WebUpdate web;
   PrinterIdlePowerPrompt idlePower;
+#if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
+  PrinterSleepGuard printerSleep;
+#endif
   bool online = false, observedPrint = false;
   bool lastPrinterError = false;
   char lastPrinterMessage[sizeof(network.printer.message)] = "";
@@ -882,6 +885,9 @@ class NetworkService {
       changes |= PrintCompleted;
     }
     observedPrint = current.jobActive || (current.completionPending && sameObservedJob);
+#if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
+    printerSleep.observe(observedPrint || *current.phase, current.updatedMs);
+#endif
     if (current.jobActive && file.path.length()) {
       const auto& previous = network.printer;
       if (!previous.session || file.path != printerFile.path || file.size != printerFile.size ||
@@ -1443,9 +1449,9 @@ void tryNightSleep(const NightSleepPlan& plan) {
   sleepRequested.store(SleepRequest::None);
 }
 
-void updateNightSleep(DisplayActivity activity, time_t wallTime, uint32_t now, bool periodic) {
-  static NightSleepPlan plan;
+void updateNightSleep(time_t wallTime, bool periodic) {
   static uint32_t retryAt = 0;
+  const uint32_t now = millis();
   const bool timerActive = g_timer.cdLeftSec > 0 || g_timer.cdDone || g_timer.swRunning;
   if (sleepRequested.load() == SleepRequest::Test) {
     if (timerActive || uiModalBusy() || now - sleepTestRequestedAt >= 5 * Second) {
@@ -1458,17 +1464,21 @@ void updateNightSleep(DisplayActivity activity, time_t wallTime, uint32_t now, b
     return;
   }
   const bool canSleep = uiInactiveForNightSleep(now) ||
-                        (activity == DisplayActivity::Dark && resumingSleepAfterAlarm(wallTime));
+                        (uiDisplayActivity(now) != DisplayActivity::Visible && resumingSleepAfterAlarm(wallTime));
   if (!nightSleepSettings.enabled || !canSleep || uiModalBusy() || timerActive || (retryAt && !due(now, retryAt))) {
     sleepRequested.store(SleepRequest::None);
     return;
   }
   retryAt = 0;
   if (periodic) {
-    plan = planNightSleep(wallTime);
-    sleepRequested.store(plan.wakeAt ? SleepRequest::Scheduled : SleepRequest::None);
+    sleepRequested.store(planNightSleep(wallTime).wakeAt ? SleepRequest::Scheduled : SleepRequest::None);
   }
-  if (sleepRequested.load() == SleepRequest::Scheduled && sleepGranted.load() == SleepRequest::Scheduled) {
+  if (sleepRequested.load() == SleepRequest::Scheduled && (!commands || sleepGranted.load() == SleepRequest::Scheduled)) {
+    const auto plan = planNightSleep(time(nullptr));
+    if (!plan.wakeAt) {
+      sleepRequested.store(SleepRequest::None);
+      return;
+    }
     tryNightSleep(plan);
     retryAt = millis() + 30 * Second;
   }
@@ -1630,7 +1640,7 @@ void loop() {
   }
   if (snapshotLock) paintNetwork(screenVisible || darkPaint, quietHours);
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
-  updateNightSleep(uiDisplayActivity(millis()), wallTime, now, periodic);
+  updateNightSleep(wallTime, periodic);
 #endif
 #ifdef DESKBUDDY_WOKWI
   static uint32_t lastReport = 0;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <ctime>
 
 struct NightSleepSettings {
@@ -15,6 +16,24 @@ inline constexpr time_t nightSleepTestSeconds = 60;
 struct NightSleepPlan {
   time_t wakeAt = 0;
   time_t endAt = 0;
+};
+
+class PrinterSleepGuard {
+ public:
+  static constexpr uint32_t BusySampleLifetimeMs = 2 * 60 * 1000;
+
+  void observe(bool busy, uint32_t now) {
+    lastSampleWasBusy = busy;
+    sampledAt = now;
+  }
+
+  bool blocksSleep(uint32_t now) const {
+    return lastSampleWasBusy && now - sampledAt < BusySampleLifetimeMs;
+  }
+
+ private:
+  uint32_t sampledAt = 0;
+  bool lastSampleWasBusy = false;
 };
 
 NightSleepPlan planNightSleep(time_t now);

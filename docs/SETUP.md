@@ -29,6 +29,7 @@ Trên bản CYD ST7789, mở **Settings → System** để bật hoặc tắt **
 
 - Với một báo thức trong khung giờ ngủ, ESP32 hẹn khởi động trước báo thức 60 giây. Sau khi bạn tắt báo thức và đèn nền tự tắt, DeskBuddy có thể ngủ tiếp ngay đến báo thức kế tiếp hoặc đến giờ kết thúc đã đặt.
 - Nếu không có báo thức trong khung giờ, ESP32 thức ở giờ kết thúc. Nhấn rồi nhả **BOOT** trước mốc đã hẹn sẽ đưa thiết bị trở lại giấc ngủ.
+- Thông báo ngắn vẫn được hiện đủ thời gian sáng và không tính lại 30 phút không thao tác. Nếu vừa mất kết nối khi máy in đang in, DeskBuddy giữ trạng thái đang in tối đa 2 phút kể từ lần đọc hợp lệ cuối.
 
 Trong Deep Sleep, DeskBuddy tạm dừng Wi‑Fi, các lời nhắc Work và việc theo dõi máy in. Nhấn **BOOT** để gọi dậy thủ công. Cảm ứng vẫn gọi dậy đèn nền trong trạng thái tắt màn hình thông thường. Thời gian thức thực tế phụ thuộc sai số đồng hồ RTC trên board.
 

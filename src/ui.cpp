@@ -117,6 +117,7 @@ bool backlightSleeping = false, touchDown = false, wakingTouch = false;
 bool deviceTouchMoved = false;
 lv_obj_t* deviceTouchOrigin = nullptr;
 uint32_t lastTouchAt = 0, backlightOffAt = 0;
+uint32_t lastNightActivityAt = 0;
 PlugOffState plugConfirmation = PlugOffState::Blocked;
 bool printerOfflineNotified = false;
 PrintConfirm printConfirm = PrintConfirm::None;
@@ -2073,7 +2074,7 @@ void uiBegin() {
   headerPanel = box(screen, 0, 0, width, margin + touchHeight, canvas);
   lv_obj_set_style_bg_opa(headerPanel, LV_OPA_TRANSP, 0);
   rebuildPage();
-  lastTouchAt = tickAt = millis();
+  lastNightActivityAt = lastTouchAt = tickAt = millis();
 }
 
 namespace {
@@ -2090,7 +2091,7 @@ bool uiTrackSwipe(lv_indev_t* input, lv_indev_data_t& sample) {
   static unsigned samples = 0;
 #endif
   const bool pressed = sample.state == LV_INDEV_STATE_PRESSED;
-  if (pressed || touchDown) lastTouchAt = millis();
+  if (pressed || touchDown) lastNightActivityAt = lastTouchAt = millis();
   touchDown = pressed;
   if (backlightSleeping && pressed) {
     backlightSleeping = false;
@@ -2247,7 +2248,10 @@ DisplayActivity uiDisplayActivity(uint32_t now) {
 
 bool uiInactiveForNightSleep(uint32_t now) {
   constexpr uint32_t inactivityMs = 30 * 60 * 1000;
-  return !touchDown && now - lastTouchAt >= inactivityMs;
+  // Let a short status message and the current Awake period finish without
+  // treating the message as another half hour of user activity.
+  const bool displayReady = backlightSleeping || (!uiAwakeSeconds() && !toast);
+  return !touchDown && displayReady && now - lastNightActivityAt >= inactivityMs;
 }
 
 void uiSetSleepBacklight(bool entering) {
@@ -2323,7 +2327,10 @@ bool uiShowReminder(int kind, int slot, const char* title, const char* message, 
     notices.push_front({kind, slot, title, message, audible});
   }
   clearNoticeView();
-  wakeForNotice(alarmKind(kind) ? 0 : ReminderWakeMs);
+  const bool alarm = alarmKind(kind);
+  const uint32_t now = millis();
+  if (alarm) lastNightActivityAt = now;
+  wakeForNotice(alarm ? 0 : ReminderWakeMs, now);
   renderNotice(true);
   return true;
 }

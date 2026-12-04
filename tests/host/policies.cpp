@@ -27,7 +27,7 @@ int uiAwakeSeconds() { return 0; }
 time_t testTime(time_t* out) { if (out) *out = now; return now; }
 
 bool testLocalTime(const time_t* value, tm* out) {
-  const tm* converted = std::gmtime(value);
+  const tm* converted = std::localtime(value);
   if (converted) *out = *converted;
   return converted != nullptr;
 }
@@ -51,6 +51,16 @@ int main() {
   wake.start(noticeAt + 149000, 2000);  // The toast ends after the reminder's hold.
   assert(!wake.canDim(noticeAt + 160999, noticeAt + 149000, 10000));
   assert(wake.canDim(noticeAt + 161000, noticeAt + 149000, 10000));
+
+  PrinterSleepGuard printerSleep;
+  assert(!printerSleep.blocksSleep(noticeAt));
+  printerSleep.observe(true, noticeAt);
+  assert(printerSleep.blocksSleep(noticeAt + PrinterSleepGuard::BusySampleLifetimeMs - 1));
+  assert(!printerSleep.blocksSleep(noticeAt + PrinterSleepGuard::BusySampleLifetimeMs));
+  printerSleep.observe(true, noticeAt + PrinterSleepGuard::BusySampleLifetimeMs);
+  assert(printerSleep.blocksSleep(noticeAt + PrinterSleepGuard::BusySampleLifetimeMs));
+  printerSleep.observe(false, noticeAt + PrinterSleepGuard::BusySampleLifetimeMs + 1000);
+  assert(!printerSleep.blocksSleep(noticeAt + PrinterSleepGuard::BusySampleLifetimeMs + 1000));
 
 #ifdef _WIN32
   _putenv_s("TZ", "UTC0");
@@ -111,6 +121,31 @@ int main() {
   assert(!planNightSleep(Day + 13 * 3600).wakeAt);
   nightSleepSettings = {false, 22 * 60, 7 * 60};
   assert(!planNightSleep(evening).wakeAt && !resumeNightSleep(evening + 600, morningWake).wakeAt);
+
+#ifdef _WIN32
+  _putenv_s("TZ", "ICT-7");
+  _tzset();
+#else
+  setenv("TZ", "ICT-7", 1);
+  tzset();
+#endif
+  constexpr time_t vietnamStart = 1798732800;  // 2026-12-31 23:00 in Vietnam.
+  constexpr time_t vietnamEnd = vietnamStart + 8 * 3600;
+  nightSleepSettings = {true, 23 * 60, 7 * 60};
+  assert(!planNightSleep(vietnamStart - 1).wakeAt);
+  assert(planNightSleep(vietnamStart).wakeAt == vietnamEnd);
+  assert(planNightSleep(vietnamEnd - 1).wakeAt == vietnamEnd);
+  assert(!planNightSleep(vietnamEnd).wakeAt);
+  g_timer.alarms[0] = {0, 0, true, "New year", 126364};
+  assert(planNightSleep(vietnamStart).wakeAt == vietnamStart + 3600 - nightAlarmLeadSeconds);
+  g_timer = {};
+#ifdef _WIN32
+  _putenv_s("TZ", "UTC0");
+  _tzset();
+#else
+  setenv("TZ", "UTC0", 1);
+  tzset();
+#endif
   nightSleepSettings = {};
   now = 0;
 
