@@ -10,6 +10,7 @@
 #include "runtime.h"
 #include "profile.h"
 #include "version.h"
+#include "weather_icon_assets.h"
 #include <time.h>
 #include <math.h>
 #include <algorithm>
@@ -196,7 +197,10 @@ constexpr uint32_t UndoWindowMs = 5000;
 
 void interact(lv_event_t* event);
 void closeSleepActions();
-enum class WeatherGlyph { None, Sun, PartlyCloudy, Cloud, Fog, Rain, Snow, Storm };
+enum class WeatherGlyph {
+  None, Sun, MostlyClear, PartlyCloudy, MostlyCloudy, Fog, Drizzle, Rain, FreezingRain, HeavyRain, Showers,
+  Flurries, HeavySnow, SnowGrains, SnowShowers, Storm
+};
 WeatherGlyph dayGlyphs[7] = {};
 WeatherGlyph homeGlyph = WeatherGlyph::None;
 bool moonWeather = true;
@@ -545,101 +549,102 @@ void fitLargeNumber(lv_obj_t* field) {
     lv_obj_set_style_text_font(field, font, 0);
 }
 WeatherGlyph glyphForCode(int code) {
-  if (code == 0 || code == 1) return WeatherGlyph::Sun;
+  if (code == 0) return WeatherGlyph::Sun;
+  if (code == 1) return WeatherGlyph::MostlyClear;
   if (code == 2) return WeatherGlyph::PartlyCloudy;
+  if (code == 3) return WeatherGlyph::MostlyCloudy;
   if (code == 45 || code == 48) return WeatherGlyph::Fog;
-  if ((code >= 71 && code <= 77) || code == 85 || code == 86) return WeatherGlyph::Snow;
-  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return WeatherGlyph::Rain;
+  if (code == 71) return WeatherGlyph::Flurries;
+  if (code == 75) return WeatherGlyph::HeavySnow;
+  if (code == 77) return WeatherGlyph::SnowGrains;
+  if (code == 73 || code == 85 || code == 86) return WeatherGlyph::SnowShowers;
+  if (code >= 51 && code <= 57) return WeatherGlyph::Drizzle;
+  if (code == 61 || code == 63) return WeatherGlyph::Rain;
+  if (code == 65) return WeatherGlyph::HeavyRain;
+  if (code == 66 || code == 67) return WeatherGlyph::FreezingRain;
+  if (code >= 80 && code <= 82) return WeatherGlyph::Showers;
   if (code >= 95 && code <= 99) return WeatherGlyph::Storm;
-  return WeatherGlyph::Cloud;
+  return WeatherGlyph::None;
 }
 
 int forecastGlyphY() {
   return (dayHighY + uiFont(&lv_font_montserrat_16)->line_height + dayLowY - dayGlyphHeight) / 2;
 }
 
+const weather_icons::Icon* suppliedWeatherIcon(WeatherGlyph glyph) {
+  using namespace weather_icons;
+  switch (glyph) {
+    case WeatherGlyph::Sun:          return moonWeather ? &clearNight : &clearDay;
+    case WeatherGlyph::MostlyClear:  return moonWeather ? &mostlyClearNight : &mostlyClearDay;
+    case WeatherGlyph::PartlyCloudy: return moonWeather ? &partlyCloudyNight : &partlyCloudyDay;
+    case WeatherGlyph::MostlyCloudy: return moonWeather ? &mostlyCloudyNight : &mostlyCloudyDay;
+    case WeatherGlyph::Fog:          return &fog;
+    case WeatherGlyph::Drizzle:      return &drizzle;
+    case WeatherGlyph::Rain:         return moonWeather ? &rainNight : &rainDay;
+    case WeatherGlyph::FreezingRain: return &freezingRain;
+    case WeatherGlyph::Flurries:     return &flurries;
+    case WeatherGlyph::HeavyRain:    return &heavyRain;
+    case WeatherGlyph::HeavySnow:    return &heavySnow;
+    case WeatherGlyph::SnowGrains:  return &snowGrains;
+    case WeatherGlyph::Showers:     return moonWeather ? &showersNight : &showersDay;
+    case WeatherGlyph::SnowShowers: return moonWeather ? &snowShowersNight : &snowShowersDay;
+    case WeatherGlyph::Storm:        return moonWeather ? &stormNight : &stormDay;
+    default:                        return nullptr;
+  }
+}
+
+void drawSuppliedWeatherIcon(lv_draw_ctx_t* draw, const lv_area_t& bounds, const weather_icons::Icon& icon) {
+  constexpr int side = weather_icons::size;
+  static_assert(LV_IMG_PX_SIZE_ALPHA_BYTE == sizeof(lv_color_t) + 1);
+  // Expand into a single buffer on the LVGL thread for antialiased scaling.
+  static uint8_t pixels[LV_IMG_BUF_SIZE_TRUE_COLOR_ALPHA(side, side)];
+  static const lv_img_dsc_t image = [] {
+    lv_img_dsc_t descriptor{};
+    descriptor.header.w = weather_icons::size;
+    descriptor.header.h = weather_icons::size;
+    descriptor.header.cf = LV_IMG_CF_TRUE_COLOR_ALPHA;
+    descriptor.data_size = sizeof(pixels);
+    descriptor.data = pixels;
+    return descriptor;
+  }();
+  uint8_t palette[16][LV_IMG_PX_SIZE_ALPHA_BYTE];
+  for (unsigned i = 0; i < 16; ++i) {
+    const auto& rgba = icon.palette[i];
+    const auto color = lv_color_make(rgba[0], rgba[1], rgba[2]);
+    memcpy(palette[i], &color.full, sizeof(color.full));
+    palette[i][sizeof(color.full)] = rgba[3];
+  }
+  uint8_t* out = pixels;
+  for (const auto packed : icon.pixels) {
+    memcpy(out, palette[packed >> 4], LV_IMG_PX_SIZE_ALPHA_BYTE);
+    out += LV_IMG_PX_SIZE_ALPHA_BYTE;
+    memcpy(out, palette[packed & 15], LV_IMG_PX_SIZE_ALPHA_BYTE);
+    out += LV_IMG_PX_SIZE_ALPHA_BYTE;
+  }
+
+  const int w = lv_area_get_width(&bounds);
+  const int h = lv_area_get_height(&bounds);
+  lv_area_t area{};
+  lv_area_set(&area, bounds.x1 + (w - side) / 2, bounds.y1 + (h - side) / 2,
+              bounds.x1 + (w - side) / 2 + side - 1, bounds.y1 + (h - side) / 2 + side - 1);
+  lv_draw_img_dsc_t style;
+  lv_draw_img_dsc_init(&style);
+  style.zoom = std::min(w, h) * LV_IMG_ZOOM_NONE / side;
+  style.pivot = {side / 2, side / 2};
+  style.antialias = true;
+  if (!night && &icon == &weather_icons::fog) {
+    style.recolor = pigment(muted);
+    style.recolor_opa = LV_OPA_60;
+  }
+  lv_draw_img(draw, &style, &area, &image);
+}
+
 void drawWeatherGlyph(lv_event_t* event) {
   const auto glyph = *static_cast<WeatherGlyph*>(lv_event_get_user_data(event));
-  if (glyph == WeatherGlyph::None) return;
-
-  lv_area_t bounds;
-  lv_obj_get_coords(lv_event_get_target(event), &bounds);
-  const int glyphWidth = lv_area_get_width(&bounds);
-  const auto scale = [glyphWidth](int coordinate) { return (coordinate * glyphWidth + 11) / 22; };
-  lv_draw_ctx_t* draw = lv_event_get_draw_ctx(event);
-  const auto rectangle = [&](int x, int y, int w, int h, int radius, Ink rgb) {
-    lv_draw_rect_dsc_t style;
-    lv_draw_rect_dsc_init(&style);
-    style.radius = scale(radius);
-    style.bg_color = rgb == surface ? pigment(rgb) : lv_color_hex(iconRgb(rgb));
-    const lv_area_t area = {
-        static_cast<lv_coord_t>(bounds.x1 + scale(x)), static_cast<lv_coord_t>(bounds.y1 + scale(y)),
-        static_cast<lv_coord_t>(bounds.x1 + scale(x + w) - 1),
-        static_cast<lv_coord_t>(bounds.y1 + scale(y + h) - 1)};
-    lv_draw_rect(draw, &style, &area);
-  };
-  const auto line = [&](int x, int y, int u, int v, Ink rgb) {
-    lv_draw_line_dsc_t style;
-    lv_draw_line_dsc_init(&style);
-    style.color = lv_color_hex(iconRgb(rgb));
-    style.width = scale(1);
-    const lv_point_t from = {static_cast<lv_coord_t>(bounds.x1 + scale(x)), static_cast<lv_coord_t>(bounds.y1 + scale(y))};
-    const lv_point_t to = {static_cast<lv_coord_t>(bounds.x1 + scale(u)), static_cast<lv_coord_t>(bounds.y1 + scale(v))};
-    lv_draw_line(draw, &style, &from, &to);
-  };
-
-  const Ink sun = gold, cloud = moonWeather ? sky : purple, wet = blue;
-  const Ink backdrop = surface;
-  const auto moon = [&](int x, int y, int diameter) {
-    rectangle(x, y, diameter, diameter, diameter / 2, sun);
-    rectangle(x + diameter / 3, y, diameter - 2, diameter - 3, diameter / 2, backdrop);
-  };
-  if (moonWeather) {
-    if (glyph == WeatherGlyph::Sun) {
-      moon(4, 1, 14);
-      line(17, 1, 17, 4, sun);
-      line(16, 2, 18, 2, sun);
-      return;
-    }
-    if (glyph == WeatherGlyph::PartlyCloudy) moon(2, 0, 10);
-    else {
-      rectangle(2, 2, 2, 2, 1, sun);
-      rectangle(19, 0, 2, 2, 1, sun);
-    }
-  }
-
-  if (glyph == WeatherGlyph::Sun) {
-    rectangle(7, 4, 8, 8, 4, sun);
-    line(11, 0, 11, 2, sun);
-    line(11, 13, 11, 15, sun);
-    line(3, 8, 5, 8, sun);
-    line(16, 8, 18, 8, sun);
-    line(5, 2, 7, 4, sun);
-    line(15, 4, 17, 2, sun);
-    line(5, 14, 7, 12, sun);
-    line(15, 12, 17, 14, sun);
-    return;
-  }
-
-  if (!moonWeather && glyph == WeatherGlyph::PartlyCloudy) rectangle(3, 0, 9, 9, 4, sun);
-  const bool cloudOnly = glyph == WeatherGlyph::Cloud || glyph == WeatherGlyph::PartlyCloudy;
-  const int top = cloudOnly ? 4 : 1;
-  rectangle(8, top, 9, 9, 4, cloud);
-  rectangle(4, top + 4, 15, 6, 3, cloud);
-
-  if (glyph == WeatherGlyph::Fog) {
-    line(4, 12, 17, 12, cloud);
-    line(6, 15, 19, 15, cloud);
-  } else if (glyph == WeatherGlyph::Rain) {
-    for (int x = 7; x <= 16; x += 4) line(x, 12, x - 1, 15, wet);
-  } else if (glyph == WeatherGlyph::Snow) {
-    rectangle(6, 12, 2, 2, 1, wet);
-    rectangle(11, 14, 2, 2, 1, wet);
-    rectangle(16, 12, 2, 2, 1, wet);
-  } else if (glyph == WeatherGlyph::Storm) {
-    line(12, 10, 9, 13, sun);
-    line(9, 13, 13, 13, sun);
-    line(13, 13, 10, 16, sun);
+  if (const auto* icon = suppliedWeatherIcon(glyph)) {
+    lv_area_t bounds;
+    lv_obj_get_coords(lv_event_get_target(event), &bounds);
+    drawSuppliedWeatherIcon(lv_event_get_draw_ctx(event), bounds, *icon);
   }
 }
 
@@ -760,22 +765,8 @@ void drawArtwork(lv_event_t* event) {
       break;
     }
     case Artwork::Forecast:
-      shape(3, 6, 22, 19, 4, green);
-      shape(5, 11, 18, 12, 2, canvas);
-      stroke(9, 3, 9, 8, primary);
-      stroke(19, 3, 19, 8, primary);
-      shape(14, 12, 7, 7, 4, gold);
-      shape(8, 17, 12, 4, 2, blue);
-      shape(10, 14, 7, 7, 4, blue);
-      break;
     case Artwork::Weather:
-      shape(6, 5, 12, 12, 6, gold);
-      stroke(12, 1, 12, 2, gold, 1);
-      stroke(2, 11, 3, 11, gold, 1);
-      stroke(4, 3, 6, 5, gold, 1);
-      stroke(19, 4, 21, 2, gold, 1);
-      shape(12, 12, 11, 12, 5, blue);
-      shape(6, 17, 20, 8, 4, blue);
+      drawSuppliedWeatherIcon(draw, bounds, night ? weather_icons::partlyCloudyNight : weather_icons::partlyCloudyDay);
       break;
     case Artwork::Purifier:
       shape(6, 2, 16, 24, 4, primary);
