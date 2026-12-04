@@ -2320,6 +2320,15 @@ bool uiInactiveForNightSleep(uint32_t now) {
   return !touchDown && displayReady && now - lastNightActivityAt >= inactivityMs;
 }
 
+bool uiBlocksScheduledSleep() {
+  if (timeEditor || sleepActions) return true;
+  // A printer notice may be on top of a reminder that must keep the device awake.
+  return std::any_of(notices.begin(), notices.end(), [](const Notice& notice) {
+    return notice.kind != PrinterErrorReminder && notice.kind != PrintCompleteReminder &&
+           notice.kind != IdlePowerReminder;
+  });
+}
+
 void uiSetSleepBacklight(bool entering) {
   panelBacklight(entering || backlightSleeping ? 0 : backlight);
 }

@@ -1575,7 +1575,8 @@ void updateNightSleep(time_t wallTime, bool periodic) {
   }
   const bool canSleep = uiInactiveForNightSleep(now) ||
                         (uiDisplayActivity(now) != DisplayActivity::Visible && resumingSleepAfterAlarm(wallTime));
-  if (!nightSleepSettings.enabled || !canSleep || uiModalBusy() || timerActive || (retryAt && !due(now, retryAt))) {
+  if (!nightSleepSettings.enabled || !canSleep || uiBlocksScheduledSleep() || timerActive ||
+      (retryAt && !due(now, retryAt))) {
     sleepRequested.store(NightSleepMode::None);
     return;
   }

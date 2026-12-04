@@ -18,6 +18,7 @@ void uiTick();                  // lv_timer_handler + touch, call in loop()
 enum class DisplayActivity { Visible, Dark, ExtendedDark };
 DisplayActivity uiDisplayActivity(uint32_t now);
 bool uiInactiveForNightSleep(uint32_t now);
+bool uiBlocksScheduledSleep();
 void uiSetSleepBacklight(bool entering);
 bool uiSleepGestureInProgress();
 void uiUpdateClock();           // every second
