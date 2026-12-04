@@ -198,7 +198,7 @@ constexpr uint32_t UndoWindowMs = 5000;
 void interact(lv_event_t* event);
 void closeSleepActions();
 enum class WeatherGlyph {
-  None, Sun, MostlyClear, PartlyCloudy, MostlyCloudy, Fog, Drizzle, Rain, FreezingRain, HeavyRain, Showers,
+  None, Sun, MostlyClear, PartlyCloudy, MostlyCloudy, Fog, Drizzle, Rain, FreezingRain, HeavyRain,
   Flurries, HeavySnow, SnowGrains, SnowShowers, Storm
 };
 WeatherGlyph dayGlyphs[7] = {};
@@ -562,7 +562,7 @@ WeatherGlyph glyphForCode(int code) {
   if (code == 61 || code == 63) return WeatherGlyph::Rain;
   if (code == 65) return WeatherGlyph::HeavyRain;
   if (code == 66 || code == 67) return WeatherGlyph::FreezingRain;
-  if (code >= 80 && code <= 82) return WeatherGlyph::Showers;
+  if (code >= 80 && code <= 82) return WeatherGlyph::Rain;
   if (code >= 95 && code <= 99) return WeatherGlyph::Storm;
   return WeatherGlyph::None;
 }
@@ -586,57 +586,70 @@ const weather_icons::Icon* suppliedWeatherIcon(WeatherGlyph glyph) {
     case WeatherGlyph::HeavyRain:    return &heavyRain;
     case WeatherGlyph::HeavySnow:    return &heavySnow;
     case WeatherGlyph::SnowGrains:  return &snowGrains;
-    case WeatherGlyph::Showers:     return moonWeather ? &showersNight : &showersDay;
     case WeatherGlyph::SnowShowers: return moonWeather ? &snowShowersNight : &snowShowersDay;
     case WeatherGlyph::Storm:        return moonWeather ? &stormNight : &stormDay;
     default:                        return nullptr;
   }
 }
 
-void drawSuppliedWeatherIcon(lv_draw_ctx_t* draw, const lv_area_t& bounds, const weather_icons::Icon& icon) {
-  constexpr int side = weather_icons::size;
-  static_assert(LV_IMG_PX_SIZE_ALPHA_BYTE == sizeof(lv_color_t) + 1);
-  // Expand into a single buffer on the LVGL thread for antialiased scaling.
-  static uint8_t pixels[LV_IMG_BUF_SIZE_TRUE_COLOR_ALPHA(side, side)];
-  static const lv_img_dsc_t image = [] {
-    lv_img_dsc_t descriptor{};
-    descriptor.header.w = weather_icons::size;
-    descriptor.header.h = weather_icons::size;
-    descriptor.header.cf = LV_IMG_CF_TRUE_COLOR_ALPHA;
-    descriptor.data_size = sizeof(pixels);
-    descriptor.data = pixels;
-    return descriptor;
-  }();
-  uint8_t palette[16][LV_IMG_PX_SIZE_ALPHA_BYTE];
-  for (unsigned i = 0; i < 16; ++i) {
-    const auto& rgba = icon.palette[i];
-    const auto color = lv_color_make(rgba[0], rgba[1], rgba[2]);
-    memcpy(palette[i], &color.full, sizeof(color.full));
-    palette[i][sizeof(color.full)] = rgba[3];
-  }
-  uint8_t* out = pixels;
-  for (const auto packed : icon.pixels) {
-    memcpy(out, palette[packed >> 4], LV_IMG_PX_SIZE_ALPHA_BYTE);
-    out += LV_IMG_PX_SIZE_ALPHA_BYTE;
-    memcpy(out, palette[packed & 15], LV_IMG_PX_SIZE_ALPHA_BYTE);
-    out += LV_IMG_PX_SIZE_ALPHA_BYTE;
+// Each sprite is an offline render at its final size. Short matches refer to
+// the previous 256 indices, long matches to the previous 2048.
+void drawWeatherSprite(lv_draw_ctx_t* draw, const lv_area_t& bounds, int side, uint16_t offset, bool dark) {
+  static uint8_t indices[weather_icons::maxSide * weather_icons::maxSide];
+  static uint16_t cachedOffset = UINT16_MAX;
+  if (offset != cachedOffset) {
+    const uint8_t* input = weather_icons::pixels + offset;
+    auto* out = indices;
+    while (out < indices + side * side) {
+      const unsigned token = *input++;
+      if (token < weather_icons::paletteSize) {
+        *out++ = token;
+        continue;
+      }
+      unsigned distance = 1u + *input++;
+      unsigned count = 3u + token - weather_icons::paletteSize;
+      if (token >= 248) {
+        distance += (token - 248) * 256;
+        count = 3u + *input++;
+      }
+      const uint8_t* match = out - distance;
+      while (count--) *out++ = *match++;
+    }
+    cachedOffset = offset;
   }
 
-  const int w = lv_area_get_width(&bounds);
-  const int h = lv_area_get_height(&bounds);
-  lv_area_t area{};
-  lv_area_set(&area, bounds.x1 + (w - side) / 2, bounds.y1 + (h - side) / 2,
-              bounds.x1 + (w - side) / 2 + side - 1, bounds.y1 + (h - side) / 2 + side - 1);
+  const int left = bounds.x1 + (lv_area_get_width(&bounds) - side) / 2;
+  const int top = bounds.y1 + (lv_area_get_height(&bounds) - side) / 2;
+  const auto& palette = weather_icons::palette[dark];
   lv_draw_img_dsc_t style;
   lv_draw_img_dsc_init(&style);
-  style.zoom = std::min(w, h) * LV_IMG_ZOOM_NONE / side;
-  style.pivot = {side / 2, side / 2};
-  style.antialias = true;
-  if (!night && &icon == &weather_icons::fog) {
-    style.recolor = pigment(muted);
-    style.recolor_opa = LV_OPA_60;
+  const int firstRow = std::max(0, draw->clip_area->y1 - top);
+  const int lastRow = std::min(side - 1, draw->clip_area->y2 - top);
+  // The panel flushes in strips. Expand just the visible rows to RGB565 + alpha.
+  constexpr int stripRows = 4;
+  static_assert(LV_IMG_PX_SIZE_ALPHA_BYTE == sizeof(lv_color_t) + 1);
+  uint8_t strip[weather_icons::maxSide * stripRows * LV_IMG_PX_SIZE_ALPHA_BYTE];
+  for (int y = firstRow; y <= lastRow; y += stripRows) {
+    const int rows = std::min(stripRows, lastRow - y + 1);
+    const uint8_t* source = indices + y * side;
+    uint8_t* dest = strip;
+    for (int i = 0; i < rows * side; ++i) {
+      const auto& rgba = palette[*source++];
+      const auto color = lv_color_make(rgba[0], rgba[1], rgba[2]);
+      memcpy(dest, &color.full, sizeof(color.full));
+      dest[sizeof(color.full)] = rgba[3];
+      dest += LV_IMG_PX_SIZE_ALPHA_BYTE;
+    }
+    lv_area_t area;
+    lv_area_set(&area, left, top + y, left + side - 1, top + y + rows - 1);
+    lv_area_t clip;
+    const auto* originalClip = draw->clip_area;
+    if (_lv_area_intersect(&clip, &area, originalClip)) {
+      draw->clip_area = &clip;
+      lv_draw_img_decoded(draw, &style, &area, strip, LV_IMG_CF_TRUE_COLOR_ALPHA);
+      draw->clip_area = originalClip;
+    }
   }
-  lv_draw_img(draw, &style, &area, &image);
 }
 
 void drawWeatherGlyph(lv_event_t* event) {
@@ -644,7 +657,10 @@ void drawWeatherGlyph(lv_event_t* event) {
   if (const auto* icon = suppliedWeatherIcon(glyph)) {
     lv_area_t bounds;
     lv_obj_get_coords(lv_event_get_target(event), &bounds);
-    drawSuppliedWeatherIcon(lv_event_get_draw_ctx(event), bounds, *icon);
+    const int height = lv_area_get_height(&bounds);
+    if (height == dayGlyphHeight) drawWeatherSprite(lv_event_get_draw_ctx(event), bounds, 27, icon->forecast, moonWeather);
+    else if (height == 35) drawWeatherSprite(lv_event_get_draw_ctx(event), bounds, 35, icon->overview, moonWeather);
+    else drawWeatherSprite(lv_event_get_draw_ctx(event), bounds, 44, icon->home, moonWeather);
   }
 }
 
@@ -766,7 +782,7 @@ void drawArtwork(lv_event_t* event) {
     }
     case Artwork::Forecast:
     case Artwork::Weather:
-      drawSuppliedWeatherIcon(draw, bounds, night ? weather_icons::partlyCloudyNight : weather_icons::partlyCloudyDay);
+      drawWeatherSprite(draw, bounds, 28, night ? weather_icons::headerNight : weather_icons::headerDay, night);
       break;
     case Artwork::Purifier:
       shape(6, 2, 16, 24, 4, primary);
@@ -995,6 +1011,7 @@ void buildWeatherOverview() {
   constexpr int forecastY = metricsY + metricsHeight + 6;
   auto* current = box(body, margin, contentTop, contentWidth, currentHeight, surface, cardRadius);
   fields.weatherArt = box(current, 7, 8, 44, 35, surface);
+  lv_obj_set_style_bg_opa(fields.weatherArt, LV_OPA_TRANSP, 0);
   lv_obj_add_event_cb(fields.weatherArt, drawWeatherGlyph, LV_EVENT_DRAW_MAIN, &homeGlyph);
   fields.temp = label(current, "--", 54, 8, 94, &lv_font_montserrat_28);
   box(current, 150, 8, 1, currentHeight - 16, raised);
@@ -1081,6 +1098,7 @@ void buildHome() {
                                   &lv_font_montserrat_16, amber, LV_TEXT_ALIGN_CENTER);
         fields.dayGlyph[i] = box(chart, x + dayGlyphInset,
                                  forecastGlyphY(), dayGlyphWidth, dayGlyphHeight, surface);
+        lv_obj_set_style_bg_opa(fields.dayGlyph[i], LV_OPA_TRANSP, 0);
         lv_obj_add_event_cb(fields.dayGlyph[i], drawWeatherGlyph, LV_EVENT_DRAW_MAIN, &dayGlyphs[i]);
         fields.dayLow[i] = label(chart, "--", x, dayLowY, dayColumnWidth,
                                  &lv_font_montserrat_16, muted, LV_TEXT_ALIGN_CENTER);
