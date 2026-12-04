@@ -728,6 +728,7 @@ class NetworkService {
   char lastPrinterMessage[sizeof(network.printer.message)] = "";
   bool clockWasValid = false, mdns = false;
   uint32_t polls[5] = {};
+  ForecastModel pollingModel = ForecastModel::IconGlobal;
   DisplayActivity pollingActivity = DisplayActivity::Visible;
   unsigned nextPoll = 0, nextTuya = 0;
   uint32_t purifierConfirmAt = 0;
@@ -1081,6 +1082,11 @@ class NetworkService {
     if (!online) return;
     auto& cached = network.weather;
     const bool forecast = result.kind == InternetPoll::Weather;
+    if (forecast && result.data.model != forecastModel.load()) {
+      polls[0] = millis();
+      nextPoll = 0;
+      return;
+    }
     polls[forecast ? 0 : 1] = millis() +
         (result.success ? (forecast ? WeatherInterval : AirInterval) : InternetRetry);
     if (!result.success) return;
@@ -1148,6 +1154,12 @@ class NetworkService {
 
   bool pollOne() {
     const uint32_t now = millis();
+    const auto selectedModel = forecastModel.load();
+    if (selectedModel != pollingModel) {
+      pollingModel = selectedModel;
+      polls[0] = now;
+      nextPoll = 0;
+    }
     const auto activity = displayActivity.load(std::memory_order_relaxed);
     if (weatherRefreshOnWake.exchange(false, std::memory_order_relaxed)) {
       if (!weatherFresh(network.weather, now)) {

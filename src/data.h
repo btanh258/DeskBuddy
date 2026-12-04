@@ -1,13 +1,22 @@
 // Desk Buddy â€” shared data models: weather, printer, Tuya, timer, sound.
 // Device configuration is kept in the private configuration header.
 #pragma once
+#include <atomic>
 #include <Arduino.h>
 #include <time.h>
 
 // ---------- Weather (Open-Meteo, no key) ----------
+enum class ForecastModel : uint8_t { Auto, IconGlobal, GfsGlobal };
+inline std::atomic<ForecastModel> forecastModel{ForecastModel::IconGlobal};
+inline ForecastModel parseForecastModel(int value) {
+  if (value == static_cast<int>(ForecastModel::Auto)) return ForecastModel::Auto;
+  if (value == static_cast<int>(ForecastModel::GfsGlobal)) return ForecastModel::GfsGlobal;
+  return ForecastModel::IconGlobal;
+}
 constexpr uint32_t WeatherFreshMs = 45 * 60 * 1000;
 constexpr uint32_t AirQualityFreshMs = 90 * 60 * 1000;
 struct WeatherData {
+  ForecastModel model = ForecastModel::IconGlobal;
   bool ok = false;
   float temp = 0, feels = 0, humidity = 0, precipProb = 0, wind = 0;
   int code = 0;
@@ -32,7 +41,7 @@ struct WeatherData {
   uint32_t updatedMs = 0;
 };
 inline bool weatherFresh(const WeatherData& data, uint32_t now) {
-  return data.ok && now - data.updatedMs < WeatherFreshMs;
+  return data.ok && data.model == forecastModel.load() && now - data.updatedMs < WeatherFreshMs;
 }
 inline bool airQualityFresh(const WeatherData& data, uint32_t now) {
   return data.aqi >= 0 && now - data.aqiUpdatedMs < AirQualityFreshMs;

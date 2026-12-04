@@ -42,7 +42,7 @@ constexpr int timeLeftTextWidth = 114;
 
 enum Page { Home, Lights, Printer, Work, Timer, Settings, PageCount };
 enum class View { Main, Menu, Weather, Purifier, Hourly, Daily, Bulb, BulbPresets, BulbTimer, Terrarium, FishTank, Plug, PrintDetails, PrintJob, PrintStatus,
-                  WorkReminders, Medicine, Stopwatch, Alarms, Presets, Display, Wifi, Update, System, Language };
+                  WorkReminders, Medicine, Stopwatch, Alarms, Presets, Display, Wifi, Update, System, Language, ForecastModelSettings };
 constexpr bool isTimerTab(View tab) {
   return tab == View::Main || tab == View::Stopwatch || tab == View::Alarms;
 }
@@ -62,7 +62,7 @@ enum Control {
   Backlight, FlipDisplay, SoundToggle, WorkToggle, WorkPause, WaterPlus,
   MedCount, MedTime, MedToggle, ReminderDone, ReminderSnooze,
   TimeEditHour, TimeEditMinute, TimeEditDone, TimeEditCancel, AwakeMode, CycleTheme, SetLanguage,
-  SleepToggle, SleepTime, SleepOptions, SleepAction, SleepDismiss, OpenView, OpenPage
+  SleepToggle, SleepTime, SleepOptions, SleepAction, SleepDismiss, SetForecastModel, OpenView, OpenPage
 };
 static_assert(OpenPage < 64 && PageCount <= 8);
 enum class PrintConfirm { None, Pause, Cancel };
@@ -869,7 +869,7 @@ void headerIcon(lv_obj_t* parent, View icon) {
   constexpr int x = margin + 1, y = 13;
   switch (icon) {
     case View::Menu: iconLabel(parent, x, y, menuIcon); break;
-    case View::Weather: illustrate(parent, x, y, Artwork::Weather); break;
+    case View::Weather: case View::ForecastModelSettings: illustrate(parent, x, y, Artwork::Weather); break;
     case View::Purifier: illustrate(parent, x, y, Artwork::Purifier); break;
     case View::Terrarium: illustrate(parent, x, y, Artwork::Plant); break;
     case View::FishTank: illustrate(parent, x, y, Artwork::Fish); break;
@@ -1496,6 +1496,17 @@ void buildSettings() {
         lv_obj_set_height(caption, desk_font_vi_16.line_height);
       }
     }
+  } else if (view == View::ForecastModelSettings) {
+    header("Forecast model", true);
+    const char* names[] = {"Auto", "ICON Global", "GFS Global"};
+    const auto currentModel = forecastModel.load();
+    for (int i = 0; i < 3; ++i) {
+      const bool selected = static_cast<int>(currentModel) == i;
+      auto* row = button(body, names[i], margin, contentTop + i * (rowHeight + margin), contentWidth,
+                         rowHeight, SetForecastModel, i, selected ? activeNavigation : surface);
+      if (selected) symbolLabel(row, contentWidth - 36, (rowHeight - 20) / 2, 24,
+                                &lv_font_montserrat_16, {LV_SYMBOL_OK, onFill});
+    }
   } else if (view == View::Wifi) {
     header("Wi-Fi", true);
     fields.wifi = paragraph(body, 12, 57, 296, 32);
@@ -1529,7 +1540,8 @@ void buildSettings() {
   } else {
     header("Settings");
     viewRow("Display & sound", margin, contentTop, contentWidth, rowHeight, View::Display, soundIcon);
-    viewRow("Wi-Fi", margin, 120, contentWidth, rowHeight, View::Wifi, wifiIcon);
+    viewRow("Wi-Fi", margin, 120, 148, rowHeight, View::Wifi, wifiIcon);
+    viewRow("Weather", 164, 120, 148, rowHeight, View::ForecastModelSettings, Artwork::Weather);
     viewRow("Update", margin, 180, 148, rowHeight, View::Update, updateIcon);
     viewRow("System", 164, 180, 148, rowHeight, View::System, Artwork::System);
   }
@@ -2010,6 +2022,14 @@ void interact(lv_event_t* event) {
       persistUserState();
       uiUpdateClock();
       break;
+    case SetForecastModel: {
+      const auto choice = parseForecastModel(argument);
+      if (forecastModel.exchange(choice) != choice) {
+        persistUserState();
+        rebuild = true;
+      }
+      break;
+    }
     case SetLanguage: {
       const auto language = static_cast<UiLanguage>(argument);
       if (uiLanguage != language) {

@@ -31,6 +31,8 @@ class LocalPreferences {
   void load() {
     ready = state.begin("deskbuddy", false);
     if (!ready) return;
+    savedForecastModel = state.getInt("forecast_model", static_cast<int>(ForecastModel::IconGlobal));
+    forecastModel.store(parseForecastModel(savedForecastModel));
     uiLoadAwakeSeconds(state.getInt("display_awake", 0));
     awakeSeconds = uiAwakeSeconds();
     savedTheme = state.getInt("display_theme", 0);
@@ -120,6 +122,7 @@ class LocalPreferences {
   void save(uint32_t now, bool checkpointWork) {
     if (!ready) return;
     saveInt("display_theme", static_cast<int>(displayTheme), savedTheme);
+    saveInt("forecast_model", static_cast<int>(forecastModel.load()), savedForecastModel);
     saveInt("ui_language", static_cast<int>(uiLanguage), savedLanguage);
     saveInt("display_awake", uiAwakeSeconds(), awakeSeconds);
     saveBool("sleep_on", nightSleepSettings.enabled, savedSleepSettings.enabled);
@@ -161,6 +164,7 @@ class LocalPreferences {
   bool ready = false;
   char keyBuffer[12];
   int awakeSeconds = 0, savedTheme = 0, savedLanguage = 0;
+  int savedForecastModel = static_cast<int>(ForecastModel::IconGlobal);
   TimerMgr::Alarm alarms[2];
   NightSleepSettings savedSleepSettings;
   WorkMgr work;

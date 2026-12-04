@@ -99,7 +99,7 @@ bool getWeatherJson(const String& url, JsonDocument& doc,
   return false;
 }
 
-bool readForecast(JsonDocument& doc) {
+bool readForecast(JsonDocument& doc, ForecastModel model) {
   JsonDocument filter;
   filter["current"] = true;
   filter["hourly"]["time"] = true;
@@ -107,8 +107,10 @@ bool readForecast(JsonDocument& doc) {
   filter["hourly"]["weather_code"] = true;
   filter["hourly"]["precipitation"] = true;
   filter["daily"] = true;
+  const char* modelId = model == ForecastModel::Auto ? "best_match" :
+                        model == ForecastModel::GfsGlobal ? "gfs_global" : "icon_global";
   return getWeatherJson(
-      String("https://api.open-meteo.com/v1/forecast?models=icon_global&") + weatherCoordinates() +
+      String("https://api.open-meteo.com/v1/forecast?models=") + modelId + "&" + weatherCoordinates() +
           "&current=temperature_2m,relative_humidity_2m,apparent_temperature,"
           "precipitation_probability,weather_code,wind_speed_10m"
           "&hourly=temperature_2m,weather_code,precipitation"
@@ -222,13 +224,15 @@ void setWeatherLocation(WeatherData& out) {
 
 bool fetchWeather(WeatherData& out) {
   JsonDocument doc;
-  if (!readForecast(doc)) return false;
+  out.model = forecastModel.load();
+  if (!readForecast(doc, out.model)) return false;
   auto current = doc["current"].as<JsonObjectConst>();
   if (!isNumber(current["temperature_2m"]) || !current["weather_code"].is<int>()) {
     return false;
   }
 
   WeatherData result;
+  result.model = out.model;
   fillHourly(doc["hourly"].as<JsonObjectConst>(), current["time"] | "", result);
   fillDaily(doc["daily"].as<JsonObjectConst>(), result);
   result.temp = current["temperature_2m"].as<float>();

@@ -567,6 +567,21 @@ int main() {
   loadUserState();
   assert(uiLanguage == UiLanguage::English);
 
+  assert(forecastModel.load() == ForecastModel::IconGlobal);
+  WeatherData cached;
+  cached.ok = true;
+  for (const auto model : {ForecastModel::Auto, ForecastModel::GfsGlobal, ForecastModel::IconGlobal}) {
+    forecastModel.store(model);
+    assert(weatherFresh(cached, 0) == (model == cached.model));
+    persistUserState();
+    forecastModel.store(ForecastModel::Auto);
+    loadUserState();
+    assert(forecastModel.load() == model);
+  }
+  storage.putInt("forecast_model", 99);
+  loadUserState();
+  assert(forecastModel.load() == ForecastModel::IconGlobal);
+
   assert(nightSleepSettings.enabled && nightSleepSettings.startMinute == 23 * 60 &&
          nightSleepSettings.endMinute == 7 * 60);
   nightSleepSettings = {false, 22 * 60, 6 * 60 + 30};

@@ -126,6 +126,7 @@ constexpr Translation translations[] = {
     {"Fish Tank", "Bể cá"},
     {"Fog", "Sương mù"},
     {"Forecast", "Dự báo"},
+    {"Forecast model", "Mô hình dự báo"},
     {"Fri", "T6"},
     {"GitHub release unavailable", "Không kết nối được GitHub Releases"},
     {"GitHub release unreadable", "Không đọc được bản phát hành GitHub"},
