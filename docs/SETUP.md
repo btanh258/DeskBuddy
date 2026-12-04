@@ -25,11 +25,11 @@ Thông báo ngắn về trạng thái và phản hồi lệnh, như Wi-Fi ngoạ
 
 ## Ngủ sâu ban đêm
 
-Trên bản CYD ST7789, mở **Settings → System** để bật hoặc tắt **Deep sleep** và đặt giờ bắt đầu, kết thúc. Mặc định là 23:00–07:00 theo giờ địa phương. Trong khung giờ đã đặt, DeskBuddy có thể ngủ sâu khi đã hết 30 phút không thao tác, kể cả khi chọn **Awake Always**. Báo thức hoặc đếm ngược vừa reo cũng bắt đầu lại khoảng chờ này. Đồng hồ cần có giờ hợp lệ. DeskBuddy hoãn lần vào ngủ khi có bộ đếm ngược đang đặt, stopwatch đang chạy, hộp thoại đang mở, máy in đang in hoặc Pause, hoặc khi cổng cấu hình hay cập nhật đang hoạt động.
+Trên bản CYD ST7789, mở **Settings → System** để bật hoặc tắt **Deep sleep** và đặt giờ bắt đầu, kết thúc. Mặc định là 23:00–07:00 theo giờ địa phương. Trong khung giờ đã đặt, DeskBuddy có thể ngủ sâu khi đã hết 30 phút không thao tác, kể cả khi chọn **Awake Always**. Báo thức hoặc đếm ngược vừa reo cũng bắt đầu lại khoảng chờ này. Đồng hồ cần có giờ hợp lệ. DeskBuddy hoãn lần vào ngủ khi có bộ đếm ngược đang đặt, stopwatch đang chạy, hộp thoại đang mở hoặc khi cổng cấu hình hay cập nhật đang hoạt động. Lịch ngủ áp dụng cả khi máy in đang in, tạm dừng hoặc mất kết nối.
 
 - Với một báo thức trong khung giờ ngủ, ESP32 hẹn khởi động trước báo thức 60 giây. Sau khi bạn tắt báo thức và đèn nền tự tắt, DeskBuddy có thể ngủ tiếp ngay đến báo thức kế tiếp hoặc đến giờ kết thúc đã đặt.
 - Nếu không có báo thức trong khung giờ, ESP32 thức ở giờ kết thúc. Nhấn rồi nhả **BOOT** trước mốc đã hẹn sẽ đưa thiết bị trở lại giấc ngủ.
-- Thông báo ngắn vẫn được hiện đủ thời gian sáng và không tính lại 30 phút không thao tác. Nếu vừa mất kết nối khi máy in đang in, DeskBuddy giữ trạng thái đang in tối đa 2 phút kể từ lần đọc hợp lệ cuối.
+- Thông báo ngắn vẫn được hiện đủ thời gian sáng và không tính lại 30 phút không thao tác.
 
 Trong Deep Sleep, DeskBuddy tạm dừng Wi‑Fi, các lời nhắc Work và việc theo dõi máy in. Nhấn **BOOT** để gọi dậy thủ công. Cảm ứng vẫn gọi dậy đèn nền trong trạng thái tắt màn hình thông thường. Thời gian thức thực tế phụ thuộc sai số đồng hồ RTC trên board.
 

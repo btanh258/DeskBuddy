@@ -52,16 +52,6 @@ int main() {
   assert(!wake.canDim(noticeAt + 160999, noticeAt + 149000, 10000));
   assert(wake.canDim(noticeAt + 161000, noticeAt + 149000, 10000));
 
-  PrinterSleepGuard printerSleep;
-  assert(!printerSleep.blocksSleep(noticeAt));
-  printerSleep.observe(true, noticeAt);
-  assert(printerSleep.blocksSleep(noticeAt + PrinterSleepGuard::BusySampleLifetimeMs - 1));
-  assert(!printerSleep.blocksSleep(noticeAt + PrinterSleepGuard::BusySampleLifetimeMs));
-  printerSleep.observe(true, noticeAt + PrinterSleepGuard::BusySampleLifetimeMs);
-  assert(printerSleep.blocksSleep(noticeAt + PrinterSleepGuard::BusySampleLifetimeMs));
-  printerSleep.observe(false, noticeAt + PrinterSleepGuard::BusySampleLifetimeMs + 1000);
-  assert(!printerSleep.blocksSleep(noticeAt + PrinterSleepGuard::BusySampleLifetimeMs + 1000));
-
 #ifdef _WIN32
   _putenv_s("TZ", "UTC0");
   _tzset();

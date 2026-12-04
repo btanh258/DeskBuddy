@@ -663,8 +663,7 @@ class NetworkService {
 #endif
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
       } else if (sleep != SleepRequest::None && !web.isOpen() && !githubInstallPending &&
-                 (sleep == SleepRequest::Test || (!portalActive() && !internetBusy &&
-                  !printerSleep.blocksSleep(millis())))) {
+                 (sleep == SleepRequest::Test || (!portalActive() && !internetBusy))) {
         // Hand off between network operations so sleep cannot interrupt an update.
         sleepGranted.store(sleep);
         while (sleepRequested.load() == sleep) delay(5);
@@ -697,9 +696,6 @@ class NetworkService {
  private:
   WebUpdate web;
   PrinterIdlePowerPrompt idlePower;
-#if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
-  PrinterSleepGuard printerSleep;
-#endif
   bool online = false, observedPrint = false;
   bool lastPrinterError = false;
   char lastPrinterMessage[sizeof(network.printer.message)] = "";
@@ -885,9 +881,6 @@ class NetworkService {
       changes |= PrintCompleted;
     }
     observedPrint = current.jobActive || (current.completionPending && sameObservedJob);
-#if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
-    printerSleep.observe(observedPrint || *current.phase, current.updatedMs);
-#endif
     if (current.jobActive && file.path.length()) {
       const auto& previous = network.printer;
       if (!previous.session || file.path != printerFile.path || file.size != printerFile.size ||
