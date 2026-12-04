@@ -15,9 +15,15 @@ Cấu hình mặc định là **JC2432W328C**, ESP32-WROOM-32, flash 4 MB, TFT S
 
 Nếu board thực tế dùng ILI9341, thay `-DST7789_2_DRIVER=1` bằng `-DILI9341_2_DRIVER=1` trong env `desk-buddy-cyd` và bỏ hai dòng `TFT_WIDTH` / `TFT_HEIGHT`. Firmware chọn đèn nền GPIO 21 cho driver này. Nạp qua USB lần đầu để PlatformIO ghi cả bootloader và bảng phân vùng.
 
+## Thông báo và thời gian sáng màn hình
+
+Khi DeskBuddy đang chạy, mỗi thông báo mới bật đèn nền trong 30 giây, sau đó áp dụng thời gian **Awake**. Với **Awake 10 giây**, nếu không chạm, màn hình tắt ở giây thứ 40. Với **Awake Always**, màn hình tiếp tục sáng. Báo thức và đếm ngược kết thúc dùng trực tiếp thời gian **Awake** như trước.
+
+Tắt đèn nền vẫn giữ thông báo. Nếu có thông báo khác đến, DeskBuddy đưa nó lên trước và tính lại thời gian sáng. Xử lý thông báo trên cùng để trở lại thông báo trước còn hiệu lực. Lời nhắc tắt nguồn máy in tự rút khi điều kiện tắt nguồn không còn thỏa mãn.
+
 ## Ngủ sâu ban đêm
 
-Trên bản CYD ST7789, mở **Settings → System** để bật hoặc tắt **Deep sleep** và đặt giờ bắt đầu, kết thúc. Mặc định là 23:00–07:00 theo giờ địa phương. Chọn thời gian tắt đèn nền trong **Settings → Display & sound → Awake** để DeskBuddy có thể vào Deep Sleep sau khi đèn nền tắt đủ 30 phút trong khung giờ đã đặt. Đồng hồ cần có giờ hợp lệ. DeskBuddy hoãn lần vào ngủ khi có bộ đếm ngược đang đặt, stopwatch đang chạy, hộp thoại đang mở, máy in đang in hoặc Pause, hoặc khi cổng cấu hình hay cập nhật đang hoạt động.
+Trên bản CYD ST7789, mở **Settings → System** để bật hoặc tắt **Deep sleep** và đặt giờ bắt đầu, kết thúc. Mặc định là 23:00–07:00 theo giờ địa phương. Trong khung giờ đã đặt, DeskBuddy có thể ngủ sâu khi đã hết 30 phút không thao tác, kể cả khi chọn **Awake Always**. Báo thức hoặc đếm ngược vừa reo cũng bắt đầu lại khoảng chờ này. Đồng hồ cần có giờ hợp lệ. DeskBuddy hoãn lần vào ngủ khi có bộ đếm ngược đang đặt, stopwatch đang chạy, hộp thoại đang mở, máy in đang in hoặc Pause, hoặc khi cổng cấu hình hay cập nhật đang hoạt động.
 
 - Với một báo thức trong khung giờ ngủ, ESP32 hẹn khởi động trước báo thức 60 giây. Sau khi bạn tắt báo thức và đèn nền tự tắt, DeskBuddy có thể ngủ tiếp ngay đến báo thức kế tiếp hoặc đến giờ kết thúc đã đặt.
 - Nếu không có báo thức trong khung giờ, ESP32 thức ở giờ kết thúc. Nhấn rồi nhả **BOOT** trước mốc đã hẹn sẽ đưa thiết bị trở lại giấc ngủ.

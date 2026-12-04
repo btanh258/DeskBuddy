@@ -20,8 +20,15 @@ NightSleepPlan previousSleep;
 void sleep(const NightSleepPlan& plan, bool stopWifi) {
   const auto backlight = static_cast<gpio_num_t>(deviceConfig().backlightPin);
   const time_t now = time(nullptr);
-  if (backlight == wakeButton || digitalRead(wakeButton) == LOW ||
-      plan.wakeAt <= now) return;
+  if (backlight == wakeButton) {
+    Serial.println("Deep sleep deferred: backlight shares the BOOT pin");
+    return;
+  }
+  if (digitalRead(wakeButton) == LOW) {
+    Serial.println("Deep sleep deferred: BOOT pin is low");
+    return;
+  }
+  if (plan.wakeAt <= now) return;
 
   auto result = esp_sleep_enable_ext0_wakeup(wakeButton, LOW);
   if (result == ESP_OK) result = rtc_gpio_pullup_en(wakeButton);
@@ -72,12 +79,6 @@ bool restoreNightSleep() {
 }
 
 bool resumingSleepAfterAlarm(time_t now) { return inAlarmWakeWindow(now, previousSleep); }
-
-bool nightAlarmImminent(time_t now) {
-  return previousSleep.wakeAt && previousSleep.wakeAt < previousSleep.endAt &&
-         now >= previousSleep.wakeAt - nightAlarmLeadSeconds &&
-         now < previousSleep.wakeAt + 2 * nightAlarmLeadSeconds;
-}
 
 void enterNightSleep(const NightSleepPlan& plan) {
   savedStopwatchMs = g_timer.swAccumMs;

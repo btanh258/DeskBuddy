@@ -192,8 +192,8 @@ struct WorkMgr {
 extern WorkMgr g_work;
 // Called approximately once a second from the UI loop. Timers use elapsed
 // monotonic time and keep counting while a reminder overlay is visible.
-// Returns 0 none, 1 water, 2 move, 3 eye (toast and chime), 4 medication.
-int workTick1s(bool overlayBusy);
+// Returns 0 none, 1 water, 2 move, 3 eye, 4 medication.
+int workTick1s(bool overlayBusy, uint8_t pendingDoses = 0);
 void workStart();                 // Start session (resets sit timers)
 void workStop();                  // End session (resets sit timers)
 void workPauseToggle();           // Pause / resume sitting timer

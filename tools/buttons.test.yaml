@@ -29,6 +29,14 @@ steps:
   - set-control: {part-id: btn9, name: pressed, value: 0}
   - delay: 80ms
   - wait-serial: 'Break ticking 3'
+  - set-control: {part-id: btn5, name: pressed, value: 1}
+  - wait-serial: 'Dialog shown 1: Drink water'
+  - set-control: {part-id: btn5, name: pressed, value: 0}
+  - delay: 80ms
+  - set-control: {part-id: btn9, name: pressed, value: 1}
+  - wait-serial: 'Dialog closed 1'
+  - wait-serial: 'Dialog shown 3: Rest eyes'
+  - set-control: {part-id: btn9, name: pressed, value: 0}
   - wait-serial: 'Break finished 3'
   - set-control: {part-id: btn9, name: pressed, value: 1}
   - wait-serial: 'Dialog closed 3'

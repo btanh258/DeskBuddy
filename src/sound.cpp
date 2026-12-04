@@ -50,6 +50,8 @@ void endDac() {
   dac_continuous_disable(dac);
   dac_continuous_del_channels(dac);
   dac = nullptr;
+  pinMode(speakerPin, OUTPUT);
+  digitalWrite(speakerPin, LOW);
 }
 
 bool beginDac() {
@@ -185,7 +187,23 @@ void audioTask(void*) {
   Playback command;
   for (;;) {
     if (xQueueReceive(commands, &command, portMAX_DELAY) != pdTRUE) continue;
-    if (command.pattern) playCue(*command.pattern);
+    if (command.pattern) {
+#ifndef DESKBUDDY_WOKWI
+      if (!dac && !pwmReady && !beginDac()) beginPwm();
+#endif
+      playCue(*command.pattern);
+    }
+#ifndef DESKBUDDY_WOKWI
+    if (dac && !commandWaiting(0)) {
+      // Ramp the amplifier input to ground, then let queued samples drain.
+      uint8_t tail[2 * dacSamplesPerBuffer];
+      for (size_t i = 0; i < sizeof(tail); ++i) tail[i] = pcmMidpoint - (i + 1) / 2;
+      const auto result = writeDacSamples(tail, sizeof(tail));
+      constexpr unsigned drainMs = 1000 * 6 * dacSamplesPerBuffer / SampleRate + 2;
+      if (result == DacPlayback::Failed ||
+          (result == DacPlayback::Played && !commandWaiting(pdMS_TO_TICKS(drainMs)))) endDac();
+    }
+#endif
     finished.store(command.generation);
   }
 }
@@ -229,6 +247,7 @@ bool soundBegin() {
   bool useDac = false;
 #ifndef DESKBUDDY_WOKWI
   useDac = beginDac();
+  if (useDac) endDac();
 #endif
   if (!useDac && !beginPwm()) {
     vQueueDelete(commands);
@@ -237,9 +256,6 @@ bool soundBegin() {
   }
   // The DAC interrupt must be freed on the core that allocated it when falling back to PWM.
   if (xTaskCreatePinnedToCore(audioTask, "desk-audio", 4096, nullptr, 2, nullptr, xPortGetCoreID()) != pdPASS) {
-#ifndef DESKBUDDY_WOKWI
-    if (useDac) endDac();
-#endif
     if (pwmReady) {
       ledcDetach(speakerPin);
       pwmReady = false;

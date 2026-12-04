@@ -87,7 +87,7 @@ bool sittingReminderDue(long elapsed, long interval, long& snoozeAt) {
   return elapsed >= interval;
 }
 
-int medicationTick(bool overlayBusy) {
+int medicationTick(bool overlayBusy, uint8_t pendingDoses) {
   struct tm calendar{};
   time_t now;
   if (!readClock(calendar, now)) return 0;
@@ -98,7 +98,7 @@ int medicationTick(bool overlayBusy) {
   int pending = -1;
   for (int i = 0; i < WORK_MED_MAX; ++i) {
     auto& dose = g_work.meds[i];
-    if (overlayBusy && i == g_work.medEventSlot) continue;
+    if ((pendingDoses & (1U << i)) || (overlayBusy && i == g_work.medEventSlot)) continue;
     upgradeDay(dose.firedYday, calendar);
     if (dose.firedYday > today) continue;
     if (dose.firedYday != today) {
@@ -240,9 +240,9 @@ void alarmScheduleChanged(int slot, bool timeChanged) {
   }
 }
 
-int workTick1s(bool overlayBusy) {
+int workTick1s(bool overlayBusy, uint8_t pendingDoses) {
   advanceSitting();
-  const int medicationReminder = medicationTick(overlayBusy);
+  const int medicationReminder = medicationTick(overlayBusy, pendingDoses);
   if (medicationReminder) return medicationReminder;
   if (overlayBusy || !g_work.running || g_work.paused) return 0;
 

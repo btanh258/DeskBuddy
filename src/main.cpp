@@ -68,7 +68,6 @@ enum Change : uint32_t {
   LightsChanged = 1 << 2,
   WifiChanged = 1 << 3,
   WifiStatusChanged = 1 << 4,
-  ToastChanged = 1 << 5,
   UpdateAvailableChanged = 1 << 9,
   PrintCompleted = 1 << 6,
   PrinterAlert = 1 << 7,
@@ -94,7 +93,6 @@ struct Snapshot {
   bool updateAvailable = false;
   char wifiMessage[80] = "";
   char updateMessage[80] = "";
-  char toast[80] = "";
   char printerAlert[96] = "";
   bool printerAlertQuiet = false;
   char printerNotice[96] = "";
@@ -103,6 +101,8 @@ struct Snapshot {
   uint32_t idlePowerPrompt = 0;
 };
 
+struct ToastMessage { char text[80]; };
+QueueHandle_t toastMessages = nullptr;
 QueueHandle_t commands = nullptr;
 QueueHandle_t internetRequests = nullptr, internetResults = nullptr;
 enum class InternetPoll : uint8_t { Weather, AirQuality };
@@ -153,11 +153,12 @@ void updateStatus(const char* message) {
 }
 
 void notify(const char* message) {
-  strlcpy(network.toast, message, sizeof(network.toast));
-  publish(ToastChanged);
+  ToastMessage toast;
+  strlcpy(toast.text, message, sizeof(toast.text));
+  xQueueSend(toastMessages, &toast, portMAX_DELAY);
 }
 
-void paintNetwork(bool render, bool screenVisible, bool quietHours, bool keepAlarmClear) {
+void paintNetwork(bool render, bool quietHours) {
   static Snapshot view;
   static uint32_t pendingPaint = 0;
   static char pendingError[96], pendingCompletion[72], pendingNotice[96];
@@ -172,18 +173,18 @@ void paintNetwork(bool render, bool screenVisible, bool quietHours, bool keepAla
   xSemaphoreGive(snapshotLock);
   pendingPaint |= changes;
   if (changes & PrinterChanged) g_printerCache = view.printer;
+  if ((render ? pendingPaint : changes) & (PrinterChanged | LightsChanged))
+    uiUpdatePrinter(g_printerCache, view.plug);
   if (render) {
     if (pendingPaint & WeatherChanged) uiUpdateWeather(view.weather);
     if (pendingPaint & PurifierChanged) uiUpdatePurifier(view.purifier);
     if (pendingPaint & PurifierCommandDone) uiPurifierPowerDone();
-    if (pendingPaint & (PrinterChanged | LightsChanged)) uiUpdatePrinter(g_printerCache, view.plug);
     uiTuyaDone((pendingPaint >> 14) & 15);
     if (pendingPaint & LightsChanged) uiUpdateLights(view.bulb, view.switches, view.plug);
     if (pendingPaint & WifiChanged) uiSetWifi(view.ssid, view.ip, view.setupPassword);
     if (pendingPaint & WifiStatusChanged) uiSetWifiStatus(view.wifiMessage);
     if (pendingPaint & UpdateStatusChanged) uiSetUpdateStatus(view.updateMessage);
     if (pendingPaint & UpdateAvailableChanged) uiSetUpdateAvailable(view.updateAvailable);
-    if (pendingPaint & ToastChanged) uiShowToast(view.toast);
     pendingPaint = 0;
   }
   if (changes & PrinterAlert) {
@@ -200,12 +201,12 @@ void paintNetwork(bool render, bool screenVisible, bool quietHours, bool keepAla
 
   errorQuiet = errorQuiet || quietHours;
   completionQuiet = completionQuiet || quietHours;
-  if (!keepAlarmClear && *pendingError) {
-    if ((screenVisible || !errorQuiet) &&
-        uiShowReminder(PrinterErrorReminder, -1, "Printer error", pendingError, !errorQuiet))
+  if (*pendingError) {
+    if (uiShowReminder(PrinterErrorReminder, -1, "Printer error", pendingError, !errorQuiet))
       pendingError[0] = 0;
-  } else if (!keepAlarmClear && *pendingCompletion && (screenVisible || !completionQuiet) &&
-             uiShowReminder(PrintCompleteReminder, -1, "Print complete", pendingCompletion, !completionQuiet)) {
+  }
+  if (*pendingCompletion &&
+      uiShowReminder(PrintCompleteReminder, -1, "Print complete", pendingCompletion, !completionQuiet)) {
     pendingCompletion[0] = 0;
   }
   const uint32_t now = millis();
@@ -213,7 +214,7 @@ void paintNetwork(bool render, bool screenVisible, bool quietHours, bool keepAla
   if (*pendingNotice) {
     if (!printerFresh || strcmp(pendingNotice, view.printer.message) != 0) {
       pendingNotice[0] = 0;
-    } else if (render && !uiModalBusy()) {
+    } else {
       char notice[sizeof(pendingNotice)];
       snprintf(notice, sizeof(notice), tr("Printer: %.85s"), pendingNotice);
       uiShowToast(notice);
@@ -223,7 +224,9 @@ void paintNetwork(bool render, bool screenVisible, bool quietHours, bool keepAla
   const bool canOfferPowerOff = view.idlePowerPrompt &&
       plugSampleFresh(view.plug, now, PlugIdleFreshMs) && view.plug.on &&
       canTurnPlugOff(view.printer, printerFresh);
-  uiSyncIdlePowerPrompt(canOfferPowerOff ? view.idlePowerPrompt : 0, screenVisible && !keepAlarmClear);
+  uiSyncIdlePowerPrompt(canOfferPowerOff ? view.idlePowerPrompt : 0);
+  ToastMessage toast;
+  if (toastMessages && xQueueReceive(toastMessages, &toast, 0) == pdTRUE) uiShowToast(toast.text);
 }
 
 bool due(uint32_t now, uint32_t deadline) {
@@ -1423,7 +1426,7 @@ uint32_t lastSecond = 0;
 void updateNightSleep(DisplayActivity activity, time_t wallTime, uint32_t now, bool periodic) {
   static NightSleepPlan plan;
   static uint32_t retryAt = 0;
-  const bool canSleep = activity == DisplayActivity::ExtendedDark ||
+  const bool canSleep = uiInactiveForNightSleep(now) ||
                         (activity == DisplayActivity::Dark && resumingSleepAfterAlarm(wallTime));
   if (!nightSleepSettings.enabled || !canSleep || uiModalBusy() ||
       g_timer.cdLeftSec > 0 || g_timer.cdDone || g_timer.swRunning || (retryAt && !due(now, retryAt))) {
@@ -1437,27 +1440,27 @@ void updateNightSleep(DisplayActivity activity, time_t wallTime, uint32_t now, b
   }
   if (sleepRequested.load() && sleepGranted.load()) {
     persistUserState(true);
+    uiSetSleepBacklight(true);
     enterNightSleep(plan);
+    uiSetSleepBacklight(false);  // Deep sleep returns only if entry was rejected.
     sleepRequested.store(false);
     retryAt = millis() + 30 * Second;
   }
 }
 #endif
 
-void updateReminders(bool keepAlarmClear) {
-  if (!uiModalBusy() || uiQuietPrinterReminderShowing() || uiIdlePowerReminderShowing()) {
-    bool missed = false;
-    int day = -1;
-    const int slot = dueAlarm(missed, day);
-    if (slot >= 0) {
-      auto& alarm = g_timer.alarms[slot];
-      char label[32], timeStr[8];
-      snprintf(label, sizeof(label), tr(missed ? "Missed alarm %d" : "Alarm %d"), slot + 1);
-      snprintf(timeStr, sizeof(timeStr), "%02d:%02d", alarm.hour, alarm.minute);
-      if (uiShowReminder(6, slot, label, timeStr)) alarm.firedDay = day;
-    }
+void updateReminders() {
+  bool missed = false;
+  int day = -1;
+  const int slot = dueAlarm(missed, day);
+  if (slot >= 0) {
+    auto& alarm = g_timer.alarms[slot];
+    char label[32], timeStr[8];
+    snprintf(label, sizeof(label), tr(missed ? "Missed alarm %d" : "Alarm %d"), slot + 1);
+    snprintf(timeStr, sizeof(timeStr), "%02d:%02d", alarm.hour, alarm.minute);
+    if (uiShowReminder(6, slot, label, timeStr)) alarm.firedDay = day;
   }
-  switch (workTick1s(keepAlarmClear || (uiModalBusy() && !uiIdlePowerReminderShowing()))) {
+  switch (workTick1s(false, uiPendingDoseMask())) {
     case 1:
       uiShowReminder(1, -1, "Drink water", "1 glass - 250 ml");
       break;
@@ -1521,6 +1524,7 @@ void setup() {
   if (!brownoutRecovery && !nightWake) beepTouch();
 
   snapshotLock = xSemaphoreCreateMutex();
+  toastMessages = xQueueCreate(8, sizeof(ToastMessage));
   commands = xQueueCreate(8, sizeof(Command));
   internetRequests = xQueueCreate(1, sizeof(InternetPoll));
   internetResults = xQueueCreate(1, sizeof(InternetResult));
@@ -1532,7 +1536,7 @@ void setup() {
     internetRequests = internetResults = nullptr;
     Serial.println("Weather service unavailable");
   }
-  if (!snapshotLock || !commands ||
+  if (!snapshotLock || !commands || !toastMessages ||
       xTaskCreatePinnedToCore(networkLoop, "deskbuddy-net", 10240, nullptr, 1,
                              nullptr, 0) != pdPASS) {
     commands = nullptr;
@@ -1571,11 +1575,6 @@ void loop() {
   const bool darkPaint = activity == DisplayActivity::Dark && now - lastDarkPaint >= DarkUiInterval;
   if (darkPaint) lastDarkPaint = now;
   const time_t wallTime = time(nullptr);
-#if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
-  const bool keepAlarmClear = nightAlarmImminent(wallTime) || (!screenVisible && resumingSleepAfterAlarm(wallTime));
-#else
-  const bool keepAlarmClear = false;
-#endif
   if (wallTime != lastQuietCheck) {
     lastQuietCheck = wallTime;
     quietHours = printerQuietHours(wallTime);
@@ -1594,7 +1593,7 @@ void loop() {
   }
   if (periodic) {
     lastSecond = now;
-    updateReminders(keepAlarmClear);
+    updateReminders();
     persistUserState();
   }
   if (becameVisible || (screenVisible && periodic) || darkPaint) {
@@ -1602,7 +1601,7 @@ void loop() {
     uiUpdateTimer();
     uiUpdateWork();
   }
-  if (snapshotLock) paintNetwork(screenVisible || darkPaint, screenVisible, quietHours, keepAlarmClear);
+  if (snapshotLock) paintNetwork(screenVisible || darkPaint, quietHours);
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
   updateNightSleep(uiDisplayActivity(millis()), wallTime, now, periodic);
 #endif

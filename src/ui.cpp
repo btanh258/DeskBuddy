@@ -12,6 +12,10 @@
 #include "version.h"
 #include <time.h>
 #include <math.h>
+#include <algorithm>
+#include <list>
+#include <string>
+#include "notification_wake.h"
 
 extern "C" {
 LV_FONT_DECLARE(desk_font_vi_12)
@@ -117,7 +121,7 @@ PlugOffState plugConfirmation = PlugOffState::Blocked;
 bool printerOfflineNotified = false;
 PrintConfirm printConfirm = PrintConfirm::None;
 uint32_t printConfirmAt = 0, printConfirmSession = 0;
-uint32_t plugArmedAt = 0, toastAt = 0, tickAt = 0;
+uint32_t plugArmedAt = 0, tickAt = 0;
 bool printerRenderedFresh = false, weatherRenderedFresh = false, aqiRenderedFresh = false;
 bool plugPowerRenderedFresh = false;
 long stopwatchRenderedHundredths = -1;
@@ -136,7 +140,7 @@ constexpr char WaitingForTime[] = "Waiting for time";
 constexpr char WaitingForTime[] = "Waiting for NTP";
 #endif
 char setupPassword[11] = "";
-lv_obj_t *body = nullptr, *headerPanel = nullptr, *reminder = nullptr, *toast = nullptr;
+lv_obj_t *body = nullptr, *headerPanel = nullptr, *reminder = nullptr;
 lv_obj_t* forecastHeaderButton = nullptr;
 bool purifierPowerPending = false;
 uint8_t tuyaPending = 0;
@@ -144,12 +148,31 @@ uint8_t tuyaPending = 0;
 lv_obj_t* reminderAction = nullptr;  // the dialog's primary button
 lv_obj_t* idlePowerMessage = nullptr;
 uint32_t idlePowerPromptShown = 0;
-bool quietPrinterReminder = false;
-struct SuspendedPrinterReminder {
-  lv_obj_t* dialog = nullptr;
-  lv_obj_t* action = nullptr;
-  int kind = 0;
-} suspendedPrinterReminder;
+constexpr int InfoReminder = 11;
+struct Notice {
+  int kind, slot;
+  std::string title, message;
+  bool audible;
+  bool counting = false, finished = false;
+  uint32_t started = 0, duration = 0;
+};
+// Keep only the front notice rendered. Older ones use no LVGL objects.
+std::list<Notice> notices;
+NotificationWake notificationWake;
+bool alarmRinging = false;
+
+bool alarmKind(int kind) { return kind == 5 || kind == 6; }
+
+void wakeForNotice(bool hold) {
+  const uint32_t now = millis();
+  if (hold) notificationWake.start(now);
+  lastTouchAt = now;
+  if (backlightSleeping) {
+    backlightSleeping = false;
+    panelBacklight(backlight);
+  }
+}
+void renderNotice(bool arriving);
 bool breakCounting = false;          // a break countdown is running
 bool breakFinished = false;          // countdown reached 0; button shows "Done"
 uint32_t breakStartedAt = 0, breakDurationMs = 0;
@@ -1538,10 +1561,6 @@ void rebuildPage() {
   printConfirm = PrintConfirm::None;
   plugConfirmation = PlugOffState::Blocked;
   stopwatchRenderedHundredths = -1;
-  if (toast) {
-    lv_obj_del(toast);
-    toast = nullptr;
-  }
   lv_obj_clean(body);
   fields = Fields{};
   if (view == View::Menu) {
@@ -1642,27 +1661,44 @@ void confirmPrinterAction(PrintConfirm action) {
   caption(action == PrintConfirm::Pause ? fields.pauseButton : fields.cancelButton, "Confirm?");
 }
 
-void hideReminder() {
-#ifdef DESKBUDDY_WOKWI
-  if (reminder) Serial.printf("Dialog closed %d\n", reminderKind);
-#endif
-  if (reminder) lv_obj_del_async(reminder);
-  reminder = nullptr;
+void saveNoticeProgress() {
+  if (!notices.empty()) {
+    auto& front = notices.front();
+    front.counting = breakCounting;
+    front.finished = breakFinished;
+    front.started = breakStartedAt;
+    front.duration = breakDurationMs;
+  }
+}
+
+void clearNoticeView() {
+  if (reminder) {
+    lv_obj_add_flag(reminder, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_del_async(reminder);
+  }
+  reminder = reminderAction = idlePowerMessage = nullptr;
   reminderKind = 0;
   reminderSlot = -1;
-  reminderAction = nullptr;
-  idlePowerMessage = nullptr;
-  quietPrinterReminder = false;
-  breakCounting = false;
-  breakFinished = false;
-  soundStopReminder();
-  if (suspendedPrinterReminder.dialog) {
-    reminder = suspendedPrinterReminder.dialog;
-    reminderAction = suspendedPrinterReminder.action;
-    reminderKind = suspendedPrinterReminder.kind;
-    quietPrinterReminder = true;
-    lv_obj_clear_flag(reminder, LV_OBJ_FLAG_HIDDEN);
-    suspendedPrinterReminder = {};
+  breakCounting = breakFinished = false;
+}
+
+void hideReminder() {
+  if (notices.empty()) return;
+#ifdef DESKBUDDY_WOKWI
+  Serial.printf("Dialog closed %d\n", reminderKind);
+#endif
+  notices.pop_front();
+  clearNoticeView();
+  renderNotice(false);
+}
+
+void withdrawNotices(int kind) {
+  if (notices.empty()) return;
+  const bool front = notices.front().kind == kind;
+  notices.remove_if([kind](const Notice& n) { return n.kind == kind; });
+  if (front) {
+    clearNoticeView();
+    renderNotice(false);
   }
 }
 
@@ -1682,7 +1718,7 @@ void startBreakCountdown(int kind) {
   char buf[8];
   snprintf(buf, sizeof(buf), "%u:%02u", (unsigned)(seconds / 60), (unsigned)(seconds % 60));
   caption(reminderAction, buf);
-  soundStopReminder();
+  if (!alarmRinging) soundStopReminder();
 }
 
 // What tapping the dialog's primary button does (shared by the real tap
@@ -2133,13 +2169,22 @@ void uiTick() {
     undoSeconds = 0;
     uiUpdateTimer();
   }
-  if (toast && millis() - toastAt >= 2000) {
-    lv_obj_del(toast);
-    toast = nullptr;
-  }
   if (!backlightSleeping && active == Home &&
       (weatherRenderedFresh != weatherFresh(weatherData, now) ||
        aqiRenderedFresh != airQualityFresh(weatherData, now))) uiUpdateWeather(weatherData);
+  // A newer dialog may be covering a timed break when its countdown ends.
+  for (auto entry = notices.begin(); entry != notices.end(); ++entry) {
+    if (entry == notices.begin() || !entry->counting ||
+        millis() - entry->started < entry->duration) continue;
+    saveNoticeProgress();
+    entry->counting = false;
+    entry->finished = true;
+    notices.splice(notices.begin(), notices, entry);
+    clearNoticeView();
+    wakeForNotice(true);
+    renderNotice(true);
+    break;
+  }
   if (breakCounting && reminderAction) {
     // Start is handled during lv_timer_handler(). Sample again after that
     // handler, so the first subtraction cannot precede breakStartedAt.
@@ -2151,7 +2196,8 @@ void uiTick() {
 #ifdef DESKBUDDY_WOKWI
       Serial.printf("Break finished %d\n", reminderKind);
 #endif
-      alarmLoopStart();  // break over: sound until the user taps Done
+      wakeForNotice(true);
+      if (!alarmRinging) alarmLoopStart();
     } else {
       const uint32_t leftSec = (breakDurationMs - elapsed + 999) / 1000;
       if (leftSec != breakLastShown) {
@@ -2167,7 +2213,7 @@ void uiTick() {
     }
   }
   const uint32_t timeout = static_cast<uint32_t>(uiAwakeSeconds()) * 1000;
-  if (timeout && !backlightSleeping && !touchDown && millis() - lastTouchAt >= timeout) {
+  if (timeout && !backlightSleeping && !touchDown && notificationWake.canDim(millis(), lastTouchAt, timeout)) {
     backlightSleeping = true;
     backlightOffAt = millis();
     clearPrinterConfirmation();
@@ -2180,6 +2226,15 @@ DisplayActivity uiDisplayActivity(uint32_t now) {
   if (!backlightSleeping) return DisplayActivity::Visible;
   constexpr uint32_t pauseAfter = 30 * 60 * 1000;
   return now - backlightOffAt >= pauseAfter ? DisplayActivity::ExtendedDark : DisplayActivity::Dark;
+}
+
+bool uiInactiveForNightSleep(uint32_t now) {
+  constexpr uint32_t inactivityMs = 30 * 60 * 1000;
+  return !touchDown && now - lastTouchAt >= inactivityMs;
+}
+
+void uiSetSleepBacklight(bool entering) {
+  panelBacklight(entering || backlightSleeping ? 0 : backlight);
 }
 
 void uiBacklight(int percent) {
@@ -2200,67 +2255,95 @@ void uiLoadAwakeSeconds(int seconds) {
 }
 
 void uiShowToast(const char* msg) {
-  if (!body || reminder) return;
-  if (toast) lv_obj_del(toast);
-  toast = dialogFrame(lv_layer_top(), 16, 84, 288, 72, raised);
-  auto* message = wrappedLabel(toast, msg, 0, 0, 260);
-  lv_obj_set_style_text_align(message, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_center(message);
-  toastAt = millis();
+  uiShowReminder(InfoReminder, -1, "", msg, false);
 }
 
-bool uiReminderShowing() { return reminder != nullptr; }
 bool uiModalBusy() { return reminder || timeEditor; }
-bool uiQuietPrinterReminderShowing() { return reminder && quietPrinterReminder; }
-bool uiIdlePowerReminderShowing() { return reminder && reminderKind == IdlePowerReminder; }
 
-void uiSyncIdlePowerPrompt(uint32_t prompt, bool screenVisible) {
-  if (uiIdlePowerReminderShowing() && idlePowerPromptShown != prompt) {
-    hideReminder();
-    idlePowerPromptShown = 0;
+uint8_t uiPendingDoseMask() {
+  uint8_t mask = 0;
+  for (const auto& n : notices) {
+    if ((n.kind == 4 || n.kind == MissedMedicineReminder) && n.slot >= 0 && n.slot < WORK_MED_MAX)
+      mask |= 1U << n.slot;
   }
-  if (prompt && screenVisible && prompt != idlePowerPromptShown &&
-      uiShowReminder(IdlePowerReminder, -1, "Printer idle",
-                     "Idle for 30 min. Turn off printer power?", false))
-    idlePowerPromptShown = prompt;
+  return mask;
+}
+
+void uiSyncIdlePowerPrompt(uint32_t prompt) {
+  if (prompt == idlePowerPromptShown) return;
+  withdrawNotices(IdlePowerReminder);
+  idlePowerPromptShown = prompt;
+  if (prompt)
+    uiShowReminder(IdlePowerReminder, -1, "Printer idle",
+                   "Idle for 30 min. Turn off printer power?", false);
 }
 
 void uiMutePrinterReminder() {
-  if (reminder && (reminderKind == PrinterErrorReminder || reminderKind == PrintCompleteReminder))
-    quietPrinterReminder = true;
+  for (auto& n : notices)
+    if (n.kind == PrinterErrorReminder || n.kind == PrintCompleteReminder) n.audible = false;
 }
 
 bool uiShowReminder(int kind, int slot, const char* title, const char* message, bool audible) {
-  if (!body || timeEditor) return false;
-  if (uiIdlePowerReminderShowing() && kind != IdlePowerReminder) {
-    hideReminder();
-    idlePowerPromptShown = 0;
+  if (!body) return false;
+  saveNoticeProgress();
+  auto same = std::find_if(notices.begin(), notices.end(), [&](const Notice& n) {
+    return n.kind == kind && n.slot == slot &&
+           (kind != InfoReminder || n.message == message);
+  });
+  if (same != notices.end()) {
+    same->title = title;
+    same->message = message;
+    same->audible = audible;
+    notices.splice(notices.begin(), notices, same);
+  } else {
+    notices.push_front({kind, slot, title, message, audible});
   }
-  if (reminder) {
-    if (!uiQuietPrinterReminderShowing() || (kind != 5 && kind != 6)) return false;
-    suspendedPrinterReminder = {reminder, reminderAction, reminderKind};
-    lv_obj_add_flag(reminder, LV_OBJ_FLAG_HIDDEN);
-  }
-  if (kind == 5 || kind == 6) {
-    lastTouchAt = millis();
-    if (backlightSleeping) {
-      backlightSleeping = false;
-      panelBacklight(backlight);
-    }
-  }
-  reminderKind = kind;
-  reminderSlot = slot;
-  quietPrinterReminder = !audible && (kind == PrinterErrorReminder || kind == PrintCompleteReminder);
-  if (toast) {
-    lv_obj_del(toast);
-    toast = nullptr;
-  }
-  if (audible) {
-    if (kind == 4 || kind == MissedMedicineReminder) medicineReminderStart(kind == MissedMedicineReminder);
+  clearNoticeView();
+  wakeForNotice(!alarmKind(kind));
+  renderNotice(true);
+  return true;
+}
+
+namespace {
+void renderNotice(bool arriving) {
+  const bool pendingAlarm = std::any_of(notices.begin(), notices.end(), [](const Notice& n) {
+    return alarmKind(n.kind) && n.audible;
+  });
+  if (!alarmRinging || !pendingAlarm) soundStopReminder();
+  if (pendingAlarm && !alarmRinging) alarmLoopStart();
+  alarmRinging = pendingAlarm;
+  if (notices.empty()) return;
+  const auto& n = notices.front();
+  const int kind = reminderKind = n.kind;
+  reminderSlot = n.slot;
+  const char* title = n.title.c_str();
+  const char* message = n.message.c_str();
+  breakCounting = n.counting;
+  breakFinished = n.finished;
+  breakStartedAt = n.started;
+  breakDurationMs = n.duration;
+  breakLastShown = UINT32_MAX;
+  if (n.audible && !alarmRinging && !breakCounting) {
+    if (breakFinished) alarmLoopStart();
+    else if (kind == 4) medicineReminderStart(false);
+    else if (kind == MissedMedicineReminder && arriving) medicineReminderStart(true);
     else if (kind >= 1 && kind <= 3) workReminderLoopStart();
-    else if (kind == PrintCompleteReminder) beepPrintComplete();
+    else if (kind == PrintCompleteReminder && arriving) beepPrintComplete();
     else if (kind == PrinterErrorReminder) printerErrorLoopStart();
-    else alarmLoopStart();
+  }
+  if (kind == InfoReminder) {
+    // Leave the control below usable for messages asking for a second tap.
+    auto* parent = notices.size() > 1 ? modalBackdrop() : lv_layer_top();
+    lv_point_t textSize;
+    lv_txt_get_size(&textSize, tr(message), uiFont(&lv_font_montserrat_14), 0, 0, 216, LV_TEXT_FLAG_NONE);
+    const int bannerHeight = std::max(52, static_cast<int>(textSize.y) + 16);
+    auto* banner = dialogFrame(parent, margin, 4, contentWidth, bannerHeight, raised);
+    lv_obj_add_flag(banner, LV_OBJ_FLAG_CLICKABLE);
+    reminder = parent == lv_layer_top() ? banner : parent;
+    auto* field = paragraph(banner, 8, 6, 216, bannerHeight - 12);
+    putParagraph(field, message);
+    reminderAction = button(banner, "OK", 232, 4, 64, 44, ReminderDone, 0, green);
+    return;
   }
   reminder = modalBackdrop();
   auto icon = bellIcon;
@@ -2300,21 +2383,21 @@ bool uiShowReminder(int kind, int slot, const char* title, const char* message, 
     // Water / move / eye / medicine: primary action + Snooze 10m.
     // Move and eye start a timed break: "Start" begins a countdown
     // (5 min / 20 s) shown on this button, then it becomes "Done".
-    const char* action = kind == 1 ? "Log water" : kind == 4 ? "Taken" : "Start";
+    const char* action = kind == 1 ? "Log water" : kind == 4 ? "Taken" : breakFinished ? "Done" : "Start";
     reminderAction = button(dialog, action, 12, 132, 136, rowHeight, ReminderDone, 0, kind == 1 ? blue : green);
     button(dialog, "Snooze 10m", 156, 132, 136, rowHeight, ReminderSnooze);
   }
 #ifdef DESKBUDDY_WOKWI
   Serial.printf("Dialog shown %d: %s\n", kind, title);
 #endif
-  return true;
 }
+}  // namespace
 
 void uiUpdateClock() {
   const time_t now = time(nullptr);
   const bool afterDark = useNightTheme(now);
   // Wait for the release or dismissal so a palette change cannot interrupt an action.
-  if (body && afterDark != night && !touchDown && !uiModalBusy() && !toast &&
+  if (body && afterDark != night && !touchDown && !uiModalBusy() &&
       printConfirm == PrintConfirm::None && plugConfirmation == PlugOffState::Blocked) {
     night = afterDark;
     color(lv_scr_act(), canvas);
@@ -2697,11 +2780,7 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug) {
   printerData = printer;
   plugData = plug;
   if (printerSampleFresh(printer, millis()) && (printer.jobActive || *printer.phase)) {
-    if (suspendedPrinterReminder.dialog && suspendedPrinterReminder.kind == PrintCompleteReminder) {
-      lv_obj_del_async(suspendedPrinterReminder.dialog);
-      suspendedPrinterReminder = {};
-    }
-    if (reminder && reminderKind == PrintCompleteReminder) hideReminder();
+    withdrawNotices(PrintCompleteReminder);
   }
   if (active == Lights && fields.power) uiUpdateLights(bulbData, switchData, plug);
   if (active != Printer || (!fields.printerState && !fields.cancelButton)) return;

@@ -23,6 +23,5 @@ bool inAlarmWakeWindow(time_t now, const NightSleepPlan& previous);
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
 bool restoreNightSleep();
 bool resumingSleepAfterAlarm(time_t now);
-bool nightAlarmImminent(time_t now);
 void enterNightSleep(const NightSleepPlan& plan);
 #endif

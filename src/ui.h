@@ -17,6 +17,8 @@ bool uiTrackSwipe(lv_indev_t* input, lv_indev_data_t& sample);
 void uiTick();                  // lv_timer_handler + touch, call in loop()
 enum class DisplayActivity { Visible, Dark, ExtendedDark };
 DisplayActivity uiDisplayActivity(uint32_t now);
+bool uiInactiveForNightSleep(uint32_t now);
+void uiSetSleepBacklight(bool entering);
 void uiUpdateClock();           // every second
 void uiUpdateWeather(const WeatherData &w);
 void uiUpdatePurifier(const PurifierData& data);
@@ -31,18 +33,15 @@ constexpr int PrintCompleteReminder = 8;
 constexpr int MissedMedicineReminder = 9;
 constexpr int IdlePowerReminder = 10;
 bool uiShowReminder(int kind, int slot, const char* title, const char* msg, bool audible = true);
-// kind: 1 water, 2 move, 4 medication (3 eye is a toast and chime, no overlay)
-bool uiReminderShowing();        // true while a reminder overlay is up
 bool uiModalBusy();              // reminder or time editor is up
-bool uiQuietPrinterReminderShowing();
+uint8_t uiPendingDoseMask();
 void uiMutePrinterReminder();
-bool uiIdlePowerReminderShowing();
-void uiSyncIdlePowerPrompt(uint32_t prompt, bool screenVisible);
+void uiSyncIdlePowerPrompt(uint32_t prompt);
 void uiSetWifi(const char* ssid, const char* ip, const char* setupPassword);
 void uiSetUpdateAvailable(bool available);
 void uiSetWifiStatus(const char* message);
 void uiSetUpdateStatus(const char* message);
-void uiShowToast(const char* msg);  // brief overlay, e.g. "Print paused"
+void uiShowToast(const char* msg);  // Dismissible status message
 void uiBacklight(int pct);      // 10..100
 int uiAwakeSeconds();          // zero keeps the backlight on
 void uiLoadAwakeSeconds(int seconds);

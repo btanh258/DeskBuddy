@@ -1,3 +1,4 @@
+#include "notification_wake.h"
 #include "data.h"
 #include "device_config.h"
 #include "firmware_format.h"
@@ -32,6 +33,17 @@ bool testLocalTime(const time_t* value, tm* out) {
 }
 
 int main() {
+  NotificationWake wake;
+  constexpr uint32_t noticeAt = UINT32_MAX - 100;
+  assert(wake.canDim(noticeAt + 10000, noticeAt, 10000));  // Ordinary alarm.
+  wake.start(noticeAt);
+  assert(!wake.canDim(noticeAt + 39999, noticeAt, 10000));
+  wake.start(noticeAt + 39000);  // A new notice extends the entire window.
+  assert(!wake.canDim(noticeAt + 78999, noticeAt, 10000));
+  assert(!wake.canDim(noticeAt + 79000, noticeAt + 78000, 10000));
+  assert(wake.canDim(noticeAt + 88000, noticeAt + 78000, 10000));
+  assert(!wake.canDim(noticeAt + 88000, noticeAt, 0));  // Awake Always.
+
 #ifdef _WIN32
   _putenv_s("TZ", "UTC0");
   _tzset();
@@ -301,6 +313,13 @@ int main() {
   assert(!clockReady() && workTick1s(false) == 0);
   now = Day + 8 * 3600 + 45 * 60;
   assert(clockReady() && workTick1s(false) == 4 && g_work.medEventMissed);
+  auto& secondDose = g_work.meds[1];
+  secondDose.hour = 8;
+  secondDose.minute = 40;
+  secondDose.enabled = true;
+  assert(workTick1s(false, 1) == 4 && g_work.medEventSlot == 1);
+  assert(workTick1s(false, 3) == 0);
+  secondDose.enabled = false;
   workMedDismiss(0);
   assert(!dose.taken && workTick1s(false) == 0);
 
