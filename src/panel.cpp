@@ -33,6 +33,9 @@ int backlightPin;
 // alongside deep-sleep state, leaving the regular DRAM free for TLS.
 #if defined(CONFIG_IDF_TARGET_ESP32) && !defined(DESKBUDDY_WOKWI)
 RTC_NOINIT_ATTR lv_color_t pixels[width * 10];
+#elif defined(DESKBUDDY_WOKWI)
+// Leave room in simulator DRAM for the decoded weather icon.
+lv_color_t pixels[width * 8];
 #else
 lv_color_t pixels[width * 12];
 #endif
