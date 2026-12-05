@@ -12,8 +12,8 @@ enum Ink {
 struct Tone { uint32_t day, night; };
 constexpr Tone tones[] = {
   {0xF2E8D4, 0x17141E}, // canvas
-  {0xD7B68E, 0x2B2532}, // surface
-  {0xC8A780, 0x4D4050}, // raised, pressed
+  {0xDFC6A3, 0x2B2532}, // surface
+  {0xD0B99A, 0x4D4050}, // raised, pressed
   {0x302820, 0xEFE4DD}, // text
   {0x4B3D32, 0xC7B5B9}, // secondary text
   {0x29694F, 0xF3BB83}, // interface accent
