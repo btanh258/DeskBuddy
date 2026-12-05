@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "horizon.h"
 #include "lunar_calendar.h"
 #include "ui_icons.h"
 #include "ui_language.h"
@@ -19,6 +20,7 @@
 #include "notification_wake.h"
 
 extern "C" {
+LV_FONT_DECLARE(desk_clock_68)
 LV_FONT_DECLARE(desk_font_vi_12)
 LV_FONT_DECLARE(desk_font_vi_14)
 LV_FONT_DECLARE(desk_font_vi_16)
@@ -41,7 +43,7 @@ constexpr int layerTextWidth = 113;
 constexpr int timeLeftTextWidth = 114;
 
 enum Page { Home, Lights, Printer, Work, Timer, Settings, PageCount };
-enum class View { Main, Menu, Weather, Purifier, Hourly, Daily, Bulb, BulbPresets, BulbTimer, Terrarium, FishTank, Plug, PrintDetails, PrintJob, PrintStatus,
+enum class View { Main, Menu, WeatherSummary, Weather, Purifier, Hourly, Daily, Bulb, BulbPresets, BulbTimer, Terrarium, FishTank, Plug, PrintDetails, PrintJob, PrintStatus,
                   WorkReminders, Medicine, Stopwatch, Alarms, Presets, Display, Wifi, Update, System, Language, ForecastModelSettings };
 constexpr bool isTimerTab(View tab) {
   return tab == View::Main || tab == View::Stopwatch || tab == View::Alarms;
@@ -62,7 +64,7 @@ enum Control {
   Backlight, FlipDisplay, SoundToggle, WorkToggle, WorkPause, WaterPlus,
   MedCount, MedTime, MedToggle, ReminderDone, ReminderSnooze,
   TimeEditHour, TimeEditMinute, TimeEditDone, TimeEditCancel, AwakeMode, CycleTheme, SetLanguage,
-  SleepToggle, SleepTime, SleepOptions, SleepAction, SleepDismiss, SetForecastModel, OpenView, OpenPage
+  SleepToggle, SleepTime, SleepOptions, SleepAction, SleepDismiss, SetForecastModel, ToggleCalendar, OpenView, OpenPage
 };
 static_assert(OpenPage < 64 && PageCount <= 8);
 enum class PrintConfirm { None, Pause, Cancel };
@@ -85,7 +87,7 @@ constexpr const char* weekdays[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "S
 
 struct Fields {
   lv_obj_t *clock, *date, *temp, *weather, *weatherArt, *location, *air, *airPill, *forecastTitle;
-  lv_obj_t* lunar;
+  lv_obj_t *lunar, *signal[3], *rainChance, *nextHour[4], *nextTemp[4];
   lv_obj_t *weatherValue[4];
   struct ForecastColumn { lv_obj_t *heading, *top, *bottom; };
   ForecastColumn overviewHourly[overviewColumns];
@@ -110,6 +112,7 @@ View timerTab = View::Main;
 View menuReturn = View::Main;
 View bulbTimerReturn = View::Bulb;
 int pendingPage = -1;
+bool showLunar = false;
 bool rain = false, rebuild = false;
 bool githubUpdateAvailable = false;
 int reminderKind = 0, reminderSlot = -1;
@@ -931,7 +934,7 @@ void header(const char* title, bool back = false) {
   static bool lastForecastMode = false, lastNight = false;
   const bool weatherDetail = view == View::Hourly || view == View::Daily;
   const View target = !back ? View::Menu : view == View::Menu ? menuReturn :
-                      weatherDetail ? View::Weather :
+                      weatherDetail ? View::Weather : view == View::Weather ? View::WeatherSummary :
                       view == View::Language ? View::System :
                       view == View::BulbTimer ? bulbTimerReturn : View::Main;
   const View icon = view == View::Daily ? View::Hourly : view;
@@ -1010,10 +1013,13 @@ void buildWeatherOverview() {
   constexpr int metricsY = contentTop + currentHeight + 6;
   constexpr int forecastY = metricsY + metricsHeight + 6;
   auto* current = box(body, margin, contentTop, contentWidth, currentHeight, surface, cardRadius);
-  fields.weatherArt = box(current, 7, 8, 44, 35, surface);
+  fields.weatherArt = box(current, 7, 0, 44, 35, surface);
   lv_obj_set_style_bg_opa(fields.weatherArt, LV_OPA_TRANSP, 0);
   lv_obj_add_event_cb(fields.weatherArt, drawWeatherGlyph, LV_EVENT_DRAW_MAIN, &homeGlyph);
-  fields.temp = label(current, "--", 54, 8, 94, &lv_font_montserrat_28);
+  fields.temp = label(current, "--", 54, 0, 94, &lv_font_montserrat_20);
+  fields.airPill = box(current, 4, 29, 142, 21, raised, 4);
+  fields.air = label(fields.airPill, "AQI --", 0, 0, 138, &lv_font_montserrat_12, text, LV_TEXT_ALIGN_CENTER);
+  lv_obj_center(fields.air);
   box(current, 150, 8, 1, currentHeight - 16, raised);
   fields.weather = label(current, "Weather offline", 160, 5, 136, &lv_font_montserrat_14);
   fields.location = label(current, "Location --", 160, 26, 136, &lv_font_montserrat_12, muted);
@@ -1067,6 +1073,77 @@ void buildPurifier() {
   }
 }
 
+bool isHorizonPage() {
+  return active == Home && (view == View::Main || view == View::WeatherSummary);
+}
+
+void buildHorizon() {
+  const auto& p = night ? horizon::dusk : horizon::day;
+  // The body starts at y=0 on these two full-screen views.
+  auto* page = box(body, 0, bodyTop, width, height, canvas);
+  color(page, lv_color_hex(p.sky));
+  auto title = [&](lv_obj_t* parent, const char* value, int x, int y, int w,
+                   const lv_font_t* font, uint32_t rgb) {
+    auto* field = label(parent, value, x, y, w, font);
+    textColor(field, lv_color_hex(rgb));
+    return field;
+  };
+  auto target = [&](lv_obj_t* parent, int x, int y, int w, int h, View next) {
+    auto* hit = box(parent, x, y, w, h, canvas);
+    lv_obj_set_style_bg_opa(hit, LV_OPA_TRANSP, 0);
+    lv_obj_add_flag(hit, LV_OBJ_FLAG_CLICKABLE);
+    bind(hit, LV_EVENT_CLICKED, OpenView, static_cast<int>(next));
+    return hit;
+  };
+  const bool home = view == View::Main;
+  auto* footer = target(page, 0, 176, width, 64, home ? View::WeatherSummary : View::Main);
+  color(footer, lv_color_hex(p.strip));
+  color(footer, lv_color_hex(p.action), LV_STATE_PRESSED);
+  auto* arrow = box(footer, home ? 271 : 17, 17, 30, 30, surface, LV_RADIUS_CIRCLE);
+  color(arrow, lv_color_hex(p.action));
+  auto* mark = title(arrow, home ? LV_SYMBOL_RIGHT : LV_SYMBOL_LEFT, 0, 0, 16,
+                     &lv_font_montserrat_14, p.ink);
+  lv_obj_set_style_text_font(mark, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_align(mark, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_center(mark);
+  if (home) {
+    auto* scene = box(page, 0, 0, width, 176, canvas);
+    color(scene, lv_color_hex(p.sky));
+    lv_obj_add_event_cb(scene, horizon::drawScene, LV_EVENT_DRAW_MAIN, &night);
+    title(scene, "DeskBuddy", 16, 8, 130, &lv_font_montserrat_14, p.ink);
+    auto* menu = target(scene, 266, 0, 54, 44, View::Menu);
+    for (int i = 0; i < 3; ++i) {
+      const int h = 4 + 3*i;
+      fields.signal[i] = box(menu, 22 + 5*i, 24-h, 3, h, surface);
+    }
+    fields.date = title(scene, "", 16, 41, 245, &lv_font_montserrat_14, p.secondary);
+    fields.lunar = title(scene, "", 16, 41, 245, &lv_font_montserrat_14, p.secondary);
+    auto* calendar = box(scene, 8, 32, 244, 44, canvas);
+    lv_obj_set_style_bg_opa(calendar, LV_OPA_TRANSP, 0);
+    lv_obj_add_flag(calendar, LV_OBJ_FLAG_CLICKABLE);
+    bind(calendar, LV_EVENT_CLICKED, ToggleCalendar, 0);
+    fields.clock = title(scene, "--:--", 12, 75, 218, &desk_clock_68, p.ink);
+    fields.temp = title(footer, "--", 14, 16, 73, &lv_font_montserrat_28, p.ink);
+    fields.weather = title(footer, "", 87, 8, 177, &lv_font_montserrat_16, p.ink);
+    fields.location = title(footer, "", 87, 34, 177, &desk_font_vi_14, p.secondary);
+  } else {
+    title(page, "Weather", 16, 5, 200, &lv_font_montserrat_20, p.ink);
+    fields.location = title(page, "", 16, 32, 285, &desk_font_vi_14, p.secondary);
+    fields.temp = title(page, "--", 13, 58, 108, &lv_font_montserrat_48, p.ink);
+    fields.weather = title(page, "", 122, 63, 188, &lv_font_montserrat_16, p.ink);
+    fields.rainChance = title(page, "", 122, 89, 188, &lv_font_montserrat_14, p.secondary);
+    auto* line = box(page, 16, 122, 288, 1, surface);
+    color(line, lv_color_hex(p.line));
+    for (int i = 0; i < 4; ++i) {
+      fields.nextHour[i] = title(page, "--", 16 + 75*i, 128, 65, &lv_font_montserrat_14, p.secondary);
+      fields.nextTemp[i] = title(page, "--", 16 + 75*i, 148, 65, &lv_font_montserrat_20, p.ink);
+    }
+    auto* more = target(page, 232, 0, 88, 44, View::Weather);
+    title(more, "Details", 8, 9, 74, &lv_font_montserrat_14, p.secondary);
+    title(footer, "Clock face", 58, 19, 220, &lv_font_montserrat_16, p.ink);
+  }
+}
+
 void buildHome() {
   if (view == View::Weather) {
     buildWeatherOverview();
@@ -1107,30 +1184,7 @@ void buildHome() {
     return;
   }
 
-  header("Home");
-  constexpr int cardWidth = (contentWidth - margin) / 2;
-  constexpr int rightX = margin + cardWidth + margin;
-  constexpr int cardHeight = height - contentTop - margin;
-  constexpr int innerWidth = cardWidth - 2 * margin;
-  auto* timeCard = box(body, margin, contentTop, cardWidth, cardHeight, surface, cardRadius);
-  auto* climate = box(body, rightX, contentTop, cardWidth, cardHeight, surface, cardRadius);
-  lv_obj_add_flag(climate, LV_OBJ_FLAG_CLICKABLE);
-  buttonColors(climate, surface);
-  bind(climate, LV_EVENT_CLICKED, OpenView, static_cast<int>(View::Weather));
-
-  fields.clock = label(timeCard, "--:--", 2, 58, cardWidth - 4, &lv_font_montserrat_48, text, LV_TEXT_ALIGN_CENTER);
-  fields.date = label(timeCard, "Syncing time", 4, 114, cardWidth - 8, &lv_font_montserrat_16, muted, LV_TEXT_ALIGN_CENTER);
-  fields.lunar = label(timeCard, "", 4, 139, cardWidth - 8, &lv_font_montserrat_14, muted, LV_TEXT_ALIGN_CENTER);
-  constexpr int glyphWidth = 56, glyphHeight = 44;
-  fields.weatherArt = box(climate, (cardWidth - glyphWidth) / 2, 13, glyphWidth, glyphHeight, surface);
-  lv_obj_set_style_bg_opa(fields.weatherArt, LV_OPA_TRANSP, 0);
-  lv_obj_add_event_cb(fields.weatherArt, drawWeatherGlyph, LV_EVENT_DRAW_MAIN, &homeGlyph);
-  fields.temp = label(climate, "--", margin, 58, innerWidth, &lv_font_montserrat_48, text, LV_TEXT_ALIGN_CENTER);
-  fields.weather = label(climate, "Weather offline", 4, 114, cardWidth - 8, &lv_font_montserrat_16, muted,
-                         LV_TEXT_ALIGN_CENTER);
-  fields.airPill = box(climate, margin, 137, innerWidth, 27, raised, 6);
-  fields.air = label(fields.airPill, "AQI --", 0, 0, innerWidth - 4, &lv_font_montserrat_14, text, LV_TEXT_ALIGN_CENTER);
-  lv_obj_center(fields.air);
+  buildHorizon();
 }
 
 lv_obj_t* timeButton(lv_obj_t* parent, int x, int y, int w, int h, Control action, int slot,
@@ -1604,6 +1658,10 @@ void rebuildPage() {
   stopwatchRenderedHundredths = -1;
   lv_obj_clean(body);
   fields = Fields{};
+  const bool fullScreen = isHorizonPage();
+  hidden(headerPanel, fullScreen);
+  lv_obj_set_y(body, fullScreen ? 0 : bodyTop);
+  lv_obj_set_height(body, fullScreen ? height : height - bodyTop);
   if (view == View::Menu) {
     buildMenu();
     return;
@@ -1910,6 +1968,7 @@ void interact(lv_event_t* event) {
   }
   switch (control) {
 
+    case ToggleCalendar: showLunar = !showLunar; uiUpdateClock(); break;
     case OpenView: {
       const auto target = static_cast<View>(argument);
       if (view != target) {
@@ -2550,25 +2609,29 @@ void uiUpdateClock() {
     for (auto* glyph : fields.dayGlyph) if (glyph) lv_obj_invalidate(glyph);
   }
   if (!fields.clock) return;
-  char date[32];
+  const auto& palette = night ? horizon::dusk : horizon::day;
+  const bool online = strcmp(ip, "--") != 0 && !*setupPassword;
+  for (auto* bar : fields.signal) color(bar, lv_color_hex(online ? palette.secondary : palette.far));
+  char date[64];
   strlcpy(date, tr(WaitingForTime), sizeof(date));
   if (valid) {
     char clock[8];
     strftime(clock, sizeof(clock), "%H:%M", &local);
     put(fields.clock, clock);
-    snprintf(date, sizeof(date), "%s %02d/%02d", tr(weekdays[local.tm_wday]), local.tm_mday, local.tm_mon + 1);
+    if (vietnamese()) {
+      constexpr const char* days[] = {"Chủ Nhật","Thứ Hai","Thứ Ba","Thứ Tư","Thứ Năm","Thứ Sáu","Thứ Bảy"};
+      snprintf(date, sizeof(date), "%s, %d tháng %d", days[local.tm_wday], local.tm_mday, local.tm_mon+1);
+    } else strftime(date, sizeof(date), "%A, %B %d", &local);
   } else put(fields.clock, "--:--");
   if (*setupPassword) snprintf(date, sizeof(date), tr("AP: %s"), setupPassword);
-  const auto* font = uiFont(valid && !*setupPassword ? &lv_font_montserrat_16 : &lv_font_montserrat_14);
-  if (lv_obj_get_style_text_font(fields.date, 0) != font) {
-    lv_obj_set_style_text_font(fields.date, font, 0);
-    lv_obj_set_height(fields.date, font->line_height);
-  }
   putRaw(fields.date, date);
   const auto lunar = valid ? vietnameseLunarDate(local) : LunarDate{};
   if (lunar.day)
     format(fields.lunar, lunar.leap ? "Lunar %02u/%02u leap" : "Lunar %02u/%02u", lunar.day, lunar.month);
   else put(fields.lunar, "");
+  const bool lunarVisible = showLunar && lunar.day && !*setupPassword;
+  hidden(fields.lunar, !lunarVisible);
+  hidden(fields.date, lunarVisible);
 }
 
 namespace {
@@ -2717,9 +2780,22 @@ void uiUpdateWeather(const WeatherData& current) {
   aqiRenderedFresh = airQualityFresh(current, millis());
 
   uiUpdateClock();
-  if (weatherRenderedFresh && isfinite(current.temp)) format(fields.temp, "%.0f%s", current.temp, Celsius);
+  if (weatherRenderedFresh && isfinite(current.temp)) format(fields.temp, "%.0f%s", current.temp, isHorizonPage() ? "°" : Celsius);
   else put(fields.temp, "--");
-  if (view == View::Main) fitLargeNumber(fields.temp);
+  if (isHorizonPage())
+    putRaw(fields.location, current.location[0] ? current.location : tr("Location --"));
+  if (view == View::WeatherSummary) {
+    if (weatherRenderedFresh && isfinite(current.precipProb))
+      format(fields.rainChance, "%s %.0f%%", tr("Rain chance"), current.precipProb);
+    else format(fields.rainChance, "%s --", tr("Rain chance"));
+    for (int i = 0; i < 4; ++i) {
+      const auto& sample = current.nextHours[i];
+      if (weatherRenderedFresh && sample.hour >= 0) format(fields.nextHour[i], "%02dh", sample.hour);
+      else put(fields.nextHour[i], "--");
+      if (weatherRenderedFresh && isfinite(sample.temp)) format(fields.nextTemp[i], "%.0f°", sample.temp);
+      else put(fields.nextTemp[i], "--");
+    }
+  }
 
   const char* condition = weatherRenderedFresh ? current.cond : current.ok ? "Weather stale" : "Weather offline";
   put(fields.weather, condition);

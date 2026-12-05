@@ -60,6 +60,7 @@ constexpr Translation translations[] = {
     {"Checking GitHub releases...", "Đang kiểm tra GitHub…"},
     {"Checking bulb...", "Đang kiểm tra đèn…"},
     {"Clear sky", "Trời quang"},
+    {"Clock face", "Mặt đồng hồ"},
     {"Command queue busy", "Hàng đợi lệnh đang bận"},
     {"Complete", "Hoàn tất"},
     {"Confirm?", "Xác nhận?"},

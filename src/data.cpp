@@ -138,6 +138,15 @@ void fillHourly(JsonObjectConst hourly, const char* currentTime, WeatherData& re
     ++start;
   }
 
+  size_t nextHour = start;
+  for (auto& sample : result.nextHours) {
+    const size_t index = ++nextHour;
+    if (index >= times.size()) break;
+    sample.hour = hourAt(times[index].as<const char*>());
+    const auto temp = hourly["temperature_2m"][index];
+    if (sample.hour >= 0 && isNumber(temp)) sample.temp = temp.as<float>();
+  }
+
   constexpr size_t hoursPerBin = 3;
   constexpr size_t sampleCount = sizeof(result.hourlyHour) / sizeof(result.hourlyHour[0]);
   for (size_t i = 0; i < sampleCount; ++i) {
