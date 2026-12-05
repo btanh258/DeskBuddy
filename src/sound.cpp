@@ -279,6 +279,8 @@ bool soundBegin() {
 unsigned soundVolume() { return volumeStep.load() * 25; }
 bool soundEnabled() { return volumeStep.load() != 0; }
 
+bool soundReminderRepeating() { return repeating != nullptr; }
+
 void soundStopReminder() {
   pending = nullptr;
   repeating = nullptr;

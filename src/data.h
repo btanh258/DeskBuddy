@@ -232,6 +232,7 @@ void soundCycleVolume();
 void soundTick();  // dispatch pending cues and re-arm repeating alerts
 void beepTouch();
 void alarmLoopStart();  // repeat the alarm pattern until the reminder is dismissed
+bool soundReminderRepeating();
 void soundStopReminder();  // dismiss the current dialog's sound, including one-shot cues
 void soundMutePrinter();
 void printerErrorLoopStart();

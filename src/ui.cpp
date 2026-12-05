@@ -156,17 +156,22 @@ struct Notice {
   int kind, slot, day;
   std::string title, message;
   bool audible;
+  uint32_t ringStartedAt = 0;
   bool counting = false, finished = false;
   uint32_t started = 0, duration = 0;
 };
 // Keep only the front notice rendered. Older ones use no LVGL objects.
 std::list<Notice> notices;
 NotificationWake notificationWake;
+constexpr uint32_t MaxRingMs = 2 * 60 * 1000;
 constexpr uint32_t ReminderWakeMs = 30000;
 constexpr uint32_t ToastVisibleMs = 2000;
 bool alarmRinging = false;
 
 bool alarmKind(int kind) { return kind == 5 || kind == 6; }
+bool repeatingKind(int kind) {
+  return (kind >= 1 && kind <= 4) || alarmKind(kind) || kind == PrinterErrorReminder;
+}
 bool medicineKind(int kind) { return kind == 4 || kind == MissedMedicineReminder; }
 
 void wakeForNotice(uint32_t holdMs, uint32_t now = millis()) {
@@ -177,6 +182,7 @@ void wakeForNotice(uint32_t holdMs, uint32_t now = millis()) {
     panelBacklight(displayBrightness);
   }
 }
+void syncNoticeSound(bool arriving);
 void renderNotice(bool arriving);
 void clearToast();
 bool breakCounting = false;          // a break countdown is running
@@ -1772,6 +1778,7 @@ void startBreakCountdown(int kind) {
   char buf[8];
   snprintf(buf, sizeof(buf), "%u:%02u", (unsigned)(seconds / 60), (unsigned)(seconds % 60));
   caption(reminderAction, buf);
+  saveNoticeProgress();
   if (!alarmRinging) soundStopReminder();
 }
 
@@ -2303,9 +2310,11 @@ void uiTick() {
     saveNoticeProgress();
     entry->counting = false;
     entry->finished = true;
+    entry->audible = true;
+    entry->ringStartedAt = millis();
     notices.splice(notices.begin(), notices, entry);
     clearNoticeView();
-    wakeForNotice(ReminderWakeMs);
+    wakeForNotice(soundEnabled() ? 0 : ReminderWakeMs);
     renderNotice(true);
     break;
   }
@@ -2320,8 +2329,11 @@ void uiTick() {
 #ifdef DESKBUDDY_WOKWI
       Serial.printf("Break finished %d\n", reminderKind);
 #endif
-      wakeForNotice(ReminderWakeMs);
-      if (!alarmRinging) alarmLoopStart();
+      saveNoticeProgress();
+      notices.front().audible = true;
+      notices.front().ringStartedAt = millis();
+      wakeForNotice(soundEnabled() ? 0 : ReminderWakeMs);
+      syncNoticeSound(false);
     } else {
       const uint32_t leftSec = (breakDurationMs - elapsed + 999) / 1000;
       if (leftSec != breakLastShown) {
@@ -2336,6 +2348,21 @@ void uiTick() {
       }
     }
   }
+  const uint32_t audioNow = millis();
+  bool refreshSound = false;
+  for (auto& n : notices) {
+    if (n.audible && repeatingKind(n.kind) && audioNow - n.ringStartedAt >= MaxRingMs) {
+      n.audible = false;
+      if (alarmKind(n.kind) || &n == &notices.front()) refreshSound = true;
+    }
+  }
+  if (refreshSound) syncNoticeSound(false);
+
+  // Start the normal inactivity period when the last repeating cue falls silent.
+  static bool wasRinging = false;
+  const bool ringing = soundReminderRepeating();
+  if (ringing || wasRinging) lastTouchAt = audioNow;
+  wasRinging = ringing;
   const uint32_t timeout = static_cast<uint32_t>(uiAwakeSeconds()) * 1000;
   if (timeout && !backlightSleeping && !touchDown && notificationWake.canDim(millis(), lastTouchAt, timeout)) {
     backlightSleeping = true;
@@ -2460,20 +2487,37 @@ bool uiShowReminder(int kind, int slot, const char* title, const char* message, 
   clearNoticeView();
   const bool alarm = alarmKind(kind);
   const uint32_t now = millis();
+  notices.front().ringStartedAt = now;
   if (alarm) lastNightActivityAt = now;
-  wakeForNotice(alarm ? 0 : ReminderWakeMs, now);
+  const bool willRing = audible && repeatingKind(kind) && soundEnabled();
+  wakeForNotice(alarm || willRing ? 0 : ReminderWakeMs, now);
   renderNotice(true);
   return true;
 }
 
 namespace {
-void renderNotice(bool arriving) {
+void syncNoticeSound(bool arriving) {
   const bool pendingAlarm = std::any_of(notices.begin(), notices.end(), [](const Notice& n) {
     return alarmKind(n.kind) && n.audible;
   });
   if (!alarmRinging || !pendingAlarm) soundStopReminder();
   if (pendingAlarm && !alarmRinging) alarmLoopStart();
   alarmRinging = pendingAlarm;
+  if (notices.empty()) return;
+  const auto& n = notices.front();
+  const int kind = n.kind;
+  if (n.audible && !alarmRinging && !n.counting) {
+    if (n.finished) alarmLoopStart();
+    else if (kind == 4) medicineReminderStart(false);
+    else if (kind == MissedMedicineReminder && arriving) medicineReminderStart(true);
+    else if (kind >= 1 && kind <= 3) workReminderLoopStart();
+    else if (kind == PrintCompleteReminder && arriving) beepPrintComplete();
+    else if (kind == PrinterErrorReminder) printerErrorLoopStart();
+  }
+}
+
+void renderNotice(bool arriving) {
+  syncNoticeSound(arriving);
   if (notices.empty()) return;
   const auto& n = notices.front();
   const int kind = reminderKind = n.kind;
@@ -2485,14 +2529,6 @@ void renderNotice(bool arriving) {
   breakStartedAt = n.started;
   breakDurationMs = n.duration;
   breakLastShown = UINT32_MAX;
-  if (n.audible && !alarmRinging && !breakCounting) {
-    if (breakFinished) alarmLoopStart();
-    else if (kind == 4) medicineReminderStart(false);
-    else if (kind == MissedMedicineReminder && arriving) medicineReminderStart(true);
-    else if (kind >= 1 && kind <= 3) workReminderLoopStart();
-    else if (kind == PrintCompleteReminder && arriving) beepPrintComplete();
-    else if (kind == PrinterErrorReminder) printerErrorLoopStart();
-  }
   reminder = modalBackdrop();
   auto icon = bellIcon;
   const bool medicine = medicineKind(kind);
