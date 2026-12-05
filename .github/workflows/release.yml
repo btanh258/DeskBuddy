@@ -54,10 +54,13 @@ jobs:
             git push origin "HEAD:$ref"
           fi
           cp firmware.bin firmware-config-v1-cyd.signed.bin
-      - name: Verify the public download without a CDN redirect
+      - name: Verify the OTA download without a CDN redirect
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           url="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/contents/firmware.bin?ref=ota-$GITHUB_REF_NAME"
-          curl -fsS --retry 4 --retry-all-errors -H 'Accept: application/vnd.github.raw+json' "$url" -o "$RUNNER_TEMP/ota-download.bin"
+          curl -fsS --retry 4 --retry-all-errors -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github.raw+json' "$url" -o "$RUNNER_TEMP/ota-download.bin"
           cmp firmware.bin "$RUNNER_TEMP/ota-download.bin"
       - uses: softprops/action-gh-release@v2
         with:

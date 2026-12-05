@@ -6,7 +6,7 @@ enum Ink {
   canvas, surface, raised, text, muted, accent, green, amber, blue, danger, onFill,
   greenPressed, amberPressed, bluePressed, dangerPressed, activeNavigation,
   activeNavigationPressed, selectedSurface, selectedPressed, disabledSurface,
-  warmWhite, coolWhite, purple, gold, sky, coral, shadow, aqiOrange, aqiPurple, aqiMaroon
+  warmWhite, coolWhite, purple, gold, sky, coral, teal, shadow, aqiOrange, aqiPurple, aqiMaroon
 };
 
 struct Tone { uint32_t day, night; };
@@ -28,7 +28,7 @@ constexpr Tone tones[] = {
   {0xDCE9DD, 0x39392F}, {0xCEDDD1, 0x4D4C3E},
   {0xE1D8C8, 0x2A252C}, {0xF0CA93, 0xD7B288}, {0xC3DDE9, 0xA9BCCF},
   {0x735389, 0xCBB2D8}, {0xC08025, 0xEEC38E}, {0x387398, 0xA7C2D6},
-  {0xB54640, 0xECA6A0}, {0x100D0B, 0x09070B},
+  {0xB54640, 0xECA6A0}, {0x008075, 0x008075}, {0x100D0B, 0x09070B},
   {0xE69B60, 0xDFA079}, {0x77528A, 0x6C4D7C}, {0x7A374F, 0x673C50}
 };
 static_assert(sizeof(tones) / sizeof(tones[0]) == aqiMaroon + 1);

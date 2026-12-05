@@ -379,7 +379,7 @@ constexpr ColoredIcon menuIcon{LV_SYMBOL_BARS, accent}, backIcon{LV_SYMBOL_LEFT,
 constexpr ColoredIcon soundIcon{LV_SYMBOL_VOLUME_MID, purple}, wifiIcon{LV_SYMBOL_WIFI, blue};
 constexpr ColoredIcon updateIcon{LV_SYMBOL_DOWNLOAD, amber}, bellIcon{LV_SYMBOL_BELL, amber};
 constexpr ColoredIcon eyeIcon{LV_SYMBOL_EYE_OPEN, accent}, waterIcon{LV_SYMBOL_TINT, blue};
-constexpr ColoredIcon languageIcon{LV_SYMBOL_KEYBOARD, accent};
+constexpr ColoredIcon languageIcon{LV_SYMBOL_KEYBOARD, coral};
 
 void iconText(lv_obj_t* field, const char* value, ColoredIcon icon) {
   const auto ink = lv_obj_has_state(lv_obj_get_parent(field), LV_STATE_DISABLED) ? muted : icon.rgb;
@@ -823,16 +823,16 @@ void drawArtwork(lv_event_t* event) {
       shape(10, 10, 8, 10, 3, blue);
       stroke(9, 17, 10, 21, inset);
       break;
-    case Artwork::System:
+    case Artwork::Sleep:
       for (const int pin : {9, 14, 19}) {
-        stroke(pin, 3, pin, 7, primary);
-        stroke(pin, 21, pin, 25, primary);
-        stroke(3, pin, 7, pin, primary);
-        stroke(21, pin, 25, pin, primary);
+        stroke(pin, 3, pin, 7, teal);
+        stroke(pin, 21, pin, 25, teal);
+        stroke(3, pin, 7, pin, teal);
+        stroke(21, pin, 25, pin, teal);
       }
-      shape(6, 6, 17, 17, 3, primary);
+      shape(6, 6, 17, 17, 3, teal);
       shape(8, 8, 13, 13, 2, inset);
-      shape(11, 11, 7, 7, 1, primary);
+      shape(11, 11, 7, 7, 1, teal);
       break;
   }
 }
@@ -881,7 +881,7 @@ void viewIcon(lv_obj_t* parent, View icon, int x, int y) {
     case View::Display: iconLabel(parent, x, y, soundIcon); break;
     case View::Wifi: iconLabel(parent, x, y, wifiIcon); break;
     case View::Update: iconLabel(parent, x, y, updateIcon); break;
-    case View::SleepSettings: illustrate(parent, x, y, Artwork::System); break;
+    case View::SleepSettings: illustrate(parent, x, y, Artwork::Sleep); break;
     case View::Language: iconLabel(parent, x, y, languageIcon); break;
     default: pageIcon(parent, active, x, y); break;
   }
@@ -1851,7 +1851,7 @@ void showSleepActions() {
   bind(sleepActions, LV_EVENT_CLICKED, SleepDismiss, 0);
   auto* dialog = dialogFrame(sleepActions, margin, 34, contentWidth, 172, accent);
   lv_obj_add_flag(dialog, LV_OBJ_FLAG_CLICKABLE);
-  illustrate(dialog, 10, 10, Artwork::System);
+  illustrate(dialog, 10, 10, Artwork::Sleep);
   label(dialog, "Deep sleep", 46, 12, 246, &lv_font_montserrat_20);
   auto* test = button(dialog, "Test deep sleep", 12, 52, 280, actionHeight, SleepAction, 0, surface);
   auto* now = button(dialog, "Deep sleep now", 12, 110, 280, actionHeight, SleepAction, 1, activeNavigation);
@@ -1882,14 +1882,22 @@ void showTimeEditor(TimeEdit kind, int slot = -1) {
     const bool end = kind == TimeEdit::SleepEnd;
     draftMinute = end ? nightSleepSettings.endMinute : nightSleepSettings.startMinute;
     strlcpy(title, end ? "Sleep end" : "Sleep start", sizeof(title));
-    illustrate(dialog, 10, 8, Artwork::System);
+    illustrate(dialog, 10, 8, Artwork::Sleep);
   }
   label(dialog, title, 44, 10, 248, &lv_font_montserrat_20);
   editTimeLabel = label(dialog, "--:--", 12, 40, 280, &lv_font_montserrat_48, text, LV_TEXT_ALIGN_CENTER);
-  button(dialog, "-1 h", 12, 102, 64, 50, TimeEditHour, -1);
-  button(dialog, "+1 h", 84, 102, 64, 50, TimeEditHour, 1);
-  button(dialog, "-5 m", 156, 102, 64, 50, TimeEditMinute, -5);
-  button(dialog, "+5 m", 228, 102, 64, 50, TimeEditMinute, 5);
+  constexpr int adjustWidth = 64;
+  auto* hourMinus = button(dialog, "-1 h", 12, 102, adjustWidth, 50, TimeEditHour, -1);
+  auto* hourPlus = button(dialog, "+1 h", 84, 102, adjustWidth, 50, TimeEditHour, 1);
+  auto* minuteMinus = button(dialog, "-5 m", 156, 102, adjustWidth, 50, TimeEditMinute, -5);
+  auto* minutePlus = button(dialog, "+5 m", 228, 102, adjustWidth, 50, TimeEditMinute, 5);
+  const auto* adjustFont = uiFont(&lv_font_montserrat_14);
+  for (auto* control : {hourMinus, hourPlus, minuteMinus, minutePlus}) {
+    auto* text = lv_obj_get_child(control, 0);
+    lv_obj_set_style_text_font(text, adjustFont, 0);
+    lv_obj_set_height(text, adjustFont->line_height);
+    lv_label_set_long_mode(text, LV_LABEL_LONG_CLIP);
+  }
   button(dialog, "Cancel", 12, 160, 136, actionHeight, TimeEditCancel);
   editTimeSave = button(dialog, "Save", 156, 160, 136, actionHeight, TimeEditDone, 0, green);
   refreshEditTime();
