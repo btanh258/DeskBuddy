@@ -766,16 +766,15 @@ void drawArtwork(lv_event_t* event) {
       stroke(14, 20, 14, 24, primary);
       stroke(9, 24, 19, 24, primary);
       break;
-    case Artwork::Clock: case Artwork::BulbTimer: {
-      const Ink ink = art == Artwork::BulbTimer ? primary : highlight;
+    case Artwork::Clock: {
       lv_draw_arc_dsc_t ring;
       lv_draw_arc_dsc_init(&ring);
       ring.width = 2;
-      ring.color = lv_color_hex(iconRgb(ink));
+      ring.color = lv_color_hex(iconRgb(highlight));
       const lv_point_t center{static_cast<lv_coord_t>(bounds.x1 + 14), static_cast<lv_coord_t>(bounds.y1 + 14)};
       lv_draw_arc(draw, &ring, &center, 10, 0, 360);
-      stroke(14, 10, 14, 14, ink);
-      stroke(14, 14, 18, 14, ink);
+      stroke(14, 10, 14, 14, highlight);
+      stroke(14, 14, 18, 14, highlight);
       break;
     }
     case Artwork::Forecast:
@@ -871,8 +870,8 @@ void viewIcon(lv_obj_t* parent, View icon, int x, int y) {
     case View::Terrarium: illustrate(parent, x, y, Artwork::Plant); break;
     case View::FishTank: illustrate(parent, x, y, Artwork::Fish); break;
     case View::Hourly: case View::Daily: illustrate(parent, x, y, Artwork::Forecast); break;
-    case View::Bulb: case View::BulbPresets: illustrate(parent, x, y, Artwork::Lamp); break;
-    case View::BulbTimer: illustrate(parent, x, y, Artwork::BulbTimer); break;
+    case View::Bulb: case View::BulbPresets: case View::BulbTimer:
+      illustrate(parent, x, y, Artwork::Lamp); break;
     case View::Plug: illustrate(parent, x, y, Artwork::Plug); break;
     case View::PrintDetails: case View::PrintJob: case View::PrintStatus:
       illustrate(parent, x, y, Artwork::PrintDetails); break;
