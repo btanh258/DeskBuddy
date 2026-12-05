@@ -35,6 +35,8 @@ class LocalPreferences {
     forecastModel.store(parseForecastModel(savedForecastModel));
     uiLoadAwakeSeconds(state.getInt("display_awake", 0));
     awakeSeconds = uiAwakeSeconds();
+    savedBrightness = state.getInt("display_bright", DefaultDisplayBrightness);
+    displayBrightness = constrain(savedBrightness, 10, 100);
     savedTheme = state.getInt("display_theme", 0);
     displayTheme = savedTheme == static_cast<int>(ThemeMode::Day) ? ThemeMode::Day :
                    savedTheme == static_cast<int>(ThemeMode::Night) ? ThemeMode::Night : ThemeMode::Auto;
@@ -125,6 +127,7 @@ class LocalPreferences {
     saveInt("forecast_model", static_cast<int>(forecastModel.load()), savedForecastModel);
     saveInt("ui_language", static_cast<int>(uiLanguage), savedLanguage);
     saveInt("display_awake", uiAwakeSeconds(), awakeSeconds);
+    saveInt("display_bright", displayBrightness, savedBrightness);
     saveBool("sleep_on", nightSleepSettings.enabled, savedSleepSettings.enabled);
     saveInt("sleep_from", nightSleepSettings.startMinute, savedSleepSettings.startMinute);
     saveInt("sleep_until", nightSleepSettings.endMinute, savedSleepSettings.endMinute);
@@ -164,6 +167,7 @@ class LocalPreferences {
   bool ready = false;
   char keyBuffer[12];
   int awakeSeconds = 0, savedTheme = 0, savedLanguage = 0;
+  int savedBrightness = DefaultDisplayBrightness;
   int savedForecastModel = static_cast<int>(ForecastModel::IconGlobal);
   TimerMgr::Alarm alarms[2];
   NightSleepSettings savedSleepSettings;

@@ -112,7 +112,7 @@ View bulbTimerReturn = View::Bulb;
 int pendingPage = -1;
 bool rain = false, rebuild = false;
 bool githubUpdateAvailable = false;
-int backlight = 90, reminderKind = 0, reminderSlot = -1;
+int reminderKind = 0, reminderSlot = -1;
 int awakeMode = AwakeModeCount - 1;
 bool backlightSleeping = false, touchDown = false, wakingTouch = false;
 bool deviceTouchMoved = false;
@@ -174,7 +174,7 @@ void wakeForNotice(uint32_t holdMs, uint32_t now = millis()) {
   lastTouchAt = now;
   if (backlightSleeping) {
     backlightSleeping = false;
-    panelBacklight(backlight);
+    panelBacklight(displayBrightness);
   }
 }
 void renderNotice(bool arriving);
@@ -1387,7 +1387,7 @@ void updateSoundButton(lv_obj_t* control) {
 }
 
 void showBrightness(lv_obj_t* field) {
-  format(field, "Brightness %d%%", backlight);
+  format(field, "Brightness %d%%", displayBrightness);
 }
 
 void updateSettingsWifi() {
@@ -1461,7 +1461,8 @@ void buildSettings() {
     header("Display & sound", true);
     fields.brightnessValue = label(body, "", 12, 63, 296);
     showBrightness(fields.brightnessValue);
-    slider(body, 25, 103, 270, 10, backlight, Backlight, LV_EVENT_VALUE_CHANGED);
+    auto* brightness = slider(body, 25, 103, 270, 10, displayBrightness, Backlight, LV_EVENT_VALUE_CHANGED);
+    lv_obj_add_event_cb(brightness, [](lv_event_t*) { persistUserState(); }, LV_EVENT_RELEASED, nullptr);
     button(body, themeCaption(), margin, 130, 148, touchHeight, CycleTheme);
     auto* awake = button(body, "", 164, 130, 148, touchHeight, AwakeMode);
     updateAwakeCaption(awake);
@@ -2157,7 +2158,7 @@ void uiSimReminderSnooze() {
 void uiBegin() {
   night = useNightTheme(time(nullptr));
   panelBegin();
-  panelBacklight(backlight);
+  panelBacklight(displayBrightness);
 
   auto* screen = lv_scr_act();
   lv_obj_remove_style_all(screen);
@@ -2190,7 +2191,7 @@ bool uiTrackSwipe(lv_indev_t* input, lv_indev_data_t& sample) {
     backlightSleeping = false;
     wakingTouch = true;
     uiCancelSwipe();
-    panelBacklight(backlight);
+    panelBacklight(displayBrightness);
   }
   if (wakingTouch) {
     if (!pressed) wakingTouch = false;
@@ -2359,14 +2360,14 @@ bool uiBlocksScheduledSleep() {
 }
 
 void uiSetSleepBacklight(bool entering) {
-  panelBacklight(entering || backlightSleeping ? 0 : backlight);
+  panelBacklight(entering || backlightSleeping ? 0 : displayBrightness);
 }
 
 bool uiSleepGestureInProgress() { return touchDown || wakingTouch; }
 
 void uiBacklight(int percent) {
-  backlight = constrain(percent, 10, 100);
-  if (!backlightSleeping) panelBacklight(backlight);
+  displayBrightness = constrain(percent, 10, 100);
+  if (!backlightSleeping) panelBacklight(displayBrightness);
   if (active == Settings) showBrightness(fields.brightnessValue);
 }
 

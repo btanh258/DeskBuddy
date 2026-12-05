@@ -238,6 +238,8 @@ void printerErrorLoopStart();
 bool printerQuietHours(time_t now);
 enum class ThemeMode { Auto, Day, Night };
 inline ThemeMode displayTheme = ThemeMode::Auto;
+constexpr int DefaultDisplayBrightness = 90;
+inline int displayBrightness = DefaultDisplayBrightness;
 constexpr bool nightWeatherAt(int hour) { return hour < 5 || hour >= 18; }
 
 inline bool useNightTheme(time_t now) {

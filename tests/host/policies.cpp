@@ -480,6 +480,14 @@ int main() {
   Preferences::records.clear();
   loadUserState();
   assert(!g_work.meds[0].enabled && !g_work.meds[1].enabled);
+  assert(displayBrightness == 90);
+  for (int percent : {10, 37, 100}) {
+    displayBrightness = percent;
+    persistUserState();
+    displayBrightness = DefaultDisplayBrightness;
+    loadUserState();
+    assert(displayBrightness == percent);
+  }
   g_work.medCount = 3;
   g_work.meds[0].enabled = true;
   workSetMedTime(0, 7 * 60 + 15);
