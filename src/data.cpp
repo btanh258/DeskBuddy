@@ -106,6 +106,7 @@ bool readForecast(JsonDocument& doc, ForecastModel model) {
   filter["hourly"]["temperature_2m"] = true;
   filter["hourly"]["weather_code"] = true;
   filter["hourly"]["precipitation"] = true;
+  filter["hourly"]["precipitation_probability"] = true;
   filter["daily"] = true;
   const char* modelId = model == ForecastModel::Auto ? "best_match" :
                         model == ForecastModel::GfsGlobal ? "gfs_global" : "icon_global";
@@ -113,7 +114,7 @@ bool readForecast(JsonDocument& doc, ForecastModel model) {
       String("https://api.open-meteo.com/v1/forecast?models=") + modelId + "&" + weatherCoordinates() +
           "&current=temperature_2m,relative_humidity_2m,apparent_temperature,"
           "precipitation_probability,weather_code,wind_speed_10m"
-          "&hourly=temperature_2m,weather_code,precipitation"
+          "&hourly=temperature_2m,weather_code,precipitation,precipitation_probability"
           "&daily=weather_code,temperature_2m_max,temperature_2m_min,"
           "precipitation_probability_max,sunrise,sunset"
           "&timezone=" + forecastTimezone() + "&forecast_days=8&forecast_hours=48",
@@ -144,6 +145,7 @@ void fillHourly(JsonObjectConst hourly, const char* currentTime, WeatherData& re
     if (index >= times.size()) break;
     sample.hour = hourAt(times[index].as<const char*>());
     const auto temp = hourly["temperature_2m"][index];
+    sample.code = hourly["weather_code"][index] | -1;
     if (sample.hour >= 0 && isNumber(temp)) sample.temp = temp.as<float>();
   }
 
@@ -155,6 +157,7 @@ void fillHourly(JsonObjectConst hourly, const char* currentTime, WeatherData& re
     const int hour = hourAt(times[index].as<const char*>());
     if (hour < 0) continue;
     result.hourlyHour[i] = hour;
+    result.hourlyRainChance[i] = hourly["precipitation_probability"][index] | -1;
     const auto temp = hourly["temperature_2m"][index];
     const auto code = hourly["weather_code"][index];
     if (isNumber(temp)) result.hourlyTemp[i] = temp.as<float>();

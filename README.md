@@ -1,10 +1,10 @@
 # DeskBuddy
 
-DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết và lịch âm, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL hiển thị ngang ở độ phân giải 320 × 240. Chọn **English** hoặc **Tiếng Việt** trong **Settings → System → Language**. Phiên bản hiện tại là **3.0.0**.
+DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết và lịch âm, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL hiển thị ngang ở độ phân giải 320 × 240. Chọn **English** hoặc **Tiếng Việt** trong **Settings → System → Language**. Phiên bản hiện tại là **3.1.0**.
 
-![Mặt đồng hồ Chân trời và dự báo thời tiết ở hai theme](docs/horizon-3.0.png)
+![Nhật Quỹ trên LVGL ở hai chế độ sáng và tối](docs/nhat-quy/lcd.png)
 
-[Bản phát hành 3.0.0](https://github.com/btanh258/DeskBuddy/releases/tag/v3.0.0)
+[Bản phát hành 3.1.0](https://github.com/btanh258/DeskBuddy/releases/tag/v3.1.0) · [Demo thiết kế Nhật Quỹ](docs/nhat-quy/index.html)
 
 ## Sáu màn hình
 
@@ -12,8 +12,8 @@ Vuốt ngang trên trang chính hoặc chọn **Menu** để chuyển thẳng t�
 
 | Màn hình | Chức năng |
 | --- | --- |
-| **Home** | Mặt đồng hồ Chân trời với hai theme Ban mai và Đêm lam. Chạm ngày để xem lịch âm, chạm dải thời tiết để xem bốn giờ tới, hoặc chọn **Chi tiết** để xem AQI, dự báo 24 giờ và 7 ngày. |
-| **Devices** | Chạm một thẻ để bật/tắt hoặc nhấn giữ để mở tùy chọn. **Bedroom** có độ sáng, tông trắng, chế độ cài sẵn và hẹn tắt. **Terrarium** và **Fish Tank** hiển thị trạng thái kết nối. **Plug i7** hiển thị công suất (W) và dòng điện (A). **Purifier** hiển thị PM2.5, chế độ, nhiệt độ, độ ẩm và tuổi thọ lõi lọc khi đã cấu hình máy lọc. |
+| **Home** | Mặt đồng hồ Nhật Quỹ với hai theme Giấy son và Mực đêm. Chạm ngày để xem lịch âm, chạm dải thời tiết để xem bốn giờ tới, hoặc chọn **Chi tiết** để xem AQI, dự báo 24 giờ và 7 ngày. |
+| **Devices** | Chạm nút trạng thái để bật/tắt, chạm tên thiết bị hoặc mũi tên để mở tùy chọn. **Bedroom** có độ sáng, tông trắng, chế độ cài sẵn và hẹn tắt. **Terrarium** và **Fish Tank** hiển thị trạng thái kết nối. **Plug i7** hiển thị công suất (W) và dòng điện (A). **Purifier** hiển thị PM2.5, chế độ, nhiệt độ, độ ẩm và tuổi thọ lõi lọc khi đã cấu hình máy lọc. |
 | **3D Printer** | Trạng thái, tiến độ, lớp in, thời gian còn lại và **Pause/Resume**. **Details** có thông số máy, dữ liệu lệnh in và thông báo. Giao diện ẩn dữ liệu Moonraker hết hạn sau 15 giây và công suất ổ cắm hết hạn sau 20 giây. DeskBuddy nhắc tắt nguồn sau 30 phút rảnh khi máy đã nguội. |
 | **Work** | Điều khiển phiên làm việc, theo dõi nhắc vận động và uống nước, ghi thêm cốc nước. **Reminders** có hướng dẫn nghỉ mắt 20-20-20. **Medicine** có lịch từ một đến bốn liều mỗi ngày. |
 | **Timer** | Các chế độ **Timer**, **Stopwatch** và **Alarms**. **Stopwatch** hiển thị đến 1/100 giây. Chọn **+ Time** để cộng 10 giây, 1 phút, 5 phút hoặc 10 phút. **Pause / Resume** giữ thời gian còn lại. Sau **Cancel**, nút **Undo** khôi phục bộ đếm trong 5 giây. Báo thức và đếm ngược đến hạn đánh thức màn hình. Hai báo thức lưu trên thiết bị và có thể báo các mốc đã lỡ khi đồng bộ giờ muộn. |

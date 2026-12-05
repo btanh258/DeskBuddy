@@ -22,10 +22,11 @@ struct WeatherData {
   int code = 0;
   char cond[28] = "--";
   char location[128] = "";
-  struct NextHour { int hour = -1; float temp = NAN; };
+  struct NextHour { int hour = -1; float temp = NAN; int code = -1; };
   NextHour nextHours[4];  // Four consecutive hours after the current forecast hour.
   // Next 24 hours in eight 3-hour bins, starting at the current hour.
   float hourlyTemp[8] = {NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN};
+  int hourlyRainChance[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
   int hourlyHour[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
   int hourlyCode[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
   float hourlyPrecipMm[8] = {NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN};  // mm per 3-hour bin

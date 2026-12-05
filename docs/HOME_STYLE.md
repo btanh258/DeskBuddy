@@ -1,17 +1,13 @@
-# Giao diện 320 × 240
+# Nhật Quỹ trên LCD 320 × 240
 
-[Ảnh đối chiếu giao diện sáng và tối hiện tại](horizon-3.0.png) · [Bản mô phỏng tương tác của giao diện cũ](dark-theme/index.html)
+![Mặt đồng hồ Nhật Quỹ dựng bằng LVGL](nhat-quy/lcd.png)
 
-Trong **Settings → Display & sound**, bấm nút chế độ để chuyển lần lượt **Theme Auto → Day Mode → Night Mode → Theme Auto**. Chọn **Day Mode** để dùng mặt đồng hồ Ban mai với nền kem và núi xanh lá, hoặc **Night Mode** để dùng mặt đồng hồ Đêm lam với nền xanh mực và trăng vàng nhạt. DeskBuddy lưu lựa chọn trên thiết bị. **Theme Auto** theo giờ địa phương, chuyển sang ngày lúc 05:00 và sang đêm lúc 18:00, cùng mốc với icon thời tiết. Auto dùng giao diện đêm khi đang chờ đồng bộ giờ. Cả hai chế độ dùng độ sáng đã chọn trong **Display & sound** (10–100%). Tiếng chạm ở cả hai giao diện theo nút Sound On/Mute. Báo thức và lời nhắc theo cài đặt âm thanh của chúng.
+Hai giao diện Giấy son và Mực đêm dùng cùng bố cục. Chạm ngày để đổi lịch dương và lịch âm, chạm dải thời tiết để xem bốn giờ tiếp theo. Chọn Chi tiết để xem AQI, dự báo 24 giờ hoặc 7 ngày. Các mốc dự báo hiển thị dữ liệu thực từ dịch vụ thời tiết. Trường chưa có dữ liệu hiển thị hai dấu gạch.
 
-Các nút điều hướng dùng ký hiệu LVGL của bản kem. Biểu tượng thiết bị và ứng dụng dùng lại các hình khối tô màu của bộ cũ. Sáu vạch dưới tiêu đề cho biết vị trí khi vuốt ngang giữa các trang chính.
+Vuốt ngang giữa sáu trang chính hoặc mở Menu bằng biểu tượng bốn ô ở góc phải. Trong Thiết bị, chạm tên để mở trang chi tiết, chạm nút trạng thái để bật/tắt. Khi tạm dừng, hủy lệnh in hoặc tắt nguồn máy in, hộp thoại cho phép quay lại hoặc xác nhận. Firmware kiểm tra lại trạng thái thiết bị trước khi gửi lệnh.
 
-Mặt đồng hồ **Chân trời** hiển thị giờ, ngày, địa điểm và thời tiết. Chạm góc trên bên phải để mở Menu hoặc vuốt ngang để chuyển trang. Chạm dải thời tiết để mở dự báo bốn giờ kế tiếp. Chạm **Mặt đồng hồ** để quay về, hoặc **Chi tiết** để xem AQI, độ ẩm, gió, cảm giác thực và dự báo 24 giờ hoặc 7 ngày.
+Trong **Cài đặt → Màn hình và âm thanh**, chạm Giao diện để chuyển Tự động → Giấy son → Mực đêm. Chế độ tự động bắt đầu ban ngày lúc 05:00 và ban đêm lúc 18:00 theo giờ địa phương. Khi đang chờ đồng bộ giờ, thiết bị dùng giao diện tối. Cả hai chế độ dùng mức sáng đã lưu.
 
-Chạm dòng ngày trên mặt đồng hồ để chuyển qua lại giữa ngày dương và ngày âm Việt Nam. Firmware tính ngày âm từ bảng sóc và trung khí theo UTC+7 cho các ngày dương trong giai đoạn 2000–2099. Dữ liệu được lập từ thiên lịch [JPL DE440](https://ssd.jpl.nasa.gov/doc/de440_de441.html) theo [quy tắc lịch Việt Nam](https://honguyenviet.com/amlich/calrules.html), nên mục này chỉ cần đồng hồ đúng ngày.
-
-Hai tab Forecast dùng khung cùng kích thước và icon lịch thời tiết. Tab **24 hours** có tám mốc cách nhau ba giờ, dùng hổ phách cho nhiệt độ và xanh dương cho lượng mưa. Tab **7 days** căn giữa biểu tượng thời tiết trong từng cột ngày. Details của máy in dùng icon tài liệu và kính lúp, Medicine dùng icon viên nang.
-
-Timer đặt đếm ngược, bấm giờ và báo thức trong ba tab. Devices xếp bốn thiết bị Tuya thành hai hàng và dành hàng cuối cho máy lọc. Chạm thẻ để bật/tắt thiết bị hoặc nhấn giữ để xem tùy chọn. 3D Printer đặt tiến độ và các thao tác in trên cùng màn hình. Work nhóm phiên làm việc, nước và các lối tắt nhắc nhở. Settings dùng các hàng có icon và nhãn căn trái, cùng một lưới với Menu. Hộp thoại dùng chung bố cục, với viền cùng màu icon để nhận biết loại thông báo.
+[Bản demo thiết kế, 71 màn hình và trạng thái](nhat-quy/index.html)
 
 **Bedroom options** chia thanh trượt và chế độ cài sẵn thành hai màn hình nối bằng nút **Presets** và **Adjust**. **Print details** có ba tab **Metrics**, **Job** và **Status**, với nút hủy lệnh in ở hàng cuối. Weather, Wi-Fi, Firmware update và hộp thoại dùng bố cục cố định.
