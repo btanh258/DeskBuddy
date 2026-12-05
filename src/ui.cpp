@@ -1180,7 +1180,7 @@ void buildTimer() {
                              text, LV_TEXT_ALIGN_CENTER);
     viewButton("Time", margin, footerY, 94, actionHeight, View::Presets, surface, {LV_SYMBOL_PLUS, green});
     fields.cdState = label(body, "", margin, 163, contentWidth, &lv_font_montserrat_14, muted, LV_TEXT_ALIGN_CENTER);
-    fields.cdClear = button(body, "Cancel", 110, footerY, 96, actionHeight, CountdownClear);
+    fields.cdClear = button(body, "Cancel", 110, footerY, 96, actionHeight, CountdownClear, 0, danger);
     fields.cdButton = button(body, "Start", 214, footerY, 98, actionHeight, CountdownToggle, 0, green);
   }
 }
@@ -1246,7 +1246,7 @@ void buildLights() {
       format(lv_obj_get_child(delay, 0), "%d s", BulbOffDelays[i]);
     }
     fields.bulbCancelTimer = button(body, "Cancel timer", margin, height - margin - touchHeight, contentWidth,
-                                   touchHeight, BulbOffDelay);
+                                   touchHeight, BulbOffDelay, 0, danger);
     return;
   }
   if (view == View::Bulb || view == View::BulbPresets) {
@@ -1465,7 +1465,7 @@ void settingsTile(int column, int row, View target, const char* title, const cha
 
 void buildSettings() {
   if (view == View::Display) {
-    header("Display & sound", true);
+    header("Personalize", true);
     fields.brightnessValue = label(body, "", 12, 63, 296);
     showBrightness(fields.brightnessValue);
     auto* brightness = slider(body, 25, 103, 270, 10, displayBrightness, Backlight, LV_EVENT_VALUE_CHANGED);
@@ -1897,7 +1897,7 @@ void showTimeEditor(TimeEdit kind, int slot = -1) {
     lv_obj_set_height(text, adjustFont->line_height);
     lv_label_set_long_mode(text, LV_LABEL_LONG_CLIP);
   }
-  button(dialog, "Cancel", 12, 160, 136, actionHeight, TimeEditCancel);
+  button(dialog, "Cancel", 12, 160, 136, actionHeight, TimeEditCancel, 0, danger);
   editTimeSave = button(dialog, "Save", 156, 160, 136, actionHeight, TimeEditDone, 0, green);
   refreshEditTime();
 }
@@ -2834,8 +2834,11 @@ void uiUpdateTimer() {
   caption(fields.cdButton, action);
   put(fields.cdState, g_timer.cdRunning ? "Counting down" : paused ? "Paused" :
                       undoSeconds ? "Countdown canceled" : "");
-  caption(fields.cdClear, undoSeconds ? "Undo" : "Cancel");
-  enabled(fields.cdClear, undoSeconds || g_timer.cdLeftSec > 0);
+  if (fields.cdClear) {
+    caption(fields.cdClear, undoSeconds ? "Undo" : "Cancel");
+    buttonColors(fields.cdClear, undoSeconds ? surface : danger);
+    enabled(fields.cdClear, undoSeconds || g_timer.cdLeftSec > 0);
+  }
   iconCaption(fields.swButton, g_timer.swRunning ? "Stop" : "Start",
               {g_timer.swRunning ? LV_SYMBOL_STOP : LV_SYMBOL_PLAY, onFill});
   for (int i = 0; i < 2; ++i) {
