@@ -1,6 +1,7 @@
 #ifndef DESKBUDDY_WOKWI
 #include "integration_portal.h"
 #include "device_config.h"
+#include "ui_language.h"
 
 #include <WebServer.h>
 #include <WiFi.h>
@@ -10,7 +11,7 @@
 namespace {
 
 constexpr char path[] = "/deskbuddy-devices";
-constexpr const char* tuyaNames[] = {"Bulb", "Terrarium switch", "Fish tank switch", "Printer plug"};
+constexpr const char* tuyaNames[] = {"Bedroom light", "Terrarium switch", "Fish tank switch", "Printer power plug"};
 
 template <size_t N>
 bool readField(const WebServer& server, const char* key, char (&target)[N]) {
@@ -149,41 +150,89 @@ bool onSetupAp(WebServer& server) {
   server.sendHeader("Cache-Control", "no-store");
   server.sendHeader("X-Frame-Options", "DENY");
   if (server.client().localIP() == WiFi.softAPIP()) return true;
-  server.send(403, "text/plain", "Connect to the DeskBuddy setup network.");
+  server.send(403, "text/plain; charset=utf-8", tr("Connect to DeskBuddy-Setup to open this page."));
   return false;
 }
 
 void showForm(WebServer& server, const String& nonce) {
   if (!onSetupAp(server)) return;
   String html;
-  html.reserve(3700);
-  html += F("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
-            "<title>DeskBuddy devices</title><h1>DeskBuddy devices</h1>"
-            "<p>Leave text fields blank to keep their saved values. Choose Clear to remove credentials.</p>"
-            "<form method=post><input type=hidden name=nonce value='");
+  html.reserve(4200);
+  html += F("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>");
+  html += tr("Device connections");
+  html += F("</title><h1>");
+  html += tr("Device connections");
+  html += F("</h1><p>");
+  html += tr("Leave a field blank to keep its saved value. Choose Clear to remove saved connection details.");
+  html += F("</p><form method=post><input type=hidden name=nonce value='");
   html += nonce;
-  html += F("'><h2>Printer</h2><label>Connection <select name=printer><option value=keep>Keep</option>"
-            "<option value=https>HTTPS</option><option value=http>HTTP on trusted LAN</option>"
-            "<option value=off>Disable</option><option value=clear>Clear</option></select></label><br>"
-            "<label>Host <input name=host maxlength=255></label> "
-            "<label>Port <input name=port type=number min=1 max=65535></label><br>"
-            "<label>API key <input type=password name=api autocomplete=new-password maxlength=95></label><br>"
-            "<label>Private CA PEM <textarea name=ca rows=3 maxlength=2047></textarea></label>"
-            "<h2>Xiaomi Purifier 4</h2><label>Mode <select name=purifier><option value=keep>Keep</option>"
-            "<option value=on>Enable</option><option value=off>Disable</option>"
-            "<option value=clear>Clear</option></select></label><br>"
-            "<label>IP <input name=purifier-ip maxlength=15></label> "
-            "<label>Token <input type=password name=purifier-token autocomplete=new-password maxlength=32></label>"
-            "<h2>Tuya LAN</h2>");
+  html += F("'><h2>");
+  html += tr("3D printer");
+  html += F("</h2><label>");
+  html += tr("Connection");
+  html += F(" <select name=printer><option value=keep>");
+  html += tr("Keep current settings");
+  html += F("</option><option value=https>");
+  html += tr("HTTPS");
+  html += F("</option><option value=http>");
+  html += tr("HTTP (trusted network only)");
+  html += F("</option><option value=off>");
+  html += tr("Disable");
+  html += F("</option><option value=clear>");
+  html += tr("Clear saved details");
+  html += F("</option></select></label><br><label>");
+  html += tr("Printer address");
+  html += F(" <input name=host maxlength=255></label> <label>");
+  html += tr("Port");
+  html += F(" <input name=port type=number min=1 max=65535></label><br><label>");
+  html += tr("API key");
+  html += F(" <input type=password name=api autocomplete=new-password maxlength=95></label><br><label>");
+  html += tr("CA certificate (PEM)");
+  html += F(" <textarea name=ca rows=3 maxlength=2047></textarea></label><h2>");
+  html += tr("Xiaomi Purifier 4");
+  html += F("</h2><label>");
+  html += tr("Connection mode");
+  html += F(" <select name=purifier><option value=keep>");
+  html += tr("Keep current settings");
+  html += F("</option><option value=on>");
+  html += tr("Enable");
+  html += F("</option><option value=off>");
+  html += tr("Disable");
+  html += F("</option><option value=clear>");
+  html += tr("Clear saved details");
+  html += F("</option></select></label><br><label>");
+  html += tr("IP address");
+  html += F(" <input name=purifier-ip maxlength=15></label> <label>");
+  html += tr("Device token");
+  html += F(" <input type=password name=purifier-token autocomplete=new-password maxlength=32></label><h2>");
+  html += tr("Tuya devices on your network");
+  html += F("</h2>");
   for (unsigned i = 0; i < 4; ++i) {
-    char row[310];
-    snprintf(row, sizeof(row), "<fieldset><legend>%s</legend><label>IP <input name=ip%u maxlength=15></label> "
-             "<label>Key <input type=password name=key%u autocomplete=new-password maxlength=16></label> "
-             "<label><input type=checkbox name=clear%u value=1> Clear</label></fieldset>", tuyaNames[i], i, i, i);
-    html += row;
+    html += F("<fieldset><legend>");
+    html += tr(tuyaNames[i]);
+    html += F("</legend><label>");
+    html += tr("IP address");
+    html += F(" <input name=ip");
+    html += i;
+    html += F(" maxlength=15></label> <label>");
+    html += tr("Local key");
+    html += F(" <input type=password name=key");
+    html += i;
+    html += F(" autocomplete=new-password maxlength=16></label> <label><input type=checkbox name=clear");
+    html += i;
+    html += F(" value=1> ");
+    html += tr("Clear saved details");
+    html += F("</label></fieldset>");
   }
-  html += F("<h2>Forecast</h2><label>Time zone (IANA or auto) <input name=timezone maxlength=79></label>"
-            "<p><button>Save and restart</button> <a href='/'>Back</a></p></form>");
+  html += F("<h2>");
+  html += tr("Weather forecast");
+  html += F("</h2><label>");
+  html += tr("Time zone (IANA name or auto)");
+  html += F(" <input name=timezone maxlength=79></label><p><button>");
+  html += tr("Save and restart");
+  html += F("</button> <a href='/'>");
+  html += tr("Back");
+  html += F("</a></p></form>");
   server.send(200, "text/html", html);
 }
 
@@ -201,19 +250,19 @@ void registerIntegrationPortal(WebServer& server) {
   server.on(path, HTTP_POST, [&server, nonce] {
     if (!onSetupAp(server)) return;
     if (server.arg("nonce") != nonce) {
-      server.send(403, "text/plain", "Open the configuration form again.");
+      server.send(403, "text/plain; charset=utf-8", tr("Reopen the setup form and try again."));
       return;
     }
     auto edit = std::unique_ptr<EditedConfig>(new (std::nothrow) EditedConfig);
     if (!edit || !edit->read(server)) {
-      server.send(400, "text/plain", "Invalid settings. Check device addresses, ports and keys.");
+      server.send(400, "text/plain; charset=utf-8", tr("Check the connection details, then save again."));
       return;
     }
     if (!saveDeviceConfig(edit->device, edit->purifier, edit->integrations)) {
-      server.send(500, "text/plain", "Could not save settings. The existing configuration is still in use.");
+      server.send(500, "text/plain; charset=utf-8", tr("Couldn't save changes. Your previous settings are still in use."));
       return;
     }
-    server.send(200, "text/plain", "Settings saved. DeskBuddy is restarting.");
+    server.send(200, "text/plain; charset=utf-8", tr("Settings saved. DeskBuddy is restarting."));
     delay(500);
     ESP.restart();
   });

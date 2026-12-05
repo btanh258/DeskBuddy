@@ -216,8 +216,8 @@ void paintNetwork(bool render, bool quietHours) {
     if (!printerFresh || strcmp(pendingNotice, view.printer.message) != 0) {
       pendingNotice[0] = 0;
     } else {
-      char notice[sizeof(pendingNotice)];
-      snprintf(notice, sizeof(notice), tr("Printer: %.85s"), pendingNotice);
+      char notice[sizeof(pendingNotice) + sizeof("Máy in: ")];
+      snprintf(notice, sizeof(notice), tr("Printer: %s"), pendingNotice);
       uiShowToast(notice);
       pendingNotice[0] = 0;
     }
@@ -248,12 +248,12 @@ class WebUpdate {
   void begin() {
     server.on("/", HTTP_GET, [this] {
       server.send(200, "text/html",
-          "<!doctype html><meta charset=utf-8><h1>DeskBuddy " DESKBUDDY_VERSION "</h1>"
-          "<p><a href=/update>Firmware update</a></p>");
+          String("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><h1>DeskBuddy " DESKBUDDY_VERSION "</h1><p><a href=/update>") +
+          tr("Update firmware") + "</a></p>");
     });
     server.on("/update", HTTP_GET, [this] {
       if (!unlocked() || !localClient()) {
-        server.send(403, "text/plain", "Enable Web update from the DeskBuddy Settings screen.");
+        server.send(403, "text/plain; charset=utf-8", tr("On DeskBuddy, open Settings, select Update, then Open Web OTA."));
         return;
       }
       if (!authorized()) {
@@ -264,11 +264,11 @@ class WebUpdate {
       server.sendHeader("X-Frame-Options", "DENY");
       server.sendHeader("Referrer-Policy", "no-referrer");
       server.send(200, "text/html",
-          String("<!doctype html><meta charset=utf-8><h1>DeskBuddy firmware update</h1>"
-            "<form method=post action='/update?token=") + token +
+          String("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><h1>") +
+          tr("Update DeskBuddy firmware") + "</h1><form method=post action='/update?token=" + token +
           "' enctype=multipart/form-data><input type=file name=firmware accept=.bin required>"
-          "<p>Choose the signed firmware package.</p>"
-          "<button>Install firmware</button></form>");
+          "<p>" + tr("Choose the signed .bin file for your DeskBuddy.") + "</p><button>" +
+          tr("Install firmware") + "</button></form>");
     });
     server.on("/update", HTTP_POST, [this] { finish(); }, [this] { receive(); });
   }
@@ -380,7 +380,7 @@ class WebUpdate {
 
   void finish() {
     if (!validPost()) {
-      server.send(403, "text/plain", "Open the update page and enter the current authorization code.");
+      server.send(403, "text/plain; charset=utf-8", tr("Reopen the update page and sign in with the current credentials on DeskBuddy."));
       return;
     }
     const bool installed = complete && writing && image.finish();
@@ -389,11 +389,11 @@ class WebUpdate {
     if (!installed) {
       const char* message = image.error() ? image.error() : "Firmware upload incomplete";
       updateStatus(message);
-      server.send(400, "text/plain", message);
+      server.send(400, "text/plain; charset=utf-8", tr(message));
       return;
     }
     updateStatus("Update installed. Rebooting...");
-    server.send(200, "text/plain", "Firmware installed. DeskBuddy is rebooting.");
+    server.send(200, "text/plain; charset=utf-8", tr("Firmware installed. DeskBuddy is restarting."));
     delay(500);
     ESP.restart();
   }
@@ -642,16 +642,16 @@ class NetworkService {
     manager.setSaveConnectTimeout(8);
     manager.setEnableConfigPortal(false);
     manager.setPreSaveConfigCallback([this] { portalTriedCredentials = true; });
-    const char* setupMenu[] = {"wifi", "custom", "exit"};
-    manager.setMenu(setupMenu, sizeof(setupMenu) / sizeof(setupMenu[0]));
-    manager.setCustomMenuHTML("<form action='/deskbuddy-devices'><button>DeskBuddy devices</button></form><br>");
+    const char* setupMenu[] = {"custom"};
+    manager.setMenu(setupMenu, 1);
+    configureSetupMenu();
     manager.setShowInfoUpdate(false);
     manager.setWebServerCallback([this] {
       const auto apAddress = WiFi.softAPIP();
       manager.server.reset(new WebServer(apAddress == IPAddress() ? IPAddress(127, 0, 0, 1) : apAddress));
       auto& server = *manager.server;
       const auto rejectUpdate = [&server] {
-        server.send(404, "text/plain", "Use DeskBuddy Settings to install signed firmware.");
+        server.send(404, "text/plain; charset=utf-8", tr("To install signed firmware, open Update in DeskBuddy Settings."));
       };
       // WiFiManager 2.0.17 invokes this callback before adding its own routes.
       // WebServer selects the first matching handler for both requests and uploads.
@@ -781,6 +781,14 @@ class NetworkService {
 #endif
   }
 
+#ifndef DESKBUDDY_WOKWI
+  void configureSetupMenu() {
+    manager.setCustomMenuHTML(localized(
+        "<form action='/wifi' method='get'><button>Set up Wi-Fi</button></form><br><form action='/deskbuddy-devices' method='get'><button>Device connections</button></form><br><form action='/exit' method='get'><button>Exit setup</button></form><br>",
+        "<form action='/wifi' method='get'><button>Thiết lập Wi-Fi</button></form><br><form action='/deskbuddy-devices' method='get'><button>Kết nối thiết bị</button></form><br><form action='/exit' method='get'><button>Thoát thiết lập</button></form><br>"));
+  }
+#endif
+
   void openPortal() {
 #ifdef DESKBUDDY_WOKWI
     disconnect();
@@ -797,6 +805,7 @@ class NetworkService {
     disconnect();
     portalTriedCredentials = false;
     randomAccessCode(network.setupPassword);
+    configureSetupMenu();
     manager.startConfigPortal("DeskBuddy-Setup", network.setupPassword);
     // WiFiManager sets a submitted profile before testing it. Keep trials in RAM
     // while the portal is served, even if starting the AP restarted the driver.

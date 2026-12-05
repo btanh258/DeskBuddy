@@ -125,7 +125,7 @@ class LocalPreferences {
     if (!ready) return;
     saveInt("display_theme", static_cast<int>(displayTheme), savedTheme);
     saveInt("forecast_model", static_cast<int>(forecastModel.load()), savedForecastModel);
-    saveInt("ui_language", static_cast<int>(uiLanguage), savedLanguage);
+    saveInt("ui_language", static_cast<int>(uiLanguage.load()), savedLanguage);
     saveInt("display_awake", uiAwakeSeconds(), awakeSeconds);
     saveInt("display_bright", displayBrightness, savedBrightness);
     saveBool("sleep_on", nightSleepSettings.enabled, savedSleepSettings.enabled);
