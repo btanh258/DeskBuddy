@@ -886,10 +886,15 @@ void buildTabBar() {
     auto* tab = box(bar, i * tabWidth, 0, tabWidth, tabBarHeight, canvas);
     lv_obj_add_flag(tab, LV_OBJ_FLAG_CLICKABLE);
     color(tab, selectedSurface, LV_STATE_PRESSED);
-    pageIcon(tab, page, (tabWidth - iconSize) / 2, (tabBarHeight - iconSize) / 2);
+    const bool selected = page == active;
+    if (selected) {
+      constexpr int w = 44, h = 34;
+      auto* selection = box(tab, (tabWidth - w) / 2, (tabBarHeight - h) / 2, w, h, activeNavigation, 11);
+      color(selection, lv_color_hex(night ? 0x795534 : 0x326749));
+    }
+    pageIcon(tab, page, (tabWidth - iconSize) / 2, (tabBarHeight - iconSize) / 2, selected);
     bind(tab, LV_EVENT_CLICKED, OpenPage, page);
     box(tab, 0, 0, tabWidth, 1, raised);
-    if (page == active) box(tab, (tabWidth - 20) / 2, 0, 20, 2, accent, 1);
   }
 }
 

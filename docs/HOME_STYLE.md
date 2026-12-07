@@ -1,10 +1,10 @@
 # Giao diện 320 × 240
 
-[Đối chiếu Trang chủ 2.2.43 trước và sau khi thêm thanh tab](home-tabs-v2.2.43.png) · [Bản mô phỏng tương tác của giao diện cũ](dark-theme/index.html)
+[Trang chủ với thanh điều hướng ở chế độ sáng và tối](navigation-day-night.png) · [Bản mô phỏng tương tác của giao diện cũ](dark-theme/index.html)
 
 Trong **Settings → Display & sound**, bấm nút chế độ để chuyển lần lượt **Theme Auto → Day Mode → Night Mode → Theme Auto**. Chọn **Day Mode** để dùng nền kem, chữ nâu và điểm nhấn xanh lá, hoặc **Night Mode** để dùng nền tím than với điểm nhấn hổ phách. DeskBuddy lưu lựa chọn trên thiết bị. **Theme Auto** theo giờ địa phương, chuyển sang ngày lúc 05:00 và sang đêm lúc 18:00, cùng mốc với icon thời tiết. Auto dùng giao diện đêm khi đang chờ đồng bộ giờ. Cả hai chế độ dùng độ sáng đã chọn trong **Display & sound** (10–100%). Tiếng chạm ở cả hai giao diện theo nút Sound On/Mute. Báo thức và lời nhắc theo cài đặt âm thanh của chúng.
 
-Các nút điều hướng dùng ký hiệu LVGL của bản kem. Biểu tượng thiết bị và ứng dụng dùng lại các hình khối tô màu của bộ cũ. Thanh tab dưới cùng dùng năm biểu tượng của menu gốc. Vạch màu phía trên biểu tượng đánh dấu trang đang mở. Chạm một tab hoặc vuốt ngang để đổi trang.
+Các nút điều hướng dùng ký hiệu LVGL của bản kem. Biểu tượng thiết bị và ứng dụng dùng lại các hình khối tô màu của bộ cũ. Thanh tab dưới cùng dùng năm biểu tượng của menu gốc. Tab đang mở có biểu tượng trắng trên nền bo góc, màu xanh lá đậm ban ngày và nâu hổ phách ban đêm. Chạm một tab hoặc vuốt ngang để đổi trang.
 
 Home đặt đồng hồ và ngày ở thẻ trái, nhiệt độ, tình trạng thời tiết và AQI ở thẻ phải. Chạm thẻ đồng hồ để mở **Hẹn giờ**. Chạm thẻ thời tiết để mở **Weather** với icon mặt trời và mây ở tiêu đề. Weather hiển thị vị trí, tình trạng, nhiệt độ, cảm giác thực, khả năng mưa, độ ẩm và gió. Thẻ **24 hours** tóm tắt nhiệt độ và lượng mưa tại ba mốc, còn thẻ **7 days** hiển thị biểu tượng thời tiết của hôm nay và hai ngày kế tiếp. Chạm từng thẻ để xem dự báo đầy đủ. Icon theo tình trạng thời tiết trên Home, Weather và Forecast dùng bộ ngày từ 05:00 đến 17:59 và bộ đêm từ 18:00 đến 04:59 theo giờ địa phương.
 
