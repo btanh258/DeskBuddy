@@ -3,6 +3,7 @@
 #pragma once
 #include <lvgl.h>
 #include "data.h"
+#include "nest_music.h"
 
 #ifdef DESKBUDDY_WOKWI
 void uiSimNextPage();
@@ -21,6 +22,7 @@ bool uiBlocksScheduledSleep();
 void uiSetSleepBacklight(bool entering);
 bool uiSleepGestureInProgress();
 void uiUpdateClock();           // every second
+void uiUpdateMusic(const MusicState& state);
 void uiUpdateWeather(const WeatherData &w);
 void uiUpdatePurifier(const PurifierData& data);
 void uiPurifierPowerDone();

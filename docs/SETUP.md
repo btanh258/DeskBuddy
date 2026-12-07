@@ -69,3 +69,7 @@ Từ 2.1.3, Release có `firmware.bin` dùng chung cho USB và Web OTA. Bản c�
 Trong **Devices**, chạm thẻ máy lọc để bật hoặc tắt nguồn, hoặc nhấn giữ để xem dữ liệu của Xiaomi Smart Air Purifier 4 (model `zhimi.airp.mb5`). **On · Auto** nghĩa là máy đang bật ở chế độ tự động. DeskBuddy đọc lại cả trạng thái nguồn lẫn chế độ sau khi gửi lệnh.
 
 Trong **DeskBuddy devices**, chọn **Enable**, nhập IP và token gồm 32 chữ số hex. **Disable** giữ thông tin để bật lại. **Clear** xóa cấu hình máy lọc đang dùng, kể cả khi bản ghi v1 được giữ để phục hồi firmware cũ. Có thể đặt `PURIFIER_NAME` và `PURIFIER_DEVICE_ID` trong cấu hình build riêng, với ID bằng 0 nếu chưa biết. PM2.5 cảm biến trong nhà hiển thị riêng với AQI ngoài trời.
+
+## Google Nest Mini
+
+Đặt DeskBuddy và loa trên cùng mạng LAN có hỗ trợ mDNS. DeskBuddy tự tìm thiết bị có model **Google Nest Mini** qua dịch vụ Google Cast và đọc trạng thái phát trên mạng nội bộ. Nếu tìm thấy nhiều loa cùng model, DeskBuddy chờ đến khi xác định được một loa duy nhất. Ứng dụng phát cần cung cấp trạng thái media qua Cast. Tên bài, nghệ sĩ và lệnh chuyển bài phụ thuộc vào dữ liệu ứng dụng gửi.

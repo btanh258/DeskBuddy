@@ -25,6 +25,7 @@
 #include "printer_power.h"
 #include "data.h"
 #include "runtime.h"
+#include "nest_music.h"
 #include "profile.h"
 #ifdef DESKBUDDY_WOKWI
 #include "sim_buttons.h"
@@ -79,11 +80,13 @@ enum Change : uint32_t {
   PurifierCommandDone = 1 << 11,
   UpdateStatusChanged = 1 << 12,
   IdlePowerPromptChanged = 1 << 13,
+  MusicChanged = 1 << 18,
   TuyaDoneBase = 1 << 14,  // Four consecutive bits, one per device.
 };
 
 struct Snapshot {
   uint32_t changes = 0;
+  MusicState music;
   WeatherData weather;
   PrinterData printer;
   BulbState bulb;
@@ -107,24 +110,32 @@ struct Snapshot {
 
 QueueHandle_t commands = nullptr;
 QueueHandle_t internetRequests = nullptr, internetResults = nullptr;
-enum class InternetPoll : uint8_t { Weather, AirQuality };
-struct InternetResult {
+enum class InternetPoll : uint8_t { Weather, AirQuality, Music };
+struct InternetRequest {
   InternetPoll kind;
+  MusicRequest music{};
+  uint32_t connection = 0;
+};
+struct InternetResult {
+  InternetRequest request;
+  MusicState music{};
   bool success = false;
   WeatherData data;
 };
 
 void internetLoop(void*) {
   for (;;) {
-    InternetPoll kind;
-    xQueueReceive(internetRequests, &kind, portMAX_DELAY);
-    InternetResult result{kind};
+    InternetRequest request;
+    xQueueReceive(internetRequests, &request, portMAX_DELAY);
+    const auto kind = request.kind;
+    InternetResult result{request};
 #ifdef DESKBUDDY_PROFILE
     const auto started = profileClock();
 #endif
-    result.success = kind == InternetPoll::Weather ? fetchWeather(result.data) : fetchAirQuality(result.data);
+    if (kind == InternetPoll::Music) result.success = readNestMusic(request.music, result.music);
+    else result.success = kind == InternetPoll::Weather ? fetchWeather(result.data) : fetchAirQuality(result.data);
 #ifdef DESKBUDDY_PROFILE
-    profileNetworkPoll(kind == InternetPoll::Weather ? "weather" : "aqi", profileClock() - started);
+    profileNetworkPoll(kind == InternetPoll::Music ? "music" : kind == InternetPoll::Weather ? "weather" : "aqi", profileClock() - started);
     profileInternetReport();
 #endif
     if (kind == InternetPoll::Weather) Serial.println(result.success ? "Forecast received" : "Forecast failed");
@@ -177,6 +188,7 @@ void paintNetwork(bool render, bool quietHours) {
   if ((render ? pendingPaint : changes) & (PrinterChanged | LightsChanged))
     uiUpdatePrinter(g_printerCache, view.plug);
   if (render) {
+    if (pendingPaint & MusicChanged) uiUpdateMusic(view.music);
     if (pendingPaint & WeatherChanged) uiUpdateWeather(view.weather);
     if (pendingPaint & PurifierChanged) uiUpdatePurifier(view.purifier);
     if (pendingPaint & PurifierCommandDone) uiPurifierPowerDone();
@@ -727,7 +739,9 @@ class NetworkService {
   bool lastPrinterError = false;
   char lastPrinterMessage[sizeof(network.printer.message)] = "";
   bool clockWasValid = false, mdns = false;
-  uint32_t polls[5] = {};
+  uint32_t polls[6] = {};
+  uint32_t connectionGeneration = 0;
+  MusicRequest queuedMusic;
   ForecastModel pollingModel = ForecastModel::IconGlobal;
   DisplayActivity pollingActivity = DisplayActivity::Visible;
   unsigned nextPoll = 0, nextTuya = 0;
@@ -826,6 +840,8 @@ class NetworkService {
   void disconnect() {
     if (!online) return;
     online = false;
+    queuedMusic = {};
+    network.music = {};
     githubCheckPending = githubInstallPending = printerReadback = false;
     githubCandidate = {};
     setUpdateAvailable(false);
@@ -847,7 +863,7 @@ class NetworkService {
     strlcpy(network.ip, "--", sizeof(network.ip));
     network.purifier.online = false;
     network.purifier.sampled = network.purifier.configured;
-    uint32_t changes = WifiChanged | PrinterChanged | LightsChanged | PurifierChanged;
+    uint32_t changes = WifiChanged | PrinterChanged | LightsChanged | PurifierChanged | MusicChanged;
     if (purifierConfirmLeft) {
       purifierConfirmLeft = 0;
       changes |= PurifierCommandDone;
@@ -858,6 +874,7 @@ class NetworkService {
 
   void connect() {
     online = true;
+    ++connectionGeneration;
     const uint32_t now = millis();
     for (auto& deadline : polls) deadline = now;
     strlcpy(network.ssid, WiFi.SSID().c_str(), sizeof(network.ssid));
@@ -1088,9 +1105,17 @@ class NetworkService {
     InternetResult result;
     if (xQueueReceive(internetResults, &result, 0) != pdTRUE) return;
     internetBusy = false;
-    if (!online) return;
+    if (!online || result.request.connection != connectionGeneration) return;
+    if (result.request.kind == InternetPoll::Music) {
+      const bool command = result.request.music.action != MusicAction::Status;
+      network.music = result.music;
+      publish(MusicChanged);
+      if (command && !result.success) notify("Music control unavailable");
+      polls[5] = millis() + (command ? 0 : result.music.session ? 4000 : 8000);
+      return;
+    }
     auto& cached = network.weather;
-    const bool forecast = result.kind == InternetPoll::Weather;
+    const bool forecast = result.request.kind == InternetPoll::Weather;
     if (forecast && result.data.model != forecastModel.load()) {
       polls[0] = millis();
       nextPoll = 0;
@@ -1114,8 +1139,10 @@ class NetworkService {
     publish(WeatherChanged);
   }
 
-  bool requestInternet(InternetPoll request) {
+  bool requestInternet(InternetPoll kind, MusicRequest music = {}) {
     if (internetBusy || githubCheckPending || githubInstallPending || !internetRequests) return false;
+    if (kind == InternetPoll::Music && web.isOpen()) return false;
+    const InternetRequest request{kind, music, connectionGeneration};
     internetBusy = xQueueSend(internetRequests, &request, 0) == pdTRUE;
     return internetBusy;
   }
@@ -1163,6 +1190,15 @@ class NetworkService {
 
   bool pollOne() {
     const uint32_t now = millis();
+    if (queuedMusic.action != MusicAction::Status) {
+      if (now - queuedMusic.queuedAt >= 5000) {
+        queuedMusic = {};
+        notify("Music control unavailable");
+      } else if (requestInternet(InternetPoll::Music, queuedMusic)) {
+        queuedMusic = {};
+        return true;
+      }
+    }
     const auto selectedModel = forecastModel.load();
     if (selectedModel != pollingModel) {
       pollingModel = selectedModel;
@@ -1179,7 +1215,7 @@ class NetworkService {
     }
     if (activity != pollingActivity) {
       if (activity == DisplayActivity::Visible) {
-        polls[2] = polls[3] = polls[4] = now;
+        polls[2] = polls[3] = polls[4] = polls[5] = now;
         nextTuya = 3;
       } else if (activity == DisplayActivity::Dark) {
         polls[3] = now + DarkTuyaInterval;
@@ -1240,7 +1276,7 @@ class NetworkService {
     clockWasValid = clockValid;
     const uint32_t tuyaInterval = activity == DisplayActivity::Visible ? TuyaInterval :
                                   activity == DisplayActivity::Dark ? DarkTuyaInterval : 4 * DarkTuyaInterval;
-    const uint32_t intervals[] = {WeatherInterval, AirInterval, PrinterInterval, tuyaInterval, purifierPollInterval()};
+    const uint32_t intervals[] = {WeatherInterval, AirInterval, PrinterInterval, tuyaInterval, purifierPollInterval(), 8000};
     constexpr unsigned count = sizeof(intervals) / sizeof(intervals[0]);
     for (unsigned offset = 0; offset < count; ++offset) {
       const unsigned index = (nextPoll + offset) % count;
@@ -1251,6 +1287,8 @@ class NetworkService {
       if (index < 2) {
         const auto kind = index == 0 ? InternetPoll::Weather : InternetPoll::AirQuality;
         if (!requestInternet(kind)) continue;
+      } else if (index == 5) {
+        if (!mdns || activity != DisplayActivity::Visible || !requestInternet(InternetPoll::Music)) continue;
       } else if (index == 3) {
         pollLight(nextTuya);
         if (activity != DisplayActivity::ExtendedDark) nextTuya = (nextTuya + 1) % 4;
@@ -1497,6 +1535,14 @@ class NetworkService {
         printerResponse = printerPost("/printer/print/cancel");
         printer = true;
         break;
+      case Action::NestMusic:
+        if (static_cast<uint32_t>(command.b) != network.music.session || !network.music.session ||
+            queuedMusic.action != MusicAction::Status || millis() - command.queuedAt >= 5000) {
+          notify("Music control unavailable");
+        } else {
+          queuedMusic = {static_cast<MusicAction>(command.a), network.music.session, command.queuedAt};
+        }
+        return;
       case Action::GithubCheckUpdate:
         if (!githubInstallPending) githubCheckPending = true;
         return;
@@ -1698,7 +1744,7 @@ void setup() {
 
   snapshotLock = xSemaphoreCreateMutex();
   commands = xQueueCreate(8, sizeof(Command));
-  internetRequests = xQueueCreate(1, sizeof(InternetPoll));
+  internetRequests = xQueueCreate(1, sizeof(InternetRequest));
   internetResults = xQueueCreate(1, sizeof(InternetResult));
   if (!internetRequests || !internetResults ||
       xTaskCreatePinnedToCore(internetLoop, "deskbuddy-http", 8192, nullptr, 1,

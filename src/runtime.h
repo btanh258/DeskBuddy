@@ -20,7 +20,8 @@ enum class NetworkAction {
   GithubInstallUpdate,
   EnableWebUpdate,
   WifiSetup,
-  WifiCancelSetup
+  WifiCancelSetup,
+  NestMusic
 };
 
 inline constexpr int BulbOffDelays[] = {5, 10, 30, 60};

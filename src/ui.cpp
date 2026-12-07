@@ -52,7 +52,7 @@ Page adjacentTab(Page page, int direction) {
   return mainTabs[(index + tabCount + direction) % tabCount];
 }
 
-enum class View { Main, Weather, Purifier, Hourly, Daily, Bulb, BulbPresets, BulbTimer, Terrarium, FishTank, Plug, PrintDetails, PrintJob, PrintStatus,
+enum class View { Main, Music, Weather, Purifier, Hourly, Daily, Bulb, BulbPresets, BulbTimer, Terrarium, FishTank, Plug, PrintDetails, PrintJob, PrintStatus,
                   WorkReminders, Medicine, Stopwatch, Alarms, Presets, Display, Wifi, Update, SleepSettings, Language, ForecastModelSettings };
 constexpr bool isTimerTab(View tab) {
   return tab == View::Main || tab == View::Stopwatch || tab == View::Alarms;
@@ -71,7 +71,7 @@ enum Control {
   Backlight, FlipDisplay, SoundToggle, WorkToggle, WorkPause, WaterPlus,
   MedCount, MedTime, MedToggle, ReminderDone, ReminderSnooze,
   TimeEditHour, TimeEditMinute, TimeEditDone, TimeEditCancel, AwakeMode, CycleTheme, SetLanguage,
-  SleepToggle, SleepTime, SleepOptions, SleepAction, SleepDismiss, SetForecastModel, OpenView, OpenPage
+  SleepToggle, SleepTime, SleepOptions, SleepAction, SleepDismiss, SetForecastModel, MusicControl, OpenView, OpenPage
 };
 static_assert(OpenPage < 64 && PageCount <= 8);
 enum class PrintConfirm { None, Pause, Cancel };
@@ -92,7 +92,9 @@ constexpr char Celsius[] = "\xC2\xB0" "C";
 constexpr char TempCelsius[] = "Temp \xC2\xB0" "C";
 constexpr const char* weekdays[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
 
+MusicState music;
 struct Fields {
+  lv_obj_t *musicBadge, *track, *artist, *playPause, *previousTrack, *nextTrack, *volume, *quieter, *louder;
   lv_obj_t *clock, *date, *temp, *weather, *weatherArt, *location, *air, *airPill, *forecastTitle;
   lv_obj_t* lunar;
   lv_obj_t *weatherValue[4];
@@ -900,6 +902,7 @@ void buildTabBar() {
 
 void viewIcon(lv_obj_t* parent, View icon, int x, int y) {
   switch (icon) {
+    case View::Music: iconLabel(parent, x, y, {LV_SYMBOL_AUDIO, accent}); break;
     case View::Weather: case View::ForecastModelSettings: illustrate(parent, x, y, Artwork::Weather); break;
     case View::Purifier: illustrate(parent, x, y, Artwork::Purifier); break;
     case View::Terrarium: illustrate(parent, x, y, Artwork::Plant); break;
@@ -1082,7 +1085,63 @@ void buildPurifier() {
   }
 }
 
+bool musicFresh() {
+  return music.session && millis() - music.sampledAt < 18000;
+}
+
+void paintMusic() {
+  const bool fresh = musicFresh();
+  if (fields.musicBadge) {
+    const bool playing = fresh && music.playing;
+    hidden(fields.musicBadge, !playing);
+    const char* title = *music.title ? music.title : tr("Now playing");
+    putRaw(lv_obj_get_child(fields.musicBadge, 0), playing ? title : "");
+  }
+  if (!fields.track) return;
+  if (!fresh) {
+    view = View::Main;
+    rebuild = true;
+    return;
+  }
+  putRaw(fields.track, *music.title ? music.title : tr("Nest Mini"));
+  putRaw(fields.artist, *music.artist ? music.artist : tr(music.playing ? "Now playing" : "Paused"));
+  auto* symbol = lv_obj_get_child(fields.playPause, 0);
+  putRaw(symbol, music.playing ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
+  enabled(fields.playPause, !music.playing || music.canPause);
+  enabled(fields.previousTrack, music.previous);
+  enabled(fields.nextTrack, music.next);
+  enabled(fields.quieter, music.volume > 0);
+  enabled(fields.louder, music.volume >= 0 && music.volume < 100);
+  if (music.volume >= 0) format(fields.volume, "%d%%", music.volume);
+  else putRaw(fields.volume, "--");
+}
+
+void buildMusic() {
+  header("Nest Mini");
+  fields.track = label(body, "", margin, 60, contentWidth, &desk_font_vi_20, text, LV_TEXT_ALIGN_CENTER);
+  fields.artist = label(body, "", margin, 88, contentWidth, &desk_font_vi_14, muted, LV_TEXT_ALIGN_CENTER);
+  auto control = [](const char* symbol, int x, int y, int w, MusicAction action, Ink fill) {
+    auto* b = button(body, symbol, x, y, w, touchHeight, MusicControl, static_cast<int>(action), fill);
+    auto* l = lv_obj_get_child(b, 0);
+    lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0);
+    lv_obj_set_height(l, lv_font_montserrat_20.line_height);
+    return b;
+  };
+  fields.previousTrack = control(LV_SYMBOL_PREV, 28, 120, 76, MusicAction::Previous, surface);
+  fields.playPause = control(LV_SYMBOL_PLAY, 114, 120, 92, MusicAction::Pause, activeNavigation);
+  fields.nextTrack = control(LV_SYMBOL_NEXT, 216, 120, 76, MusicAction::Next, surface);
+  fields.quieter = control(LV_SYMBOL_MINUS, 28, 180, 64, MusicAction::Quieter, surface);
+  fields.louder = control(LV_SYMBOL_PLUS, 228, 180, 64, MusicAction::Louder, surface);
+  label(body, "Volume", 98, 178, 124, &lv_font_montserrat_12, muted, LV_TEXT_ALIGN_CENTER);
+  fields.volume = label(body, "", 98, 196, 124, &lv_font_montserrat_20, text, LV_TEXT_ALIGN_CENTER);
+  paintMusic();
+}
+
 void buildHome() {
+  if (view == View::Music) {
+    buildMusic();
+    return;
+  }
   if (view == View::Weather) {
     buildWeatherOverview();
     return;
@@ -1135,6 +1194,17 @@ void buildHome() {
   buttonColors(climate, surface);
   bind(climate, LV_EVENT_CLICKED, OpenView, static_cast<int>(View::Weather));
 
+  constexpr int badgeWidth = cardWidth - 10, titleX = 28;
+  fields.musicBadge = button(timeCard, "", 5, 6, badgeWidth, touchHeight, OpenView,
+                            static_cast<int>(View::Music), selectedSurface);
+  auto* title = lv_obj_get_child(fields.musicBadge, 0);
+  lv_obj_set_style_text_font(title, &desk_font_vi_14, 0);
+  lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_LEFT, 0);
+  lv_obj_set_size(title, badgeWidth - titleX - 6, desk_font_vi_14.line_height);
+  lv_obj_align(title, LV_ALIGN_LEFT_MID, titleX, 0);
+  symbolLabel(fields.musicBadge, 5, (touchHeight - uiFont(&lv_font_montserrat_14)->line_height) / 2,
+              19, &lv_font_montserrat_14, {LV_SYMBOL_AUDIO, accent});
+  paintMusic();
   fields.clock = label(timeCard, "--:--", 2, 58, cardWidth - 4, &lv_font_montserrat_48, text, LV_TEXT_ALIGN_CENTER);
   fields.date = label(timeCard, "Syncing time", 4, 114, cardWidth - 8, &lv_font_montserrat_16, muted, LV_TEXT_ALIGN_CENTER);
   fields.lunar = label(timeCard, "", 4, 139, cardWidth - 8, &lv_font_montserrat_14, muted, LV_TEXT_ALIGN_CENTER);
@@ -1947,6 +2017,7 @@ void interact(lv_event_t* event) {
 
     case OpenView: {
       const auto target = static_cast<View>(argument);
+      if (target == View::Music && (!musicFresh() || !music.playing)) break;
       if (view != target) {
         if (eventCode == LV_EVENT_LONG_PRESSED) {
           uiCancelSwipe();
@@ -1957,6 +2028,13 @@ void interact(lv_event_t* event) {
         view = target;
         rebuild = true;
       }
+      break;
+    }
+    case MusicControl: {
+      if (!musicFresh() || active != Home || view != View::Music) break;
+      auto action = static_cast<MusicAction>(argument);
+      if (action == MusicAction::Pause && !music.playing) action = MusicAction::Play;
+      request(NetworkAction::NestMusic, static_cast<int>(action), static_cast<int>(music.session));
       break;
     }
     case OpenPage: pendingPage = argument; break;
@@ -2590,7 +2668,13 @@ void renderNotice(bool arriving) {
 }
 }  // namespace
 
+void uiUpdateMusic(const MusicState& state) {
+  music = state;
+  paintMusic();
+}
+
 void uiUpdateClock() {
+  if (music.session && !musicFresh()) uiUpdateMusic({});
   const time_t now = time(nullptr);
   const bool afterDark = useNightTheme(now);
   // Wait for the release or dismissal so a palette change cannot interrupt an action.
