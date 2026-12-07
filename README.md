@@ -1,14 +1,14 @@
 # DeskBuddy
 
-DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết, lịch âm và tin trong ngày, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL hiển thị ngang ở độ phân giải 320 × 240. Chọn **English** hoặc **Tiếng Việt** trong **Settings → System → Language**. Phiên bản hiện tại là **2.2.15**.
+DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết, lịch âm và tin trong ngày, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL hiển thị ngang ở độ phân giải 320 × 240. Chọn **English** hoặc **Tiếng Việt** trong **Settings → System → Language**. Phiên bản hiện tại là **2.2.44**.
 
-![Sáu màn hình của DeskBuddy 2.2.5 với dữ liệu mẫu](docs/preview.png)
+![Năm trang chính và màn hình Hẹn giờ với dữ liệu mẫu](docs/tabs-v2.2.43.png)
 
-[Ảnh giao diện sáng và tối](docs/dark-theme/preview.png) · [Bản phát hành 2.2.15](https://github.com/btanh258/DeskBuddy/releases/tag/v2.2.15)
+[Thanh điều hướng ở giao diện sáng và tối](docs/home-tabs-v2.2.43.png) · [Bản phát hành 2.2.44](https://github.com/btanh258/DeskBuddy/releases/tag/v2.2.44)
 
 ## Sáu màn hình
 
-Vuốt ngang trên trang chính hoặc chọn **Menu** để chuyển thẳng tới một trong sáu trang. Dùng **Back** để rời trang chi tiết. Dùng các nút có tên mục để chuyển phần trong **Bedroom options** và **Print details**.
+Chạm tab hoặc vuốt ngang theo thứ tự **Thiết bị → Máy in 3D → Trang chủ → Làm việc → Cài đặt**. Chạm thẻ đồng hồ trên **Trang chủ** để mở **Hẹn giờ**. Dùng **Back** để rời trang chi tiết. Dùng các nút có tên mục để chuyển phần trong **Bedroom options** và **Print details**.
 
 | Màn hình | Chức năng |
 | --- | --- |

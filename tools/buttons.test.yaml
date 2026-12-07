@@ -4,7 +4,7 @@ author: DeskBuddy
 steps:
   - wait-serial: 'loop ms='
   - set-control: {part-id: btn1, name: pressed, value: 1}
-  - wait-serial: 'Page shown 1'
+  - wait-serial: 'Page shown 3'
   - delay: 80ms
   - set-control: {part-id: btn1, name: pressed, value: 0}
   - delay: 80ms

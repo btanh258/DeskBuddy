@@ -1,5 +1,4 @@
-// Desk Buddy â€” LVGL UI: 6 tiles, swipe left/right.
-//   0 Home | 1 Lights | 2 Printer | 3 Work | 4 Timer | 5 Settings
+// DeskBuddy — five main tabs. Tap the Home clock card to open Timer.
 // English and Vietnamese use the same navigation and controls.
 #pragma once
 #include <lvgl.h>

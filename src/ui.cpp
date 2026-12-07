@@ -34,6 +34,7 @@ constexpr int width = 320, height = 240;
 constexpr int margin = 8, contentWidth = width - 2 * margin;
 constexpr int bodyTop = 48;
 constexpr int contentTop = 60, touchHeight = 44, actionHeight = 48, footerY = 184;
+constexpr int tabBarHeight = touchHeight;
 constexpr int cardRadius = 10, dialogRadius = 12, rowHeight = 52;
 constexpr int rowIconInset = 10, rowTextInset = 40;
 constexpr int printerMetricsCenter = 122;
@@ -41,13 +42,21 @@ constexpr int layerTextWidth = 113;
 constexpr int timeLeftTextWidth = 114;
 
 enum Page { Home, Lights, Printer, Work, Timer, Settings, PageCount };
-enum class View { Main, Menu, Weather, Purifier, Hourly, Daily, Bulb, BulbPresets, BulbTimer, Terrarium, FishTank, Plug, PrintDetails, PrintJob, PrintStatus,
+constexpr Page mainTabs[] = {Lights, Printer, Home, Work, Settings};
+constexpr int tabCount = sizeof(mainTabs) / sizeof(mainTabs[0]);
+static_assert(width % tabCount == 0);
+
+Page adjacentTab(Page page, int direction) {
+  const Page parent = page == Timer ? Home : page;
+  const auto index = std::find(mainTabs, mainTabs + tabCount, parent) - mainTabs;
+  return mainTabs[(index + tabCount + direction) % tabCount];
+}
+
+enum class View { Main, Weather, Purifier, Hourly, Daily, Bulb, BulbPresets, BulbTimer, Terrarium, FishTank, Plug, PrintDetails, PrintJob, PrintStatus,
                   WorkReminders, Medicine, Stopwatch, Alarms, Presets, Display, Wifi, Update, SleepSettings, Language, ForecastModelSettings };
 constexpr bool isTimerTab(View tab) {
   return tab == View::Main || tab == View::Stopwatch || tab == View::Alarms;
 }
-const char* const pageNames[] = {"Home", "Devices", "3D Printer", "Work", "Timer", "Settings"};
-static_assert(sizeof(pageNames) / sizeof(pageNames[0]) == PageCount);
 enum Device { Bedroom, Terrarium, FishTank, PrinterPlug, AirPurifier, DeviceCount };
 struct DeviceTile { const char* title; Artwork icon; View options; };
 constexpr DeviceTile deviceTiles[] = {
@@ -107,7 +116,6 @@ struct Fields {
 Page active = Home;
 View view = View::Main;
 View timerTab = View::Main;
-View menuReturn = View::Main;
 View bulbTimerReturn = View::Bulb;
 int pendingPage = -1;
 bool rain = false, rebuild = false;
@@ -381,7 +389,7 @@ void format(lv_obj_t* object, const char* fmt, Args... args) {
   putRaw(object, buffer);
 }
 
-constexpr ColoredIcon menuIcon{LV_SYMBOL_BARS, accent}, backIcon{LV_SYMBOL_LEFT, accent};
+constexpr ColoredIcon backIcon{LV_SYMBOL_LEFT, accent};
 constexpr ColoredIcon soundIcon{LV_SYMBOL_VOLUME_MID, purple}, wifiIcon{LV_SYMBOL_WIFI, blue};
 constexpr ColoredIcon updateIcon{LV_SYMBOL_DOWNLOAD, amber}, bellIcon{LV_SYMBOL_BELL, amber};
 constexpr ColoredIcon eyeIcon{LV_SYMBOL_EYE_OPEN, accent}, waterIcon{LV_SYMBOL_TINT, blue};
@@ -868,9 +876,25 @@ void pageIcon(lv_obj_t* parent, Page page, int x, int y, bool selected = false) 
   else illustrate(parent, x, y, icons[page], ink);
 }
 
+void buildTabBar() {
+  constexpr int tabWidth = width / tabCount;
+  constexpr int iconSize = 28;
+  auto* bar = box(body, 0, bodyTop, width, tabBarHeight, canvas);
+  lv_obj_align(bar, LV_ALIGN_BOTTOM_MID, 0, 0);
+  for (int i = 0; i < tabCount; ++i) {
+    const Page page = mainTabs[i];
+    auto* tab = box(bar, i * tabWidth, 0, tabWidth, tabBarHeight, canvas);
+    lv_obj_add_flag(tab, LV_OBJ_FLAG_CLICKABLE);
+    color(tab, selectedSurface, LV_STATE_PRESSED);
+    pageIcon(tab, page, (tabWidth - iconSize) / 2, (tabBarHeight - iconSize) / 2);
+    bind(tab, LV_EVENT_CLICKED, OpenPage, page);
+    box(tab, 0, 0, tabWidth, 1, raised);
+    if (page == active) box(tab, (tabWidth - 20) / 2, 0, 20, 2, accent, 1);
+  }
+}
+
 void viewIcon(lv_obj_t* parent, View icon, int x, int y) {
   switch (icon) {
-    case View::Menu: iconLabel(parent, x, y, menuIcon); break;
     case View::Weather: case View::ForecastModelSettings: illustrate(parent, x, y, Artwork::Weather); break;
     case View::Purifier: illustrate(parent, x, y, Artwork::Purifier); break;
     case View::Terrarium: illustrate(parent, x, y, Artwork::Plant); break;
@@ -923,7 +947,7 @@ void viewTab(const char* title, int x, int w, View target) {
   viewButton(title, x, contentTop, w, touchHeight, target, view == target ? activeNavigation : surface);
 }
 
-void header(const char* title, bool back = false) {
+void header(const char* title) {
   constexpr int titleX = 42, controlX = 232, controlWidth = 80;
   constexpr int extraX = 138, extraWidth = 90;
   static const char* lastTitle = nullptr;
@@ -932,8 +956,8 @@ void header(const char* title, bool back = false) {
   static UiLanguage lastLanguage = UiLanguage::English;
   static bool lastForecastMode = false, lastNight = false;
   const bool weatherDetail = view == View::Hourly || view == View::Daily;
-  const View target = !back ? View::Menu : view == View::Menu ? menuReturn :
-                      weatherDetail ? View::Weather :
+  const bool backToClock = active == Timer && isTimerTab(view);
+  const View target = weatherDetail ? View::Weather :
                       view == View::BulbTimer ? bulbTimerReturn : View::Main;
   const View icon = view == View::Daily ? View::Hourly : view;
   const bool forecastMode = view == View::Hourly;
@@ -951,24 +975,20 @@ void header(const char* title, bool back = false) {
   viewIcon(headerPanel, icon, margin + 1, 13);
   const int titleWidth = forecastMode ? extraX - titleX - 4 : controlX - titleX - margin;
   const lv_font_t* titleFont = &lv_font_montserrat_20;
-  int titleY = back ? 17 : 10;
+  int titleY = 17;
   if (vietnamese()) {
     const auto* visibleTitle = tr(title);
     for (const auto* size : {&lv_font_montserrat_20, &lv_font_montserrat_16, &lv_font_montserrat_14}) {
       titleFont = size;
       if (lv_txt_get_width(visibleTitle, strlen(visibleTitle), uiFont(size), 0, LV_TEXT_FLAG_NONE) <= titleWidth) break;
     }
-    if (back) titleY = margin + (touchHeight - uiFont(titleFont)->line_height) / 2;
+    titleY = margin + (touchHeight - uiFont(titleFont)->line_height) / 2;
   }
   label(headerPanel, title, titleX, titleY, titleWidth, titleFont);
-  if (!back) {
-    for (int i = 0; i < PageCount; ++i)
-      box(headerPanel, titleX + i * 12, 39, 9, 3, i == active ? accent : raised, 1);
-  }
-  auto* navigation = button(headerPanel, back ? "Back" : "Menu",
-                            controlX, margin, controlWidth, touchHeight, OpenView, static_cast<int>(target), surface,
-                            back ? backIcon : menuIcon);
-  if (back && vietnamese()) {
+  const int destination = backToClock ? static_cast<int>(Home) : static_cast<int>(target);
+  auto* navigation = button(headerPanel, "Back", controlX, margin, controlWidth, touchHeight,
+                            backToClock ? OpenPage : OpenView, destination, surface, backIcon);
+  if (vietnamese()) {
     auto* caption = lv_obj_get_child(navigation, 0);
     lv_obj_set_style_text_font(caption, &desk_font_vi_14, 0);
     lv_obj_set_height(caption, desk_font_vi_14.line_height);
@@ -980,17 +1000,6 @@ void header(const char* title, bool back = false) {
     const auto* font = uiFont(&lv_font_montserrat_14);
     lv_obj_set_style_text_font(modeLabel, font, 0);
     lv_obj_set_height(modeLabel, font->line_height);
-  }
-}
-
-void buildMenu() {
-  header("Menu", true);
-  for (int i = 0; i < PageCount; ++i) {
-    const bool selected = i == active;
-    auto* item = button(body, "", margin + 156 * (i % 2), contentTop + (rowHeight + margin) * (i / 2),
-                        148, rowHeight, OpenPage, i, selected ? activeNavigation : surface);
-    pageIcon(item, static_cast<Page>(i), rowIconInset, (rowHeight - 28) / 2, selected);
-    alignButtonText(item, pageNames[i], 148);
   }
 }
 
@@ -1006,7 +1015,7 @@ lv_obj_t* forecastSummaryCard(const char* title, int x, int y, View target) {
 }
 
 void buildWeatherOverview() {
-  header("Weather", true);
+  header("Weather");
   constexpr int currentHeight = 51, metricsHeight = 38;
   constexpr int metricsY = contentTop + currentHeight + 6;
   constexpr int forecastY = metricsY + metricsHeight + 6;
@@ -1051,7 +1060,7 @@ void buildWeatherOverview() {
 }
 
 void buildPurifier() {
-  header("Purifier", true);
+  header("Purifier");
   constexpr int pmHeight = footerY - margin - contentTop;
   auto* pm = box(body, margin, contentTop, contentWidth, pmHeight, selectedSurface, cardRadius);
   fields.purifierName = label(pm, purifierData.name, 10, 12, contentWidth - 20, &lv_font_montserrat_16);
@@ -1075,7 +1084,7 @@ void buildHome() {
   }
   if (view == View::Hourly || view == View::Daily) {
     const bool hourly = view == View::Hourly;
-    header("Forecast", true);
+    header("Forecast");
     viewTab("24 hours", margin, weatherTabWidth, View::Hourly);
     viewTab("7 days", margin + weatherTabWidth + margin, weatherTabWidth, View::Daily);
     auto* chart = box(body, margin, weatherContentTop, contentWidth, weatherContentHeight, surface, cardRadius);
@@ -1108,12 +1117,14 @@ void buildHome() {
     return;
   }
 
-  header("Home");
   constexpr int cardWidth = (contentWidth - margin) / 2;
   constexpr int rightX = margin + cardWidth + margin;
   constexpr int cardHeight = height - contentTop - margin;
   constexpr int innerWidth = cardWidth - 2 * margin;
   auto* timeCard = box(body, margin, contentTop, cardWidth, cardHeight, surface, cardRadius);
+  lv_obj_add_flag(timeCard, LV_OBJ_FLAG_CLICKABLE);
+  buttonColors(timeCard, surface);
+  bind(timeCard, LV_EVENT_CLICKED, OpenPage, Timer);
   auto* climate = box(body, rightX, contentTop, cardWidth, cardHeight, surface, cardRadius);
   lv_obj_add_flag(climate, LV_OBJ_FLAG_CLICKABLE);
   buttonColors(climate, surface);
@@ -1144,7 +1155,7 @@ lv_obj_t* timeButton(lv_obj_t* parent, int x, int y, int w, int h, Control actio
 
 void buildTimer() {
   if (view == View::Presets) {
-    header("Add time", true);
+    header("Add time");
     fields.countdown = label(body, "--:--", margin, 62, contentWidth, &lv_font_montserrat_28,
                              text, LV_TEXT_ALIGN_CENTER);
     constexpr struct { const char* label; int seconds; } presets[] = {
@@ -1230,7 +1241,7 @@ void buildLights() {
   }
   if (view == View::Terrarium || view == View::FishTank) {
     const Device device = view == View::Terrarium ? Terrarium : FishTank;
-    header(deviceTiles[device].title, true);
+    header(deviceTiles[device].title);
     auto* card = box(body, margin, contentTop, contentWidth, 112, surface, cardRadius);
     label(card, "LAN connection", 12, 24, contentWidth - 24, &lv_font_montserrat_14, muted);
     fields.switchConnection = label(card, "Offline", 12, 49, contentWidth - 24,
@@ -1240,7 +1251,7 @@ void buildLights() {
     return;
   }
   if (view == View::BulbTimer) {
-    header("Bulb off timer", true);
+    header("Bulb off timer");
     fields.bulbTimerStatus = label(body, "", margin, 54, contentWidth, &lv_font_montserrat_20,
                                   text, LV_TEXT_ALIGN_CENTER);
     constexpr int delayWidth = (contentWidth - margin) / 2;
@@ -1257,7 +1268,7 @@ void buildLights() {
   }
   if (view == View::Bulb || view == View::BulbPresets) {
     const bool presets = view == View::BulbPresets;
-    header(presets ? "Bulb presets" : "Bedroom options", true);
+    header(presets ? "Bulb presets" : "Bedroom options");
     if (presets) {
       const char* names[] = {"Warm", "Cool", "Red", "Green", "Blue"};
       constexpr Ink colors[] = {warmWhite, coolWhite, danger, green, blue};
@@ -1288,7 +1299,7 @@ void buildLights() {
     return;
   }
   if (view == View::Plug) {
-    header("Printer plug", true);
+    header("Printer plug");
     auto* card = box(body, margin, contentTop, contentWidth, footerY - margin - contentTop, surface, cardRadius);
     fields.plugReason = label(card, "", 10, 6, 284, &lv_font_montserrat_20);
     fields.plugTemps = label(card, "", 10, 37, 284);
@@ -1298,7 +1309,6 @@ void buildLights() {
     fields.lightStatus[PrinterPlug] = lv_obj_get_child(fields.device[PrinterPlug], 0);
     return;
   }
-  header(pageNames[Lights]);
   constexpr int tileWidth = (contentWidth - margin) / 2;
   constexpr int tileTop = 76, tileStep = (footerY - tileTop) / 2;
   label(body, vietnamese() ? "Chạm để bật/tắt  " LV_SYMBOL_BULLET "  Giữ để tùy chỉnh" :
@@ -1313,7 +1323,7 @@ void buildLights() {
 
 void buildPrinter() {
   if (view == View::PrintDetails || view == View::PrintJob || view == View::PrintStatus) {
-    header("Print details", true);
+    header("Print details");
     viewTab("Metrics", margin, 96, View::PrintDetails);
     viewTab("Job", 112, 96, View::PrintJob);
     viewTab("Status", 216, 96, View::PrintStatus);
@@ -1340,7 +1350,6 @@ void buildPrinter() {
                                  PrinterCancel, 0, danger);
     return;
   }
-  header(pageNames[Printer]);
   fields.printerState = label(body, "Offline", 12, 62, 152, &lv_font_montserrat_20);
   lv_label_set_long_mode(fields.printerState, LV_LABEL_LONG_WRAP);
   lv_obj_set_height(fields.printerState, 2 * uiFont(&lv_font_montserrat_20)->line_height);
@@ -1471,7 +1480,7 @@ void settingsTile(int column, int row, View target, const char* title, const cha
 
 void buildSettings() {
   if (view == View::Display) {
-    header("Personalize", true);
+    header("Personalize");
     fields.brightnessValue = label(body, "", 12, 63, 296);
     showBrightness(fields.brightnessValue);
     auto* brightness = slider(body, 25, 103, 270, 10, displayBrightness, Backlight, LV_EVENT_VALUE_CHANGED);
@@ -1481,7 +1490,7 @@ void buildSettings() {
     updateSoundButton(button(body, "", margin, footerY, contentWidth, actionHeight, SoundToggle));
     lv_obj_update_layout(body);
   } else if (view == View::SleepSettings) {
-    header("Sleep mode", true);
+    header("Sleep mode");
     auto* sleep = box(body, margin, contentTop, contentWidth, rowHeight, surface, cardRadius);
     label(sleep, "Sleep schedule", 14, 16, 194);
     auto* toggle = button(sleep, "", 214, 4, 82, touchHeight, SleepToggle);
@@ -1495,7 +1504,7 @@ void buildSettings() {
     updateAwakeCaption(button(body, "", margin, footerY, contentWidth, actionHeight, AwakeMode));
 #endif
   } else if (view == View::Language) {
-    header("Language", true);
+    header("Language");
     const char* names[] = {"English", "Tiếng Việt"};
     for (int i = 0; i < 2; ++i) {
       const bool selected = i == static_cast<int>(uiLanguage.load());
@@ -1508,7 +1517,7 @@ void buildSettings() {
       }
     }
   } else if (view == View::ForecastModelSettings) {
-    header("Forecast model", true);
+    header("Forecast model");
     const char* names[] = {"Auto", "ICON Global", "GFS Global"};
     const auto currentModel = forecastModel.load();
     for (int i = 0; i < 3; ++i) {
@@ -1519,7 +1528,7 @@ void buildSettings() {
                                 &lv_font_montserrat_16, {LV_SYMBOL_OK, onFill});
     }
   } else if (view == View::Wifi) {
-    header("Wi-Fi", true);
+    header("Wi-Fi");
     fields.wifi = paragraph(body, 12, 57, 296, 32);
     fields.ip = label(body, "", 12, 90, 296, &lv_font_montserrat_14);
     fields.wifiDetail = label(body, "", 12, 107, 296, &lv_font_montserrat_14);
@@ -1532,7 +1541,7 @@ void buildSettings() {
 #endif
     updateSettingsWifi();
   } else if (view == View::Update) {
-    header("Firmware update", true);
+    header("Firmware update");
     label(body, "DeskBuddy v" DESKBUDDY_VERSION, 12, 59, 296);
 #ifdef DESKBUDDY_WOKWI
     fields.status = paragraph(body, 12, 93, 296, 82);
@@ -1549,7 +1558,6 @@ void buildSettings() {
 #endif
     updateSettingsUpdateStatus();
   } else {
-    header("Settings");
     settingsTile(0, 0, View::Display, "Personalize", "Brightness & volume");
     settingsTile(1, 0, View::SleepSettings, "Sleep mode", "Timeout & schedule");
     settingsTile(0, 1, View::Language, "Language", vietnamese() ? "Tiếng Việt" : "English");
@@ -1561,7 +1569,7 @@ void buildSettings() {
 
 void buildWork() {
   if (view == View::Medicine) {
-    header("Medicine", true);
+    header("Medicine");
     label(body, "Doses", 12, 73, 140);
     fields.medCount = button(body, "", 164, contentTop, 148, touchHeight, MedCount, 1, activeNavigation);
     for (int i = 0; i < WORK_MED_MAX; ++i) {
@@ -1578,7 +1586,7 @@ void buildWork() {
     return;
   }
   if (view == View::WorkReminders) {
-    header("Work reminders", true);
+    header("Work reminders");
     constexpr int rowStep = rowHeight + margin;
     constexpr int textWidth = contentWidth - rowTextInset - margin;
     auto* move = box(body, margin, contentTop, contentWidth, rowHeight, surface, cardRadius);
@@ -1594,7 +1602,6 @@ void buildWork() {
     wrappedLabel(eyes, "Every 20 min, look 20 ft away for 20 s.", rowTextInset, 28, textWidth, &lv_font_montserrat_12, muted);
     return;
   }
-  header("Work");
   fields.workTime = label(body, "00:00", 12, 56, 172, &lv_font_montserrat_48);
   lv_label_set_long_mode(fields.workTime, LV_LABEL_LONG_CLIP);
   illustrate(body, 282, 95, Artwork::Water);
@@ -1616,10 +1623,11 @@ void rebuildPage() {
   stopwatchRenderedHundredths = -1;
   lv_obj_clean(body);
   fields = Fields{};
-  if (view == View::Menu) {
-    buildMenu();
-    return;
-  }
+  const bool showTabs = active != Timer && view == View::Main;
+  hidden(headerPanel, showTabs);
+  const int top = showTabs ? bodyTop - tabBarHeight : bodyTop;
+  lv_obj_set_y(body, top);
+  lv_obj_set_height(body, height - top);
   switch (active) {
     case Home:
       buildHome();
@@ -1648,6 +1656,7 @@ void rebuildPage() {
     case PageCount:
       break;
   }
+  if (showTabs) buildTabBar();
 #ifdef DESKBUDDY_WOKWI
   Serial.printf("Page shown %d\n", static_cast<int>(active));
 #endif
@@ -1938,7 +1947,6 @@ void interact(lv_event_t* event) {
           uiCancelSwipe();
           lv_indev_wait_release(lv_indev_get_act());
         }
-        if (target == View::Menu) menuReturn = view;
         if (target == View::BulbTimer) bulbTimerReturn = view;
         if (active == Timer && isTimerTab(target)) timerTab = target;
         view = target;
@@ -2152,7 +2160,7 @@ void interact(lv_event_t* event) {
 #ifdef DESKBUDDY_WOKWI
 void uiSimNextPage() {
   if (sleepActions) closeSleepActions();
-  else if (!uiModalBusy()) pendingPage = (active + 1) % PageCount;
+  else if (!uiModalBusy()) pendingPage = adjacentTab(active, 1);
 }
 
 // Sim only: act as if the dialog's primary button was tapped (Start /
@@ -2256,7 +2264,7 @@ bool uiTrackSwipe(lv_indev_t* input, lv_indev_data_t& sample) {
     return false;
   }
 
-  pendingPage = (active + (dx < 0 ? 1 : PageCount - 1)) % PageCount;
+  pendingPage = adjacentTab(active, dx < 0 ? 1 : -1);
 #ifdef DESKBUDDY_PROFILE
   profileInput();
 #endif
@@ -2766,7 +2774,7 @@ void updateWeatherOverview(const WeatherData& current) {
 
 void uiUpdateWeather(const WeatherData& current) {
   weatherData = current;
-  if (active != Home || view == View::Menu) return;
+  if (active != Home) return;
   weatherRenderedFresh = weatherFresh(current, millis());
   aqiRenderedFresh = airQualityFresh(current, millis());
 
