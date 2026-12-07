@@ -254,8 +254,10 @@ bool readNestMusic(const MusicRequest& req, MusicState& state) {
   state.sampledAt = millis();
   const uint32_t flags = status["supportedMediaCommands"] | 0U;
   state.canPause = flags & 1;
-  state.previous = flags & 128;
-  state.next = flags & 64;
+  // Nest Mini's Bluetooth receiver advertises the legacy skip bits but
+  // accepts the same QUEUE_UPDATE jump commands as a Cast queue.
+  state.previous = flags & ((1U << 5) | (1U << 7));
+  state.next = flags & ((1U << 4) | (1U << 6));
   auto meta = status["media"]["metadata"];
   copyText(state.title, meta["title"] | "");
   copyText(state.artist, meta["artist"] | (meta["albumArtist"] | ""));

@@ -1086,7 +1086,7 @@ void buildPurifier() {
 }
 
 bool musicFresh() {
-  return music.session && millis() - music.sampledAt < 18000;
+  return music.fresh(millis());
 }
 
 void paintMusic() {
@@ -1104,7 +1104,7 @@ void paintMusic() {
     return;
   }
   putRaw(fields.track, *music.title ? music.title : tr("Nest Mini"));
-  putRaw(fields.artist, *music.artist ? music.artist : tr(music.playing ? "Now playing" : "Paused"));
+  putRaw(fields.artist, !music.playing ? tr("Paused") : *music.artist ? music.artist : tr("Now playing"));
   auto* symbol = lv_obj_get_child(fields.playPause, 0);
   putRaw(symbol, music.playing ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
   enabled(fields.playPause, !music.playing || music.canPause);

@@ -9,6 +9,8 @@ struct MusicState {
   bool playing = false, canPause = false, previous = false, next = false;
   int volume = -1;
   char title[112] = "", artist[80] = "";
+
+  bool fresh(uint32_t now) const { return session && now - sampledAt < 18000; }
 };
 
 struct MusicRequest {

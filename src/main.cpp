@@ -1108,10 +1108,14 @@ class NetworkService {
     if (!online || result.request.connection != connectionGeneration) return;
     if (result.request.kind == InternetPoll::Music) {
       const bool command = result.request.music.action != MusicAction::Status;
-      network.music = result.music;
-      publish(MusicChanged);
+      // A failed read can retain a fresh sample, but must never renew its age.
+      // A successful empty status clears the session immediately.
+      if (result.success || result.music.session || !network.music.fresh(millis())) {
+        network.music = result.music;
+        publish(MusicChanged);
+      }
       if (command && !result.success) notify("Music control unavailable");
-      polls[5] = millis() + (command ? 0 : result.music.session ? 4000 : 8000);
+      polls[5] = millis() + (command ? 0 : network.music.session ? 2000 : 8000);
       return;
     }
     auto& cached = network.weather;
@@ -1225,6 +1229,12 @@ class NetworkService {
         nextTuya = 3;
       }
       pollingActivity = activity;
+    }
+    // Start the active-session refresh before synchronous local-device polls.
+    // Leave the shared worker available when a weather or air sample is due.
+    if (network.music.session && mdns && activity == DisplayActivity::Visible && due(now, polls[5]) &&
+        !(clockReady() && (due(now, polls[0]) || due(now, polls[1])))) {
+      if (requestInternet(InternetPoll::Music)) polls[5] = now + 2000;
     }
     if (!printerTlsBusy() && (printerReadback || due(now, polls[2]))) {
       printerReadback = false;
