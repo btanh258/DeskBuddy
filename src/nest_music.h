@@ -18,5 +18,10 @@ struct MusicRequest {
   uint32_t session = 0, queuedAt = 0;
 };
 
-// Called only on the shared network worker. Returns false for failed control requests.
-bool readNestMusic(const MusicRequest& request, MusicState& state);
+class NestMusicStream;
+enum class MusicEvent { None, Updated, Reconnect };
+
+// A successful status read can transfer its connected Cast channel to the caller.
+bool readNestMusic(const MusicRequest& request, MusicState& state, NestMusicStream** stream = nullptr);
+MusicEvent receiveNestMusic(NestMusicStream& stream, MusicState& state);
+void closeNestMusic(NestMusicStream*& stream);

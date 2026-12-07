@@ -1092,10 +1092,10 @@ bool musicFresh() {
 void paintMusic() {
   const bool fresh = musicFresh();
   if (fields.musicBadge) {
-    const bool playing = fresh && music.playing;
-    hidden(fields.musicBadge, !playing);
-    const char* title = *music.title ? music.title : tr("Now playing");
-    putRaw(lv_obj_get_child(fields.musicBadge, 0), playing ? title : "");
+    hidden(fields.musicBadge, !fresh);
+    const char* title = *music.title ? music.title : tr(music.playing ? "Now playing" : "Paused");
+    putRaw(lv_obj_get_child(fields.musicBadge, 0), fresh ? title : "");
+    putRaw(lv_obj_get_child(fields.musicBadge, 1), music.playing ? LV_SYMBOL_AUDIO : LV_SYMBOL_PAUSE);
   }
   if (!fields.track) return;
   if (!fresh) {
@@ -2017,7 +2017,7 @@ void interact(lv_event_t* event) {
 
     case OpenView: {
       const auto target = static_cast<View>(argument);
-      if (target == View::Music && (!musicFresh() || !music.playing)) break;
+      if (target == View::Music && !musicFresh()) break;
       if (view != target) {
         if (eventCode == LV_EVENT_LONG_PRESSED) {
           uiCancelSwipe();

@@ -91,6 +91,8 @@ struct Message {
   }
 };
 
+enum class Incoming { Waiting, Ignored, Ready, Failed };
+
 class Cast {
  public:
   WiFiClientSecure socket;
@@ -120,27 +122,56 @@ class Cast {
     if (!send(to, channel, json)) return false;
     const auto start = millis();
     while (millis() - start < 2200) {
-      uint8_t prefix[4];
-      if (!readExact(prefix, 4, start)) return false;
-      const uint32_t n = uint32_t(prefix[0]) << 24 | uint32_t(prefix[1]) << 16 |
-                         uint32_t(prefix[2]) << 8 | prefix[3];
-      if (!n || n > 65536) return false;
-      std::unique_ptr<uint8_t[]> frame(new (std::nothrow) uint8_t[n]);
-      if (!frame || !readExact(frame.get(), n, start)) return false;
       Message msg;
-      if (!msg.decode({reinterpret_cast<const char*>(frame.get()), n})) continue;
-      if (msg.dest != sender && msg.dest != "*") continue;
-      if (msg.channel == heartbeat) {
-        JsonDocument ping;
-        if (!deserializeJson(ping, msg.payload.data(), msg.payload.size()) && ping["type"] == "PING")
-          send(msg.source, heartbeat, R"({"type":"PONG"})");
-        continue;
-      }
+      std::unique_ptr<uint8_t[]> payload;
+      const auto result = receive(msg, payload);
+      if (result == Incoming::Failed) return false;
+      if (result == Incoming::Waiting) delay(2);
+      if (result != Incoming::Ready) continue;
       if (msg.source != to || msg.channel != channel) continue;
-      if (deserializeJson(reply, msg.payload.data(), msg.payload.size(), DeserializationOption::Filter(filter))) return false;
+      if (!parse(msg, reply)) return false;
       if (reply["requestId"].as<int>() == id) return true;
     }
     return false;
+  }
+
+  // A TCP frame can span several network ticks. Never wait for missing
+  // bytes here: the same reader services both replies and unsolicited events.
+  Incoming receive(Message& msg, std::unique_ptr<uint8_t[]>& storage) {
+    if (headerUsed && millis() - frameStarted >= 2200) return Incoming::Failed;
+    int ready = socket.available();
+    if (ready <= 0) return socket.connected() ? Incoming::Waiting : Incoming::Failed;
+    if (headerUsed < sizeof(header)) {
+      if (!headerUsed) frameStarted = millis();
+      const int n = socket.read(header + headerUsed, std::min(size_t(ready), sizeof(header) - headerUsed));
+      if (n <= 0) return Incoming::Failed;
+      headerUsed += n;
+      if (headerUsed < sizeof(header)) return Incoming::Waiting;
+      length = uint32_t(header[0]) << 24 | uint32_t(header[1]) << 16 | uint32_t(header[2]) << 8 | header[3];
+      if (!length || length > 65536) return Incoming::Failed;
+      frame.reset(new (std::nothrow) uint8_t[length]);
+      if (!frame) return Incoming::Failed;
+      used = 0;
+      ready -= n;
+    }
+    if (!ready) return Incoming::Waiting;
+    const int n = socket.read(frame.get() + used, std::min(size_t(ready), length - used));
+    if (n <= 0) return Incoming::Failed;
+    used += n;
+    if (used < length) return Incoming::Waiting;
+    headerUsed = 0;
+    storage = std::move(frame);
+    if (!msg.decode({reinterpret_cast<const char*>(storage.get()), length}) ||
+        (msg.dest != sender && msg.dest != "*")) return Incoming::Ignored;
+    if (msg.channel != heartbeat) return Incoming::Ready;
+    JsonDocument ping;
+    if (!deserializeJson(ping, msg.payload.data(), msg.payload.size()) && ping["type"] == "PING" &&
+        !send(msg.source, heartbeat, R"({"type":"PONG"})")) return Incoming::Failed;
+    return Incoming::Ignored;
+  }
+
+  bool parse(const Message& msg, JsonDocument& doc) {
+    return !deserializeJson(doc, msg.payload.data(), msg.payload.size(), DeserializationOption::Filter(filter));
   }
 
   Cast() { receiverFilter(); }
@@ -163,20 +194,10 @@ class Cast {
  private:
   int sequence = 0;
   JsonDocument filter;
-  bool readExact(uint8_t* out, size_t n, uint32_t start) {
-    while (n && millis() - start < 2200) {
-      const int ready = socket.available();
-      if (ready <= 0) {
-        if (!socket.connected()) return false;
-        delay(2);
-        continue;
-      }
-      const int got = socket.read(out, std::min(n, size_t(ready)));
-      if (got <= 0) return false;
-      out += got; n -= got;
-    }
-    return !n;
-  }
+  uint8_t header[4]{};
+  size_t headerUsed = 0, length = 0, used = 0;
+  uint32_t frameStarted = 0;
+  std::unique_ptr<uint8_t[]> frame;
 };
 
 template<size_t N>
@@ -194,9 +215,86 @@ uint32_t sessionKey(const char* id, const char* app, uint32_t mediaId) {
   h ^= mediaId;
   return h ? h : 1;
 }
+
+void applyMedia(JsonObjectConst status, MusicState& state) {
+  if (status["playerState"] == "PLAYING") state.playing = true;
+  if (status["playerState"] == "PAUSED") state.playing = false;
+  if (status["supportedMediaCommands"].is<uint32_t>()) {
+    const uint32_t flags = status["supportedMediaCommands"];
+    state.canPause = flags & 1;
+    // Bluetooth receivers advertise legacy skip bits for QUEUE_UPDATE.
+    state.previous = flags & ((1U << 5) | (1U << 7));
+    state.next = flags & ((1U << 4) | (1U << 6));
+  }
+  // A Cast status broadcast may contain only the fields that changed.
+  JsonObjectConst meta = status["media"]["metadata"];
+  const char* title = meta["title"];
+  if (title && (*title || state.playing)) copyText(state.title, title);
+  if (meta["artist"].is<const char*>() || meta["albumArtist"].is<const char*>())
+    copyText(state.artist, meta["artist"] | (meta["albumArtist"] | ""));
+  state.sampledAt = millis();
+}
 }  // namespace
 
-bool readNestMusic(const MusicRequest& req, MusicState& state) {
+class NestMusicStream {
+ public:
+  Cast cast;
+  std::string transport;
+  uint32_t mediaId = 0;
+};
+
+void closeNestMusic(NestMusicStream*& stream) {
+  delete stream;
+  stream = nullptr;
+}
+
+MusicEvent receiveNestMusic(NestMusicStream& stream, MusicState& state) {
+  auto& cast = stream.cast;
+  for (unsigned i = 0; i < 4; ++i) {
+    Message msg;
+    std::unique_ptr<uint8_t[]> storage;
+    const auto result = cast.receive(msg, storage);
+    if (result == Incoming::Failed) return MusicEvent::Reconnect;
+    if (result == Incoming::Waiting) break;
+    if (result != Incoming::Ready) continue;
+    if (msg.source != stream.transport && msg.source != receiver) continue;
+    JsonDocument doc;
+    if (msg.channel == connection) {
+      if (!deserializeJson(doc, msg.payload.data(), msg.payload.size()) && doc["type"] == "CLOSE")
+        return MusicEvent::Reconnect;
+    } else if (msg.source == receiver && msg.channel == device) {
+      cast.receiverFilter();
+      if (!cast.parse(msg, doc)) return MusicEvent::Reconnect;
+      if (doc["type"] != "RECEIVER_STATUS") continue;
+      bool sameApp = false;
+      for (JsonObjectConst app : doc["status"]["applications"].as<JsonArrayConst>())
+        if (app["transportId"] == stream.transport.c_str()) sameApp = true;
+      if (!sameApp) return MusicEvent::Reconnect;
+      auto volume = doc["status"]["volume"];
+      if (volume["level"].is<float>()) {
+        const int level = volume["controlType"] == "fixed" ? -1 :
+            constrain(int(lroundf(volume["level"].as<float>() * 100)), 0, 100);
+        if (state.volume != level) {
+          state.volume = level;
+          return MusicEvent::Updated;
+        }
+      }
+    } else if (msg.source == stream.transport && msg.channel == media) {
+      cast.mediaFilter();
+      if (!cast.parse(msg, doc)) return MusicEvent::Reconnect;
+      if (doc["type"] != "MEDIA_STATUS" || !doc["status"].is<JsonArrayConst>()) continue;
+      JsonObjectConst status = doc["status"][0];
+      if (!status) { state = {}; return MusicEvent::Updated; }
+      if (status["mediaSessionId"] != stream.mediaId) return MusicEvent::Reconnect;
+      if (status["playerState"] == "IDLE") { state = {}; return MusicEvent::Updated; }
+      applyMedia(status, state);
+      return MusicEvent::Updated;
+    }
+  }
+  return MusicEvent::None;
+}
+
+bool readNestMusic(const MusicRequest& req, MusicState& state, NestMusicStream** stream) {
   static Endpoint endpoint;
   static uint32_t searchedAt = 0;
   static bool searched = false;
@@ -210,7 +308,9 @@ bool readNestMusic(const MusicRequest& req, MusicState& state) {
     searchedAt = now;
   }
   if (!endpoint.ip) return !control;
-  Cast cast;
+  std::unique_ptr<NestMusicStream> channel(new (std::nothrow) NestMusicStream);
+  if (!channel) return false;
+  Cast& cast = channel->cast;
   // Cast receivers use device certificates rather than public Web PKI.
   cast.socket.setInsecure();
   cast.socket.setHandshakeTimeout(2);
@@ -250,18 +350,15 @@ bool readNestMusic(const MusicRequest& req, MusicState& state) {
   const uint32_t id = status["mediaSessionId"] | 0U;
   if (!id) return !control;
   state.session = sessionKey(endpoint.id, appId.c_str(), id);
-  state.playing = playing;
-  state.sampledAt = millis();
-  const uint32_t flags = status["supportedMediaCommands"] | 0U;
-  state.canPause = flags & 1;
-  // Nest Mini's Bluetooth receiver advertises the legacy skip bits but
-  // accepts the same QUEUE_UPDATE jump commands as a Cast queue.
-  state.previous = flags & ((1U << 5) | (1U << 7));
-  state.next = flags & ((1U << 4) | (1U << 6));
-  auto meta = status["media"]["metadata"];
-  copyText(state.title, meta["title"] | "");
-  copyText(state.artist, meta["artist"] | (meta["albumArtist"] | ""));
-  if (!control) return true;
+  applyMedia(status, state);
+  if (!control) {
+    if (stream) {
+      channel->transport = std::move(transport);
+      channel->mediaId = id;
+      *stream = channel.release();
+    }
+    return true;
+  }
   if (state.session != req.session || millis() - req.queuedAt >= 5000) return false;
 
   q.clear();

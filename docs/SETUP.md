@@ -73,3 +73,5 @@ Trong **DeskBuddy devices**, chọn **Enable**, nhập IP và token gồm 32 ch�
 ## Google Nest Mini
 
 Đặt DeskBuddy và loa trên cùng mạng LAN có hỗ trợ mDNS. DeskBuddy tự tìm thiết bị có model **Google Nest Mini** qua dịch vụ Google Cast và đọc trạng thái phát trên mạng nội bộ. Nếu tìm thấy nhiều loa cùng model, DeskBuddy chờ đến khi xác định được một loa duy nhất. Ứng dụng phát cần cung cấp trạng thái media qua Cast. Tên bài, nghệ sĩ và lệnh chuyển bài phụ thuộc vào dữ liệu ứng dụng gửi.
+
+Khi màn hình sáng và có phiên nhạc, DeskBuddy nhận sự kiện phát và tạm dừng trực tiếp từ loa. Thiết bị cũng đọc lại trạng thái định kỳ và kết nối lại nếu kênh Cast bị ngắt.

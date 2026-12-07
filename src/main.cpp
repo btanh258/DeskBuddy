@@ -119,6 +119,7 @@ struct InternetRequest {
 struct InternetResult {
   InternetRequest request;
   MusicState music{};
+  NestMusicStream* stream = nullptr;  // Ownership transfers through internetResults.
   bool success = false;
   WeatherData data;
 };
@@ -132,7 +133,7 @@ void internetLoop(void*) {
 #ifdef DESKBUDDY_PROFILE
     const auto started = profileClock();
 #endif
-    if (kind == InternetPoll::Music) result.success = readNestMusic(request.music, result.music);
+    if (kind == InternetPoll::Music) result.success = readNestMusic(request.music, result.music, &result.stream);
     else result.success = kind == InternetPoll::Weather ? fetchWeather(result.data) : fetchAirQuality(result.data);
 #ifdef DESKBUDDY_PROFILE
     profileNetworkPoll(kind == InternetPoll::Music ? "music" : kind == InternetPoll::Weather ? "weather" : "aqi", profileClock() - started);
@@ -686,6 +687,7 @@ class NetworkService {
       maintainConnection();
       refreshIdlePowerPrompt(millis());
       collectInternet();
+      serviceMusicStream();
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
       const auto sleep = sleepRequested.load();
 #endif
@@ -703,6 +705,7 @@ class NetworkService {
       } else if (nightSleepCanPauseNetwork(sleep, web.isOpen() || githubCheckPending || githubInstallPending,
                                            portalActive(), internetBusy)) {
         // Hand off between network operations so sleep cannot interrupt an update.
+        releaseMusicStream();
         sleepGranted.store(sleep);
         while (sleepRequested.load() == sleep) delay(5);
         sleepGranted.store(NightSleepMode::None);
@@ -742,6 +745,7 @@ class NetworkService {
   uint32_t polls[6] = {};
   uint32_t connectionGeneration = 0;
   MusicRequest queuedMusic;
+  NestMusicStream* musicStream = nullptr;
   ForecastModel pollingModel = ForecastModel::IconGlobal;
   DisplayActivity pollingActivity = DisplayActivity::Visible;
   unsigned nextPoll = 0, nextTuya = 0;
@@ -840,6 +844,7 @@ class NetworkService {
   void disconnect() {
     if (!online) return;
     online = false;
+    releaseMusicStream();
     queuedMusic = {};
     network.music = {};
     githubCheckPending = githubInstallPending = printerReadback = false;
@@ -1018,6 +1023,7 @@ class NetworkService {
   }
 
   bool pollPrinter() {
+    if (integrationConfig().printerTls) releaseMusicStream();
     PrinterData current;
     PrinterFile file;
     const uint32_t requestedAt = millis();
@@ -1048,6 +1054,7 @@ class NetworkService {
     const uint32_t now = millis();
     if (printerTlsBusy() || !data.session || !printerSampleFresh(data, now)) return;
     if (!*printerJob.id && due(now, nextHistory)) {
+      if (integrationConfig().printerTls) releaseMusicStream();
       if (fetchActiveJobId(printerFile.path, printerJob)) {
         data.cancelReady = true;
         publish(PrinterChanged);
@@ -1057,6 +1064,7 @@ class NetworkService {
     }
     const bool incomplete = metadataGrams < 0 || metadataTime <= 0 || data.totalLayer <= 0;
     if (!incomplete || !due(now, nextMetadata)) return;
+    if (integrationConfig().printerTls) releaseMusicStream();
     fetchPrinterMetadata(printerFile.path, data, metadataStep);
     metadataGrams = data.modelGrams;
     metadataTime = data.estTime;
@@ -1100,22 +1108,49 @@ class NetworkService {
     return false;
   }
 
+  void releaseMusicStream() {
+    if (!musicStream) return;
+    closeNestMusic(musicStream);
+    polls[5] = millis();
+  }
+
+  void serviceMusicStream() {
+    if (!musicStream) return;
+    if (!online || displayActivity.load() != DisplayActivity::Visible ||
+        githubCheckPending || githubInstallPending || web.isOpen()) {
+      releaseMusicStream();
+      return;
+    }
+    const auto event = receiveNestMusic(*musicStream, network.music);
+    if (event == MusicEvent::Updated) publish(MusicChanged);
+    if (event == MusicEvent::Reconnect || !network.music.session) releaseMusicStream();
+  }
+
   void collectInternet() {
     if (!internetBusy) return;
     InternetResult result;
     if (xQueueReceive(internetResults, &result, 0) != pdTRUE) return;
     internetBusy = false;
-    if (!online || result.request.connection != connectionGeneration) return;
+    if (!online || result.request.connection != connectionGeneration) {
+      closeNestMusic(result.stream);
+      return;
+    }
     if (result.request.kind == InternetPoll::Music) {
       const bool command = result.request.music.action != MusicAction::Status;
+      musicStream = result.stream;
       // A failed read can retain a fresh sample, but must never renew its age.
       // A successful empty status clears the session immediately.
       if (result.success || result.music.session || !network.music.fresh(millis())) {
+        if (result.music.session && !result.music.playing && !*result.music.title &&
+            result.music.session == network.music.session)
+          strlcpy(result.music.title, network.music.title, sizeof(result.music.title));
         network.music = result.music;
         publish(MusicChanged);
       }
       if (command && !result.success) notify("Music control unavailable");
-      polls[5] = millis() + (command ? 0 : network.music.session ? 2000 : 8000);
+      // Broadcasts update the UI between snapshots. Reconcile a quiet channel
+      // before the 18-second freshness limit, or retry a failed read sooner.
+      polls[5] = millis() + (command ? 0 : musicStream ? 10000 : network.music.session ? 2000 : 8000);
       return;
     }
     auto& cached = network.weather;
@@ -1146,6 +1181,7 @@ class NetworkService {
   bool requestInternet(InternetPoll kind, MusicRequest music = {}) {
     if (internetBusy || githubCheckPending || githubInstallPending || !internetRequests) return false;
     if (kind == InternetPoll::Music && web.isOpen()) return false;
+    releaseMusicStream();  // Share the TLS heap with weather, commands and reconnects.
     const InternetRequest request{kind, music, connectionGeneration};
     internetBusy = xQueueSend(internetRequests, &request, 0) == pdTRUE;
     return internetBusy;
