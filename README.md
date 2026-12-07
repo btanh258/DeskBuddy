@@ -1,10 +1,10 @@
 # DeskBuddy
 
-DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết, lịch âm và tin trong ngày, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL hiển thị ngang ở độ phân giải 320 × 240. Chọn **English** hoặc **Tiếng Việt** trong **Settings → System → Language**. Phiên bản hiện tại là **2.2.48**.
+DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết, lịch âm và tin trong ngày, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL hiển thị ngang ở độ phân giải 320 × 240. Chọn **English** hoặc **Tiếng Việt** trong **Settings → System → Language**. Phiên bản hiện tại là **2.2.49**.
 
 ![Năm trang chính và màn hình Hẹn giờ với dữ liệu mẫu](docs/navigation-pages.png)
 
-[Thanh điều hướng ở giao diện sáng và tối](docs/navigation-day-night.png) · [Bản phát hành 2.2.48](https://github.com/btanh258/DeskBuddy/releases/tag/v2.2.48)
+[Thanh điều hướng ở giao diện sáng và tối](docs/navigation-day-night.png) · [Bản phát hành 2.2.49](https://github.com/btanh258/DeskBuddy/releases/tag/v2.2.49)
 
 ## Sáu màn hình
 

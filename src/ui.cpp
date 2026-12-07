@@ -726,6 +726,24 @@ void drawArtwork(lv_event_t* event) {
       shape(18, 12, 6, 9, 1, inset);
       shape(20, 22, 2, 2, 1, inset);
       break;
+    case Artwork::SmartBulb: {
+      lv_draw_arc_dsc_t line;
+      lv_draw_arc_dsc_init(&line);
+      line.color = lv_color_hex(iconRgb(primary));
+      constexpr int bulbStroke = 3;
+      line.width = bulbStroke;
+      line.rounded = true;
+      const lv_point_t bulb{lv_coord_t(bounds.x1 + 10), lv_coord_t(bounds.y1 + 13)};
+      lv_draw_arc(draw, &line, &bulb, 8, 138, 42);
+      stroke(5, 18, 7, 21, primary, bulbStroke);
+      stroke(15, 18, 13, 21, primary, bulbStroke);
+      stroke(7, 21, 13, 21, primary, bulbStroke);
+      stroke(8, 26, 12, 26, primary, bulbStroke);
+      const lv_point_t signal{lv_coord_t(bounds.x1 + 16), lv_coord_t(bounds.y1 + 12)};
+      lv_draw_arc(draw, &line, &signal, 7, 270, 349);
+      lv_draw_arc(draw, &line, &signal, 12, 260, 354);
+      break;
+    }
     case Artwork::Lamp:
       shape(6, 3, 16, 16, 8, gold);
       shape(11, 16, 6, 7, 2, amber);
@@ -894,7 +912,9 @@ void buildTabBar() {
       auto* selection = box(tab, (tabWidth - w) / 2, (tabBarHeight - h) / 2, w, h, activeNavigation, 11);
       color(selection, lv_color_hex(night ? 0x795534 : 0x326749));
     }
-    pageIcon(tab, page, (tabWidth - iconSize) / 2, (tabBarHeight - iconSize) / 2, selected);
+    constexpr int iconX = (tabWidth - iconSize) / 2, iconY = (tabBarHeight - iconSize) / 2;
+    if (page == Lights) illustrate(tab, iconX, iconY, Artwork::SmartBulb, selected ? onFill : accent);
+    else pageIcon(tab, page, iconX, iconY, selected);
     bind(tab, LV_EVENT_CLICKED, OpenPage, page);
     box(tab, 0, 0, tabWidth, 1, raised);
   }
@@ -1206,17 +1226,19 @@ void buildHome() {
               19, &lv_font_montserrat_14, {LV_SYMBOL_AUDIO, accent});
   paintMusic();
   fields.clock = label(timeCard, "--:--", 2, 58, cardWidth - 4, &lv_font_montserrat_48, text, LV_TEXT_ALIGN_CENTER);
-  fields.date = label(timeCard, "Syncing time", 4, 114, cardWidth - 8, &lv_font_montserrat_16, muted, LV_TEXT_ALIGN_CENTER);
-  fields.lunar = label(timeCard, "", 4, 139, cardWidth - 8, &lv_font_montserrat_14, muted, LV_TEXT_ALIGN_CENTER);
+  constexpr int captionY = 111, footerY = 137, footerHeight = 28;
+  fields.date = label(timeCard, "Syncing time", 4, captionY, cardWidth - 8, &lv_font_montserrat_20, muted, LV_TEXT_ALIGN_CENTER);
+  fields.lunar = label(timeCard, "", 4, footerY + (footerHeight - uiFont(&lv_font_montserrat_16)->line_height) / 2,
+                       cardWidth - 8, &lv_font_montserrat_16, muted, LV_TEXT_ALIGN_CENTER);
   constexpr int glyphWidth = 56, glyphHeight = 44;
   fields.weatherArt = box(climate, (cardWidth - glyphWidth) / 2, 13, glyphWidth, glyphHeight, surface);
   lv_obj_set_style_bg_opa(fields.weatherArt, LV_OPA_TRANSP, 0);
   lv_obj_add_event_cb(fields.weatherArt, drawWeatherGlyph, LV_EVENT_DRAW_MAIN, &homeGlyph);
   fields.temp = label(climate, "--", margin, 58, innerWidth, &lv_font_montserrat_48, text, LV_TEXT_ALIGN_CENTER);
-  fields.weather = label(climate, "Weather offline", 4, 114, cardWidth - 8, &lv_font_montserrat_16, muted,
+  fields.weather = label(climate, "Weather offline", 4, captionY, cardWidth - 8, &lv_font_montserrat_20, muted,
                          LV_TEXT_ALIGN_CENTER);
-  fields.airPill = box(climate, margin, 137, innerWidth, 27, raised, 6);
-  fields.air = label(fields.airPill, "AQI --", 0, 0, innerWidth - 4, &lv_font_montserrat_14, text, LV_TEXT_ALIGN_CENTER);
+  fields.airPill = box(climate, margin, footerY, innerWidth, footerHeight, raised, 6);
+  fields.air = label(fields.airPill, "AQI --", 0, 0, innerWidth - 4, &lv_font_montserrat_20, text, LV_TEXT_ALIGN_CENTER);
   lv_obj_center(fields.air);
 }
 
@@ -2706,7 +2728,7 @@ void uiUpdateClock() {
     snprintf(date, sizeof(date), "%s %02d/%02d", tr(weekdays[local.tm_wday]), local.tm_mday, local.tm_mon + 1);
   } else put(fields.clock, "--:--");
   if (*setupPassword) snprintf(date, sizeof(date), tr("AP: %s"), setupPassword);
-  const auto* font = uiFont(valid && !*setupPassword ? &lv_font_montserrat_16 : &lv_font_montserrat_14);
+  const auto* font = uiFont(valid && !*setupPassword ? &lv_font_montserrat_20 : &lv_font_montserrat_14);
   if (lv_obj_get_style_text_font(fields.date, 0) != font) {
     lv_obj_set_style_text_font(fields.date, font, 0);
     lv_obj_set_height(fields.date, font->line_height);
@@ -2720,28 +2742,28 @@ void uiUpdateClock() {
 
 namespace {
 
-void showAirQualityText(const char* value) {
-  const auto width = lv_obj_get_style_width(fields.air, LV_PART_MAIN);
+void showHomeCaption(lv_obj_t* field, const char* value) {
+  const auto width = lv_obj_get_style_width(field, LV_PART_MAIN);
   const auto length = strlen(value);
   const lv_font_t* font = uiFont(&lv_font_montserrat_12);
-  for (const auto* candidate : {uiFont(&lv_font_montserrat_16), uiFont(&lv_font_montserrat_14)}) {
+  for (const auto* candidate : {uiFont(&lv_font_montserrat_20), uiFont(&lv_font_montserrat_16), uiFont(&lv_font_montserrat_14)}) {
     if (lv_txt_get_width(value, length, candidate, 0, LV_TEXT_FLAG_NONE) <= width) {
       font = candidate;
       break;
     }
   }
-  if (lv_obj_get_style_text_font(fields.air, LV_PART_MAIN) != font) {
-    lv_obj_set_style_text_font(fields.air, font, 0);
-    lv_obj_set_height(fields.air, font->line_height);
+  if (lv_obj_get_style_text_font(field, LV_PART_MAIN) != font) {
+    lv_obj_set_style_text_font(field, font, 0);
+    lv_obj_set_height(field, font->line_height);
   }
-  put(fields.air, value);
+  putRaw(field, value);
 }
 
 void updateAirQuality(int aqi, const char* description) {
   if (!aqiRenderedFresh) {
     color(fields.airPill, surface);
     textColor(fields.air, text);
-    showAirQualityText("AQI --");
+    showHomeCaption(fields.air, "AQI --");
     return;
   }
   Ink background;
@@ -2769,7 +2791,7 @@ void updateAirQuality(int aqi, const char* description) {
   if (*description && strcmp(description, "--") != 0)
     snprintf(value, sizeof(value), "AQI %d " LV_SYMBOL_BULLET " %s", aqi, tr(description));
   else snprintf(value, sizeof(value), "AQI %d", aqi);
-  showAirQualityText(value);
+  showHomeCaption(fields.air, value);
 }
 
 void updateHourlyForecast(const WeatherData& current) {
@@ -2873,7 +2895,8 @@ void uiUpdateWeather(const WeatherData& current) {
   if (view == View::Main) fitLargeNumber(fields.temp);
 
   const char* condition = weatherRenderedFresh ? current.cond : current.ok ? "Weather stale" : "Weather offline";
-  put(fields.weather, condition);
+  if (view == View::Main && fields.weather) showHomeCaption(fields.weather, tr(condition));
+  else put(fields.weather, condition);
   if (fields.weatherArt) {
     const auto glyph = weatherRenderedFresh ? glyphForCode(current.code) : WeatherGlyph::None;
     if (glyph != homeGlyph) {
