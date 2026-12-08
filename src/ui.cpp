@@ -1981,6 +1981,7 @@ void showSoundMenu() {
   if (uiModalBusy()) return;
   uiCancelSwipe();
   if (auto* input = lv_indev_get_act()) lv_indev_wait_release(input);
+  beepMenuOpen();
   soundMenu = box(lv_layer_top(), 0, 0, width, height, canvas);
   lv_obj_add_flag(soundMenu, LV_OBJ_FLAG_CLICKABLE);
   button(soundMenu, "", 8, 3, 44, 42, SoundMenuClose, 0, surface, backIcon);
@@ -2097,7 +2098,8 @@ void interact(lv_event_t* event) {
   if (reminderControl && (!reminder || lv_obj_get_parent(lv_obj_get_parent(source)) != reminder ||
                           deviceTouchOrigin != source)) return;
   if (!reminderControl && control != SoundToggle && control != SamplePlay &&
-      control != SoundMenuOpen && control != SoundMenuClose && control != SleepAction && eventCode != LV_EVENT_VALUE_CHANGED) {
+      control != SoundMenuOpen && control != SoundMenuClose && control != SleepAction &&
+      eventCode != LV_EVENT_LONG_PRESSED && eventCode != LV_EVENT_VALUE_CHANGED) {
     beepTouch();
   }
   switch (control) {
@@ -2107,6 +2109,7 @@ void interact(lv_event_t* event) {
       if (target == View::Music && !musicFresh()) break;
       if (view != target) {
         if (eventCode == LV_EVENT_LONG_PRESSED) {
+          beepMenuOpen();
           uiCancelSwipe();
           lv_indev_wait_release(lv_indev_get_act());
         }
@@ -2270,7 +2273,12 @@ void interact(lv_event_t* event) {
       panelSetFlipped(!panelFlipped());
       break;
     case SoundMenuOpen: showSoundMenu(); break;
-    case SoundMenuClose: closeSoundMenu(); break;
+    case SoundMenuClose:
+      if (soundMenu) {
+        closeSoundMenu();
+        beepTouch();
+      }
+      break;
     case SamplePlay:
       if (soundMenu && lv_obj_get_parent(source) == soundMenu) {
         soundPreview(static_cast<SoundSample>(argument));

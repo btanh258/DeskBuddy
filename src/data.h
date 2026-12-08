@@ -235,6 +235,7 @@ void soundPreview(SoundSample sample);
 void soundStopPreview();
 SoundSample soundPreviewPlaying();
 void beepTouch();
+void beepMenuOpen();
 void beepPopup(bool printer = false);
 void alarmLoopStart();  // repeat the alarm pattern until the reminder is dismissed
 bool soundReminderRepeating();

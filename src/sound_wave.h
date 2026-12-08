@@ -1,36 +1,71 @@
 #pragma once
 
-#include <stddef.h>
 #include <stdint.h>
+#include <stddef.h>
 #include "sound_assets.h"
 
 namespace desk_audio {
+
 constexpr unsigned SampleRate = 24000;
 
-// Approximately 5 dB per step; full volume is capped below full-scale output.
+// Approximately 5 dB per step, capped as in v2.3.2.
 constexpr int volumeGain[] = {0, 14, 25, 45, 80};
 
-struct Pattern {
-  unsigned priority;
-  bool printer;
-  const uint8_t* audio;
-  size_t audioBytes;
+// One period of the approved preview, including its three quiet odd harmonics.
+constexpr int8_t waveform[256] = {
+    0, 8, 16, 23, 31, 38, 45, 51, 57, 63, 68, 73, 77, 81, 85, 88,
+    90, 92, 94, 95, 96, 97, 97, 98, 98, 98, 98, 98, 98, 98, 98, 99,
+    99, 99, 99, 100, 100, 101, 102, 102, 103, 104, 104, 105, 105, 106, 106, 106,
+    106, 106, 106, 106, 106, 106, 106, 105, 105, 104, 104, 104, 103, 103, 103, 103,
+    103, 103, 103, 103, 103, 104, 104, 104, 105, 105, 106, 106, 106, 106, 106, 106,
+    106, 106, 106, 106, 105, 105, 104, 104, 103, 102, 102, 101, 100, 100, 99, 99,
+    99, 99, 98, 98, 98, 98, 98, 98, 98, 98, 97, 97, 96, 95, 94, 92,
+    90, 88, 85, 81, 77, 73, 68, 63, 57, 51, 45, 38, 31, 23, 16, 8,
+    0, -8, -16, -23, -31, -38, -45, -51, -57, -63, -68, -73, -77, -81, -85, -88,
+    -90, -92, -94, -95, -96, -97, -97, -98, -98, -98, -98, -98, -98, -98, -98, -99,
+    -99, -99, -99, -100, -100, -101, -102, -102, -103, -104, -104, -105, -105, -106, -106, -106,
+    -106, -106, -106, -106, -106, -106, -106, -105, -105, -104, -104, -104, -103, -103, -103, -103,
+    -103, -103, -103, -103, -103, -104, -104, -104, -105, -105, -106, -106, -106, -106, -106, -106,
+    -106, -106, -106, -106, -105, -105, -104, -104, -103, -102, -102, -101, -100, -100, -99, -99,
+    -99, -99, -98, -98, -98, -98, -98, -98, -98, -98, -97, -97, -96, -95, -94, -92,
+    -90, -88, -85, -81, -77, -73, -68, -63, -57, -51, -45, -38, -31, -23, -16, -8,
 };
 
-template<size_t B>
-constexpr Pattern cue(const uint8_t (&audio)[B],
-                      unsigned priority, bool printer = false) {
-  return {priority, printer, audio, B};
-}
+struct Note {
+  uint32_t phaseStep;
+  uint32_t samples;
+  constexpr Note(unsigned hz, unsigned ms)
+      : phaseStep((uint64_t(hz) << 32) / SampleRate), samples(ms * (SampleRate / 1000)) {}
+};
 
-constexpr auto tapCue = cue(tapAudio, 1);
-constexpr auto routineCue = cue(routineAudio, 2);
-constexpr auto medicineCue = cue(medicineAudio, 4);
-constexpr auto printDoneCue = cue(printDoneAudio, 2, true);
-constexpr auto alarmCue = cue(alarmAudio, 3);
-constexpr auto printErrorCue = cue(printErrorAudio, 3, true);
-constexpr auto popupCue = cue(popupAudio, 2);
-constexpr auto printerPopupCue = cue(popupAudio, 2, true);
+enum class Clip { Notes, Tap, Popup };
+
+struct Pattern {
+  const Note* notes;
+  uint8_t count;
+  uint8_t priority;
+  bool printer = false;
+  uint16_t repeatGapMs = 0;
+  Clip clip = Clip::Notes;
+};
+
+constexpr Note routine[] = {{784, 100}, {0, 55}, {659, 180}};
+constexpr Note medicine[] = {
+    {659, 120}, {0, 65}, {880, 160}, {0, 280}, {659, 120}, {0, 65}, {880, 160}};
+constexpr Note printDone[] = {{523, 95}, {0, 35}, {659, 105}, {0, 35}, {784, 200}};
+constexpr Note alarm[] = {
+    {659, 120}, {0, 65}, {784, 120}, {0, 65}, {988, 160}, {0, 70}, {784, 145}};
+constexpr Note printError[] = {{880, 155}, {0, 95}, {622, 210}, {0, 180}, {622, 145}};
+
+constexpr Pattern tapCue{nullptr, 0, 1, false, 0, Clip::Tap};
+constexpr Pattern menuOpenCue{nullptr, 0, 1, false, 0, Clip::Popup};
+constexpr Pattern popupCue{nullptr, 0, 2, false, 0, Clip::Popup};
+constexpr Pattern printerPopupCue{nullptr, 0, 2, true, 0, Clip::Popup};
+constexpr Pattern routineCue{routine, sizeof(routine) / sizeof(Note), 2, false, 5000};
+constexpr Pattern medicineCue{medicine, sizeof(medicine) / sizeof(Note), 4, false, 5000};
+constexpr Pattern printDoneCue{printDone, sizeof(printDone) / sizeof(Note), 2, true};
+constexpr Pattern alarmCue{alarm, sizeof(alarm) / sizeof(Note), 3, false, 2500};
+constexpr Pattern printErrorCue{printError, sizeof(printError) / sizeof(Note), 3, true, 4000};
 
 class ImaDecoder {
  public:
@@ -58,31 +93,64 @@ class ImaDecoder {
   int value_ = 0, index_ = 0;
 };
 
+// Advance through one cue. Integer arithmetic also runs in the PWM refill callback.
 class ClipReader {
  public:
-  explicit ClipReader(const Pattern& p) : pattern_(&p), raw_(p.audio == tapAudio) {}
-  size_t samples() const { return raw_ ? pattern_->audioBytes : pattern_->audioBytes * 4; }
+  explicit ClipReader(const Pattern& pattern) : clip_(pattern.clip), notes_(pattern.notes) {
+    if (notes_) {
+      for (unsigned i = 0; i < pattern.count; ++i) length_ += notes_[i].samples;
+    } else {
+      length_ = clip_ == Clip::Tap ? sizeof(tapAudio) : sizeof(popupAudio) * 4;
+    }
+  }
+
+  size_t samples() const { return length_; }
+
   uint8_t next(int gain) {
-    if (raw_) {
-      const int scaled = (int(pattern_->audio[pos_++]) - 128) * gain;
+    if (clip_ == Clip::Tap) {
+      const int scaled = (int(tapAudio[position_++]) - 128) * gain;
       return 128 + (scaled + (scaled < 0 ? -63 : 63)) / 127;
     }
-    // Two 12 kHz IMA samples per byte. Interpolate each to two DAC samples.
-    if ((pos_ & 1) == 0) {
-      const unsigned byte = pattern_->audio[pos_ / 4];
-      previous_ = current_;
-      current_ = decoder_.next((pos_ & 2) ? byte & 15 : byte >> 4);
+
+    if (clip_ == Clip::Popup) return nextPopup(gain);
+
+    const unsigned remaining = notes_->samples - 1 - position_;
+    // Same 35% decay, 5 ms attack and 19 ms release as the v2.2.54 voice.
+    int envelope = 4096 - 1434 * position_ / notes_->samples;
+    constexpr unsigned attack = SampleRate * 5 / 1000;
+    constexpr unsigned release = SampleRate * 19 / 1000;
+    if (position_ < attack) envelope = envelope * position_ / attack;
+    if (remaining < release) envelope = envelope * remaining / release;
+    const int amplitude = waveform[phase_ >> 24] * gain * envelope / (127 * 4096);
+    phase_ += notes_->phaseStep;
+    if (++position_ == notes_->samples) {
+      ++notes_;
+      position_ = 0;
+      phase_ = 0;
     }
-    const int value = (pos_++ & 1) ? current_ : (previous_ + current_) / 2;
+    return 128 + amplitude;
+  }
+
+ private:
+  uint8_t nextPopup(int gain) {
+    // Two 12 kHz IMA samples per byte. Interpolate each to two DAC samples.
+    if ((position_ & 1) == 0) {
+      const unsigned byte = popupAudio[position_ / 4];
+      previous_ = current_;
+      current_ = decoder_.next((position_ & 2) ? byte & 15 : byte >> 4);
+    }
+    const int value = (position_++ & 1) ? current_ : (previous_ + current_) / 2;
     const int scaled = value * gain;
     return 128 + (scaled + (scaled < 0 ? -16384 : 16384)) / 32768;
   }
- private:
-  const Pattern* pattern_;
-  bool raw_;
-  size_t pos_ = 0;
-  int previous_ = 0, current_ = 0;
+
   ImaDecoder decoder_;
+  int previous_ = 0, current_ = 0;
+  Clip clip_;
+  const Note* notes_;
+  size_t length_ = 0;
+  unsigned position_ = 0;
+  uint32_t phase_ = 0;
 };
 
 }  // namespace desk_audio
