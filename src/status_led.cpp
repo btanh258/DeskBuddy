@@ -10,8 +10,10 @@ namespace {
 // JC2432W328C front LED. Each channel lights when driven low.
 constexpr uint8_t redPin = 4, greenPin = 16, bluePin = 17;
 constexpr uint32_t blinkHalfPeriodMs = 500;
-// Active-low, 8-bit PWM: 248 high ticks leave 8 of 256 ticks lit.
-constexpr uint8_t greenDimDuty = 248, greenOffDuty = 255;
+// The inverted output lights green for 41 of 16384 ticks (~0.25%).
+constexpr uint8_t greenPwmBits = 14;
+constexpr uint32_t greenPwmHz = 1000;
+constexpr uint32_t greenDimDuty = 41, greenOffDuty = 0;
 bool available = false;
 bool greenPwm = false;
 bool greenOn = true;
@@ -19,8 +21,9 @@ bool blinking = false;
 uint32_t blinkStartedAt = 0;
 
 void startGreenPwm() {
-  greenPwm = ledcAttach(greenPin, 5000, 8);
-  if (greenPwm && ledcWrite(greenPin, greenOn ? greenDimDuty : greenOffDuty)) return;
+  greenPwm = ledcAttach(greenPin, greenPwmHz, greenPwmBits);
+  if (greenPwm && ledcOutputInvert(greenPin, true) &&
+      ledcWrite(greenPin, greenOn ? greenDimDuty : greenOffDuty)) return;
   if (greenPwm) ledcDetach(greenPin);
   greenPwm = false;
   pinMode(greenPin, OUTPUT);
