@@ -6,6 +6,7 @@
 #include "printer_phase.h"
 #include "cst_touch.h"
 #include "lunar_calendar.h"
+#include "music_text.h"
 #include "night_sleep.h"
 #include "runtime.h"
 #include "local_preferences.h"
@@ -33,6 +34,17 @@ bool testLocalTime(const time_t* value, tm* out) {
 }
 
 int main() {
+  char song[64];
+  music_text::copy(song, "ĐIÊ\u0323P KHÚC – Mu\u031b\u0301t #1");
+  assert(!strcmp(song, "ĐIỆP KHÚC – Mứt #1"));
+  music_text::copy(song, "A\u0323\u0306 / a\u0306\u0323 / ậ / ñ / 🎵");
+  assert(!strcmp(song, "Ặ / ặ / ậ / ñ / 🎵"));
+  char shortTitle[5];
+  music_text::copy(shortTitle, "A\u0323\u0306!🎵");
+  assert(!strcmp(shortTitle, "Ặ!"));
+  music_text::copy(shortTitle, "123ệ");
+  assert(!strcmp(shortTitle, "123"));
+
   NotificationWake wake;
   constexpr uint32_t noticeAt = UINT32_MAX - 100;
   assert(wake.canDim(noticeAt + 10000, noticeAt, 10000));  // Ordinary alarm.

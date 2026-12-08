@@ -1,4 +1,5 @@
 #include "nest_music.h"
+#include "music_text.h"
 #include <ArduinoJson.h>
 #include <WiFiClientSecure.h>
 #include <mdns.h>
@@ -200,14 +201,6 @@ class Cast {
   std::unique_ptr<uint8_t[]> frame;
 };
 
-template<size_t N>
-void copyText(char (&out)[N], const char* text) {
-  size_t n = std::min(strlen(text), N - 1);
-  while (n && (static_cast<uint8_t>(text[n]) & 0xC0) == 0x80) --n;
-  memcpy(out, text, n);
-  out[n] = '\0';
-}
-
 uint32_t sessionKey(const char* id, const char* app, uint32_t mediaId) {
   uint32_t h = 2166136261U;
   for (const auto* str : {id, app})
@@ -229,9 +222,9 @@ void applyMedia(JsonObjectConst status, MusicState& state) {
   // A Cast status broadcast may contain only the fields that changed.
   JsonObjectConst meta = status["media"]["metadata"];
   const char* title = meta["title"];
-  if (title && (*title || state.playing)) copyText(state.title, title);
+  if (title && (*title || state.playing)) music_text::copy(state.title, title);
   if (meta["artist"].is<const char*>() || meta["albumArtist"].is<const char*>())
-    copyText(state.artist, meta["artist"] | (meta["albumArtist"] | ""));
+    music_text::copy(state.artist, meta["artist"] | (meta["albumArtist"] | ""));
   state.sampledAt = millis();
 }
 }  // namespace
