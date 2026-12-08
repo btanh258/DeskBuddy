@@ -167,7 +167,7 @@ void updateStatus(const char* message) {
   publish(UpdateStatusChanged);
 }
 
-void notify(const char* message, ToastSound sound = ToastSound::Silent) {
+void notify(const char* message, ToastSound sound = ToastSound::Popup) {
   network.toastSound = sound;
   strlcpy(network.toast, message, sizeof(network.toast));
   publish(ToastChanged);
@@ -1149,7 +1149,7 @@ class NetworkService {
         network.music = result.music;
         publish(MusicChanged);
       }
-      if (command && !result.success) notify("Music control unavailable");
+      if (command && !result.success) notify("Music control unavailable", ToastSound::Silent);
       // Broadcasts update the UI between snapshots. Reconcile a quiet channel
       // before the 18-second freshness limit, or retry a failed read sooner.
       polls[5] = millis() + (command ? 0 : musicStream ? 10000 : network.music.session ? 2000 : 8000);
@@ -1235,7 +1235,7 @@ class NetworkService {
     if (queuedMusic.action != MusicAction::Status) {
       if (now - queuedMusic.queuedAt >= 5000) {
         queuedMusic = {};
-        notify("Music control unavailable");
+        notify("Music control unavailable", ToastSound::Silent);
       } else if (requestInternet(InternetPoll::Music, queuedMusic)) {
         queuedMusic = {};
         return true;
@@ -1311,7 +1311,7 @@ class NetworkService {
         network.purifier = sample;
         polls[4] = millis() + purifierPollInterval();
         publish(PurifierChanged | PurifierCommandDone);
-        if (!confirmed) notify("Purifier power not confirmed");
+        if (!confirmed) notify("Purifier power not confirmed", ToastSound::Silent);
       } else purifierConfirmAt = millis() + PurifierConfirmDelay;
       return true;
     }
@@ -1368,13 +1368,13 @@ class NetworkService {
         lightReadbacks |= bit;
         return;
       }
-      if (bulb.ok && !confirmed) notify("Off timer not confirmed");
+      if (bulb.ok && !confirmed) notify("Off timer not confirmed", ToastSound::Silent);
       bulbTimerTarget = -1;
       bulbTimerRetry = false;
     }
-    if (!onlineNow[device]) notify("Device did not respond");
+    if (!onlineNow[device]) notify("Device did not respond", ToastSound::Silent);
     else if ((powerTargetsKnown & bit) && on[device] != bool(powerTargetsOn & bit))
-      notify("Power change not confirmed");
+      notify("Power change not confirmed", ToastSound::Silent);
     tuyaInFlight &= ~bit;
     powerTargetsKnown &= ~bit;
     publish((TuyaDoneBase << device) | LightsChanged);
@@ -1424,7 +1424,7 @@ class NetworkService {
       if (command.action == Action::PurifierPower) publish(PurifierCommandDone);
       if (command.action == Action::GithubCheckUpdate || command.action == Action::GithubInstallUpdate ||
           command.action == Action::EnableWebUpdate) updateStatus("Connect to Wi-Fi first.");
-      else notify("Wi-Fi offline");
+      else notify("Wi-Fi offline", ToastSound::Silent);
       return;
     }
 
@@ -1433,7 +1433,7 @@ class NetworkService {
          command.action != Action::BulbOffTimer);
     if (expiresBeforeDispatch && millis() - command.queuedAt >= 5 * Second) {
       if (command.action == Action::PurifierPower) publish(PurifierCommandDone);
-      notify("Device command expired");
+      notify("Device command expired", ToastSound::Silent);
       return;
     }
     const bool readsPrinter = command.action == Action::PrinterPause || command.action == Action::PrinterResume ||
@@ -1444,7 +1444,7 @@ class NetworkService {
         idlePower.defer(command.idlePowerPrompt, millis());
         refreshIdlePowerPrompt(millis());
       }
-      notify("Network busy. Try again.");
+      notify("Network busy. Try again.", ToastSound::Silent);
       return;
     }
 
@@ -1456,20 +1456,20 @@ class NetworkService {
       case Action::BulbPower: success = tuyaSetBulb(command.a != 0); light = 0; break;
       case Action::BulbOffTimer:
         if (!validBulbOffDelay(command.a) || millis() - command.queuedAt >= 5 * Second) {
-          notify("Off timer request expired or invalid");
+          notify("Off timer request expired or invalid", ToastSound::Silent);
           return;
         }
         pollLight(0);
         if (!network.bulb.ok) {
-          notify("Bulb did not respond");
+          notify("Bulb did not respond", ToastSound::Silent);
           return;
         }
         if (network.bulb.countdownSeconds < 0 || (command.a > 0 && !network.bulb.on)) {
-          notify(network.bulb.countdownSeconds < 0 ? "Bulb timer unavailable" : "Turn on the bulb first");
+          notify(network.bulb.countdownSeconds < 0 ? "Bulb timer unavailable" : "Turn on the bulb first", ToastSound::Silent);
           return;
         }
         if (millis() - command.queuedAt >= 5 * Second) {
-          notify("Off timer request expired");
+          notify("Off timer request expired", ToastSound::Silent);
           return;
         }
         bulbTimerSentAt = millis();
@@ -1492,17 +1492,17 @@ class NetworkService {
         break;
       case Action::PlugPower:
         if (plugCommandExpired(millis(), command.queuedAt)) {
-          notify("Plug command expired");
+          notify("Plug command expired", ToastSound::Silent);
           return;
         }
         if (command.a == 0) {
           const bool fresh = pollPrinter();
           if (!canTurnPlugOff(network.printer, fresh)) {
-            notify("Power kept on: idle and cool readings required");
+            notify("Power kept on: idle and cool readings required", ToastSound::Silent);
             return;
           }
           if (plugCommandExpired(millis(), command.queuedAt)) {
-            notify("Plug command expired");
+            notify("Plug command expired", ToastSound::Silent);
             return;
           }
         }
@@ -1511,42 +1511,42 @@ class NetworkService {
         break;
       case Action::PrinterIdlePowerReply: {
         if (!command.idlePowerPrompt || command.idlePowerPrompt != network.idlePowerPrompt) {
-          if (command.a) notify("Plug stays on: idle status changed");
+          if (command.a) notify("Plug stays on: idle status changed", ToastSound::Silent);
           return;
         }
         if (!command.a) {
           idlePower.defer(command.idlePowerPrompt, millis());
           refreshIdlePowerPrompt(millis());
-          notify("Will remind again after 30 min idle");
+          notify("Will remind again after 30 min idle", ToastSound::Silent);
           return;
         }
         if (plugCommandExpired(millis(), command.queuedAt)) {
           idlePower.defer(command.idlePowerPrompt, millis());
           refreshIdlePowerPrompt(millis());
-          notify("Plug command expired");
+          notify("Plug command expired", ToastSound::Silent);
           return;
         }
         const bool fresh = pollPrinter();
         const auto now = millis();
         refreshIdlePowerPrompt(now);
         if (!fresh || !idlePower.defer(command.idlePowerPrompt, now)) {
-          notify("Plug stays on: printer not idle or still hot");
+          notify("Plug stays on: printer not idle or still hot", ToastSound::Silent);
           return;
         }
         refreshIdlePowerPrompt(now);
         if (plugCommandExpired(now, command.queuedAt)) {
-          notify("Plug command expired");
+          notify("Plug command expired", ToastSound::Silent);
           return;
         }
         success = tuyaSetPlug(false);
-        if (success) notify("Printer power off requested");
+        if (success) notify("Printer power off requested", ToastSound::Silent);
         light = 3;
         break;
       }
       case Action::PurifierPower:
         if (!network.purifier.configured) {
           publish(PurifierCommandDone);
-          notify("Purifier not configured");
+          notify("Purifier not configured", ToastSound::Silent);
           return;
         }
         if (setPurifierPower(command.a != 0)) {
@@ -1556,12 +1556,12 @@ class NetworkService {
         } else {
           polls[4] = millis() + PurifierConfirmDelay;
           publish(PurifierCommandDone);
-          notify("Purifier did not accept the command");
+          notify("Purifier did not accept the command", ToastSound::Silent);
         }
         return;
       case Action::PrinterPause:
         if (!validatePause(command)) {
-          notify("Pause expired or print job changed");
+          notify("Pause expired or print job changed", ToastSound::Silent);
           return;
         }
         printerResponse = printerPost("/printer/print/pause");
@@ -1569,7 +1569,7 @@ class NetworkService {
         break;
       case Action::PrinterResume:
         if (!validatePrinterJob(command) || strcmp(network.printer.state, "paused") != 0) {
-          notify("Resume expired or paused job changed");
+          notify("Resume expired or paused job changed", ToastSound::Silent);
           return;
         }
         printerResponse = printerPost("/printer/print/resume");
@@ -1577,7 +1577,7 @@ class NetworkService {
         break;
       case Action::PrinterCancel:
         if (!validatePrinterJob(command)) {
-          notify("Cancel expired or print job changed");
+          notify("Cancel expired or print job changed", ToastSound::Silent);
           return;
         }
         printerResponse = printerPost("/printer/print/cancel");
@@ -1586,7 +1586,7 @@ class NetworkService {
       case Action::NestMusic:
         if (static_cast<uint32_t>(command.b) != network.music.session || !network.music.session ||
             queuedMusic.action != MusicAction::Status || millis() - command.queuedAt >= 5000) {
-          notify("Music control unavailable");
+          notify("Music control unavailable", ToastSound::Silent);
         } else {
           queuedMusic = {static_cast<MusicAction>(command.a), network.music.session, command.queuedAt};
         }
@@ -1604,9 +1604,9 @@ class NetworkService {
     }
     if (printer) {
       if (printerResponse == HTTP_CODE_UNAUTHORIZED || printerResponse == HTTP_CODE_FORBIDDEN)
-        notify("Moonraker authorization failed");
-      else if (printerResponse < 200 || printerResponse >= 300) notify("Printer did not accept the command");
-    } else if (!success) notify("Device did not accept the command");
+        notify("Moonraker authorization failed", ToastSound::Silent);
+      else if (printerResponse < 200 || printerResponse >= 300) notify("Printer did not accept the command", ToastSound::Silent);
+    } else if (!success) notify("Device did not accept the command", ToastSound::Silent);
     if (light >= 0) lightReadbacks |= 1U << light;
     if (printer) printerReadback = true;
   }
@@ -1641,7 +1641,7 @@ void requestNightSleepTest() {
   sleepActionRequestedAt = millis();
   sleepRequested.store(NightSleepMode::Test);
 #else
-  uiShowToast("Deep sleep test requires a CYD board");
+  uiShowToast("Deep sleep test requires a CYD board", ToastSound::Silent);
 #endif
 }
 
@@ -1650,7 +1650,7 @@ void requestNightSleepNow() {
   sleepActionRequestedAt = millis();
   sleepRequested.store(NightSleepMode::Manual);
 #else
-  uiShowToast("Deep sleep requires a CYD board");
+  uiShowToast("Deep sleep requires a CYD board", ToastSound::Silent);
 #endif
 }
 
@@ -1675,15 +1675,15 @@ void updateNightSleep(time_t wallTime, bool periodic) {
     const char* unavailable = test ? "Deep sleep test unavailable" : "Deep sleep unavailable";
     if (timerActive || uiModalBusy() || now - sleepActionRequestedAt >= 5 * Second) {
       sleepRequested.store(NightSleepMode::None);
-      uiShowToast(unavailable);
+      uiShowToast(unavailable, ToastSound::Silent);
     } else if ((test || !uiSleepGestureInProgress()) && (!commands || sleepGranted.load() == action)) {
       const auto plan = test ? planNightSleepTest(wallTime) : planNightSleepNow(time(nullptr));
       if (plan.mode == NightSleepMode::None) {
         sleepRequested.store(NightSleepMode::None);
-        uiShowToast(unavailable);
+        uiShowToast(unavailable, ToastSound::Silent);
       } else {
         tryNightSleep(plan);
-        uiShowToast("Could not enter deep sleep");
+        uiShowToast("Could not enter deep sleep", ToastSound::Silent);
       }
     }
     return;

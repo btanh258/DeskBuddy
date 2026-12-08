@@ -45,7 +45,7 @@ void uiSetUpdateAvailable(bool available);
 void uiSetWifiStatus(const char* message);
 void uiSetUpdateStatus(const char* message);
 enum class ToastSound { Silent, Popup, PrinterPopup };
-void uiShowToast(const char* msg, ToastSound sound = ToastSound::Silent);  // Brief, non-modal status message
+void uiShowToast(const char* msg, ToastSound sound = ToastSound::Popup);  // Brief, non-modal status message
 void uiBacklight(int pct);      // 10..100
 int uiAwakeSeconds();          // zero keeps the backlight on
 void uiLoadAwakeSeconds(int seconds);

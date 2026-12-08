@@ -270,7 +270,7 @@ void panelSetFlipped(bool enabled) {
   flipped = enabled;
   tft.setRotation(flipped ? 3 : 1);
   uiForceRedraw();
-  if (!saveRotation()) uiShowToast("Could not save rotation");
+  if (!saveRotation()) uiShowToast("Could not save rotation", ToastSound::Silent);
 }
 uint32_t uiFlushCount() { return flushes; }
 uint32_t uiFlushMaxY() { return maxY; }

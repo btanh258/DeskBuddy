@@ -24,7 +24,7 @@ void simButtonsTick() {
     if (i == 1) {
       beepTouch();
       g_timer.cdStart(5);
-      uiShowToast("Countdown: 5 seconds");
+      uiShowToast("Countdown: 5 seconds", ToastSound::Silent);
     }
     if (i == 2) {
       // Same dialog the real eye reminder shows (1.3.5), not the old toast.

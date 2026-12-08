@@ -205,11 +205,12 @@ enum class TimeEdit { Alarm, Medicine, SleepStart, SleepEnd };
 lv_obj_t *timeEditor = nullptr, *editTimeLabel = nullptr, *editTimeSave = nullptr;
 lv_obj_t* sleepActions = nullptr;
 lv_obj_t* soundMenu = nullptr;
-constexpr const char* sampleNames[] = {
-  "Touch sound", "Health reminder", "Medicine", "Alarms", "Print complete", "Printer error", "Popup sound"
+constexpr struct { SoundSample sound; const char* name; } menuSamples[] = {
+  {SoundSample::Routine, "Health reminder"}, {SoundSample::Medicine, "Medicine"},
+  {SoundSample::Alarm, "Alarms"}, {SoundSample::PrintDone, "Print complete"},
+  {SoundSample::PrintError, "Printer error"}, {SoundSample::Popup, "Popup sound"}
 };
-constexpr int sampleCount = static_cast<int>(SoundSample::Count);
-static_assert(sizeof(sampleNames) / sizeof(*sampleNames) == sampleCount);
+constexpr int sampleCount = sizeof(menuSamples) / sizeof(*menuSamples);
 lv_obj_t* sampleButtons[sampleCount]{};
 SoundSample highlightedSample = SoundSample::Count;
 TimeEdit editKind = TimeEdit::Alarm;
@@ -1788,7 +1789,7 @@ void request(NetworkAction action, int a = 0, int b = 0, int c = 0) {
   const int device = tuyaCommandDevice(action, a);
   if (device >= 0 && (tuyaPending & (1U << device))) return;
   if (!networkRequest(action, a, b, c)) {
-    uiShowToast("Network busy. Try again.");
+    uiShowToast("Network busy. Try again.", ToastSound::Silent);
   } else if (device >= 0) {
     tuyaPending |= 1U << device;
     uiUpdateLights(bulbData, switchData, plugData);
@@ -1806,7 +1807,7 @@ void togglePlugPower() {
   const auto state = plugOffState(printerData, printerFresh());
   if (!canTurnPlugOff(printerData, printerFresh())) {
     plugConfirmation = PlugOffState::Blocked;
-    uiShowToast("Power locked. Hold plug for details.");
+    uiShowToast("Power locked. Hold plug for details.", ToastSound::Silent);
     return;
   }
 
@@ -1814,7 +1815,7 @@ void togglePlugPower() {
   if (plugConfirmation != state || plugCommandExpired(now, plugArmedAt)) {
     plugConfirmation = state;
     plugArmedAt = now;
-    uiShowToast("Tap again to turn off printer power");
+    uiShowToast("Tap again to turn off printer power", ToastSound::Silent);
     return;
   }
 
@@ -1835,7 +1836,7 @@ void confirmPrinterAction(PrintConfirm action) {
       now - printConfirmAt < PrintConfirmMs) {
     clearPrinterConfirmation();
     const auto command = action == PrintConfirm::Pause ? NetworkAction::PrinterPause : NetworkAction::PrinterCancel;
-    if (!networkRequestForPrint(command, printerData.session)) uiShowToast("Network busy. Try again.");
+    if (!networkRequestForPrint(command, printerData.session)) uiShowToast("Network busy. Try again.", ToastSound::Silent);
     return;
   }
   clearPrinterConfirmation();
@@ -1883,13 +1884,13 @@ void hideReminder() {
   renderNotice(false);
 }
 
-void withdrawNotices(int kind) {
+void withdrawNotices(int kind, bool automatic) {
   if (notices.empty()) return;
   const bool front = notices.front().kind == kind;
   notices.remove_if([kind](const Notice& n) { return n.kind == kind; });
   if (front) {
     clearNoticeView();
-    renderNotice(false);
+    renderNotice(automatic);
   }
 }
 
@@ -1988,12 +1989,16 @@ void showSoundMenu() {
   label(soundMenu, "Sound preview", 62, 12, 250, &lv_font_montserrat_20);
   highlightedSample = SoundSample::Count;
   for (int i = 0; i < sampleCount; ++i) {
-    auto* item = button(soundMenu, sampleNames[i], 8 + (i % 2) * 156, 50 + (i / 2) * 47,
+    auto* item = button(soundMenu, menuSamples[i].name, 8 + (i % 2) * 156, 50 + (i / 2) * 47,
                         148, 44, SamplePlay, i, surface, {LV_SYMBOL_PLAY, purple});
+    auto* name = lv_obj_get_child(item, 0);
+    lv_obj_set_width(name, 132);
+    lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_align(name, LV_ALIGN_LEFT_MID, 8, 0);
     sampleButtons[i] = item;
     enabled(item, soundEnabled());
   }
-  auto* volume = button(soundMenu, "", 164, 191, 148, 44, SoundToggle);
+  auto* volume = button(soundMenu, "", 8, 191, width - 16, 44, SoundToggle);
   updateSoundButton(volume);
 }
 
@@ -2001,10 +2006,10 @@ void refreshPreviewHighlight() {
   if (!soundMenu) return;
   const auto playing = soundPreviewPlaying();
   if (playing == highlightedSample) return;
-  if (highlightedSample != SoundSample::Count)
-    buttonColors(sampleButtons[static_cast<int>(highlightedSample)], surface);
-  if (playing != SoundSample::Count)
-    buttonColors(sampleButtons[static_cast<int>(playing)], selectedSurface);
+  for (int i = 0; i < sampleCount; ++i) {
+    if (menuSamples[i].sound == playing) buttonColors(sampleButtons[i], selectedSurface);
+    else if (menuSamples[i].sound == highlightedSample) buttonColors(sampleButtons[i], surface);
+  }
   highlightedSample = playing;
 }
 
@@ -2185,7 +2190,7 @@ void interact(lv_event_t* event) {
           if (networkRequest(NetworkAction::PurifierPower, purifierData.on == 0)) {
             purifierPowerPending = true;
             uiUpdatePurifier(purifierData);
-          } else uiShowToast("Network busy. Try again.");
+          } else uiShowToast("Network busy. Try again.", ToastSound::Silent);
           break;
         case 10: request(*setupPassword ? NetworkAction::WifiCancelSetup : NetworkAction::WifiSetup); break;
         case 11: request(NetworkAction::EnableWebUpdate); break;
@@ -2207,7 +2212,7 @@ void interact(lv_event_t* event) {
       if (argument == 1 && paused && printerData.cancelReady) {
         clearPrinterConfirmation();
         if (!networkRequestForPrint(NetworkAction::PrinterResume, printerData.session)) {
-          uiShowToast("Command queue busy");
+          uiShowToast("Command queue busy", ToastSound::Silent);
         }
       } else if (argument == 0 && !paused && printerData.session) {
         confirmPrinterAction(PrintConfirm::Pause);
@@ -2281,7 +2286,7 @@ void interact(lv_event_t* event) {
       break;
     case SamplePlay:
       if (soundMenu && lv_obj_get_parent(source) == soundMenu) {
-        soundPreview(static_cast<SoundSample>(argument));
+        soundPreview(menuSamples[argument].sound);
         refreshPreviewHighlight();
       }
       break;
@@ -2292,7 +2297,8 @@ void interact(lv_event_t* event) {
       if (soundMenu) {
         updateSoundButton(fields.soundLevel);
         for (auto* item : sampleButtons) enabled(item, soundEnabled());
-      } else if (soundEnabled()) beepTouch();
+      }
+      if (soundEnabled()) beepTouch();
       break;
     case WorkToggle:
       if (g_work.running) workStop(); else workStart();
@@ -2326,7 +2332,7 @@ void interact(lv_event_t* event) {
         if (changed) alarmScheduleChanged(editSlot, true);
       } else if (editKind == TimeEdit::Medicine) {
         workSetMedTime(editSlot, draftMinute);
-        if (g_work.meds[editSlot].nextMinute >= 0) uiShowToast("New time starts tomorrow");
+        if (g_work.meds[editSlot].nextMinute >= 0) uiShowToast("New time starts tomorrow", ToastSound::Silent);
       } else {
         int& minute = editKind == TimeEdit::SleepEnd ? nightSleepSettings.endMinute : nightSleepSettings.startMinute;
         minute = draftMinute;
@@ -2456,6 +2462,7 @@ bool uiTrackSwipe(lv_indev_t* input, lv_indev_data_t& sample) {
   }
 
   pendingPage = adjacentTab(active, dx < 0 ? 1 : -1);
+  beepTouch();
 #ifdef DESKBUDDY_PROFILE
   profileInput();
 #endif
@@ -2651,7 +2658,7 @@ PendingMedicine uiPendingMedicine() {
   notices.remove_if(expired);
   if (replaceFront) {
     clearNoticeView();
-    renderNotice(false);
+    renderNotice(true);
   }
   for (const auto& n : notices) {
     if (medicineKind(n.kind) && n.slot >= 0 && n.slot < WORK_MED_MAX) pending.slots |= 1U << n.slot;
@@ -2661,11 +2668,11 @@ PendingMedicine uiPendingMedicine() {
 
 void uiSyncIdlePowerPrompt(uint32_t prompt) {
   if (prompt == idlePowerPromptShown) return;
-  withdrawNotices(IdlePowerReminder);
   idlePowerPromptShown = prompt;
   if (prompt)
     uiShowReminder(IdlePowerReminder, -1, "Printer idle",
                    "Idle for 30 min. Turn off printer power?", !printerQuietHours(time(nullptr)));
+  else withdrawNotices(IdlePowerReminder, true);
 }
 
 void uiMutePrinterReminder() {
@@ -2715,11 +2722,16 @@ void syncNoticeSound(bool arriving) {
   if (n.audible && !alarmRinging && !n.counting) {
     if (n.finished) alarmLoopStart();
     else if (kind == 4) medicineReminderStart(false);
-    else if (kind == MissedMedicineReminder && arriving) medicineReminderStart(true);
     else if (kind >= 1 && kind <= 3) workReminderLoopStart();
-    else if (kind == PrintCompleteReminder && arriving) beepPrintComplete();
     else if (kind == PrinterErrorReminder) printerErrorLoopStart();
-    else if (kind == IdlePowerReminder && arriving && !printerQuietHours(time(nullptr))) beepPopup(true);
+    else if (arriving) {
+      if (kind == MissedMedicineReminder) medicineReminderStart(true);
+      else if (kind == PrintCompleteReminder || kind == IdlePowerReminder) {
+        if (printerQuietHours(time(nullptr))) return;
+        if (kind == PrintCompleteReminder) beepPrintComplete();
+        else beepPopup(true);
+      } else beepPopup();
+    }
   }
 }
 
@@ -3188,7 +3200,7 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug, bool aut
   printerData = printer;
   plugData = plug;
   if (printerSampleFresh(printer, millis()) && (printer.jobActive || *printer.phase)) {
-    withdrawNotices(PrintCompleteReminder);
+    withdrawNotices(PrintCompleteReminder, automatic);
   }
   if (active == Lights && fields.power) uiUpdateLights(bulbData, switchData, plug);
   if (active != Printer || (!fields.printerState && !fields.cancelButton)) return;
