@@ -915,7 +915,15 @@ void buildTabBar() {
     }
     constexpr int iconX = (tabWidth - iconSize) / 2, iconY = (tabBarHeight - iconSize) / 2;
     if (page == Lights) illustrate(tab, iconX, iconY, Artwork::SmartBulb, selected ? onFill : accent);
-    else pageIcon(tab, page, iconX, iconY, selected);
+    else if (page == Settings) {
+      // The gear comes from Montserrat even when the label uses the Vietnamese fallback.
+      // Align the glyph to the same baseline in both languages.
+      const auto& symbolFont = lv_font_montserrat_20;
+      const auto* labelFont = uiFont(&symbolFont);
+      const int baselineOffset = (labelFont->line_height - labelFont->base_line) -
+                                 (symbolFont.line_height - symbolFont.base_line);
+      pageIcon(tab, page, iconX, iconY - baselineOffset, selected);
+    } else pageIcon(tab, page, iconX, iconY, selected);
     bind(tab, LV_EVENT_CLICKED, OpenPage, page);
     box(tab, 0, 0, tabWidth, 1, raised);
   }

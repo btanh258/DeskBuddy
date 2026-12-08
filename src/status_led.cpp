@@ -10,10 +10,10 @@ namespace {
 // JC2432W328C front LED. Each channel lights when driven low.
 constexpr uint8_t redPin = 4, greenPin = 16, bluePin = 17;
 constexpr uint32_t blinkHalfPeriodMs = 500;
-// The inverted output lights green for 41 of 16384 ticks (~0.25%).
+// The inverted output lights green for 82 of 16384 ticks (~0.5%).
 constexpr uint8_t greenPwmBits = 14;
 constexpr uint32_t greenPwmHz = 1000;
-constexpr uint32_t greenDimDuty = 41, greenOffDuty = 0;
+constexpr uint32_t greenDimDuty = 82, greenOffDuty = 0;
 bool available = false;
 bool greenPwm = false;
 bool greenOn = true;
