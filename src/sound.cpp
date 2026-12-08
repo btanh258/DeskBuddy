@@ -2,6 +2,7 @@
 #include "device_config.h"
 #include "sound_wave.h"
 #include <Preferences.h>
+#include <driver/rmt_tx.h>
 #include <algorithm>
 #include <atomic>
 #include <freertos/FreeRTOS.h>
@@ -25,22 +26,104 @@ std::atomic<uint32_t> finished{0};
 // Let a queued notification run at the boundary between two repetitions.
 std::atomic<bool> yieldAfterCycle{false};
 uint8_t speakerPin;
-bool pwmReady = false;
+rmt_channel_handle_t pwmChannel = nullptr;
+rmt_encoder_handle_t pwmEncoder = nullptr;
+constexpr unsigned pwmClockHz = 8000000;
 std::atomic<unsigned> volumeStep{1};
 const Pattern* active = nullptr;
 const Pattern* pending = nullptr;
 const Pattern* repeating = nullptr;
-uint32_t generation = 0;
+std::atomic<uint32_t> generation{0};
 
 bool commandWaiting(TickType_t wait) {
   Playback next;
   return xQueuePeek(commands, &next, wait) == pdTRUE;
 }
 
+int playbackGain(const Pattern& pattern) {
+  const int step = volumeStep.load();
+  return step ? pattern.gain + (127 - pattern.gain) * (step - 1) / 3 : 0;
+}
+
+struct PwmStream {
+  const Playback& command;
+  ClipReader clip;
+  const size_t length;
+  size_t position = 0;
+  unsigned clockRemainder = 0;
+  int gain;
+};
+
+// One high/low pulse per PCM sample. The fractional ticks keep the 24 kHz
+// sample clock exact over time with the ESP32's 8 MHz RMT clock.
+size_t encodePwm(const void* data, size_t, size_t, size_t space,
+                 rmt_symbol_word_t* symbols, bool* done, void*) {
+  auto& stream = **static_cast<PwmStream* const*>(data);
+  const auto& cmd = stream.command;
+  if (cmd.generation != generation.load()) {
+    *done = true;
+    return 0;
+  }
+  const size_t cycle = cmd.loop ? 2 * stream.length : stream.length;
+  for (size_t i = 0; i < space; ++i) {
+    const unsigned sample = stream.position < stream.length ? stream.clip.next(stream.gain) : 128;
+    unsigned ticks = pwmClockHz / SampleRate;
+    stream.clockRemainder += pwmClockHz % SampleRate;
+    if (stream.clockRemainder >= SampleRate) {
+      ++ticks;
+      stream.clockRemainder -= SampleRate;
+    }
+    const unsigned high = std::max(1u, ticks * sample / 256);
+    rmt_symbol_word_t pulse{};
+    pulse.level0 = 1;
+    pulse.duration0 = high;
+    pulse.duration1 = ticks - high;
+    symbols[i].val = pulse.val;
+    if (++stream.position != cycle) continue;
+    if (!cmd.loop || yieldAfterCycle.load()) {
+      *done = true;
+      return i + 1;
+    }
+    stream.clip = ClipReader(*cmd.pattern);
+    stream.position = 0;
+    stream.gain = playbackGain(*cmd.pattern);
+  }
+  return space;
+}
+
+void releasePwm() {
+  if (pwmChannel) rmt_del_channel(pwmChannel);
+  if (pwmEncoder) rmt_del_encoder(pwmEncoder);
+  pwmChannel = nullptr;
+  pwmEncoder = nullptr;
+}
+
 bool beginPwm() {
-  pwmReady = ledcAttach(speakerPin, 2000, 10);
-  if (pwmReady) ledcWrite(speakerPin, 0);
-  return pwmReady;
+  rmt_tx_channel_config_t tx{};
+  tx.gpio_num = static_cast<gpio_num_t>(speakerPin);
+  tx.clk_src = RMT_CLK_SRC_APB;
+  tx.resolution_hz = pwmClockHz;
+  tx.mem_block_symbols = 128;
+  tx.trans_queue_depth = 1;
+  rmt_simple_encoder_config_t encoder{};
+  encoder.callback = encodePwm;
+  encoder.min_chunk_size = 1;
+  if (rmt_new_simple_encoder(&encoder, &pwmEncoder) == ESP_OK &&
+      rmt_new_tx_channel(&tx, &pwmChannel) == ESP_OK &&
+      rmt_enable(pwmChannel) == ESP_OK) return true;
+  releasePwm();
+  return false;
+}
+
+bool playPwm(const Playback& cmd) {
+  ClipReader clip(*cmd.pattern);
+  PwmStream stream{cmd, clip, clip.samples(), 0, 0, playbackGain(*cmd.pattern)};
+  auto* payload = &stream;
+  const rmt_transmit_config_t tx{};
+  if (rmt_transmit(pwmChannel, pwmEncoder, &payload, sizeof(payload), &tx) != ESP_OK) return false;
+  // The encoder checks the generation on each refill, so a mute or a higher
+  // priority cue also completes this wait. The payload stays alive until then.
+  return rmt_tx_wait_all_done(pwmChannel, -1) == ESP_OK;
 }
 
 #ifndef DESKBUDDY_WOKWI
@@ -121,8 +204,7 @@ DacPlayback playDac(const Pattern& pattern, bool loop) {
   size_t used = 0;
   do {
     ClipReader clip(pattern);
-    const int step = volumeStep.load();
-    const int gain = step ? pattern.gain + (127 - pattern.gain) * (step - 1) / 3 : 0;
+    const int gain = playbackGain(pattern);
     const size_t length = clip.samples();
     // Keep cue and silence on the same DAC clock, including across DMA buffers.
     const size_t cycle = loop ? 2 * length : length;
@@ -147,12 +229,12 @@ bool switchToPwm() {
 }
 #endif
 
-bool playPattern(const Pattern& pattern, bool loop) {
+bool playPattern(const Playback& cmd) {
   if (commandWaiting(0)) return false;
 #ifndef DESKBUDDY_WOKWI
   if (dac && !setDacBias(true) && !switchToPwm()) return false;
   if (dac) {
-    const auto result = playDac(pattern, loop);
+    const auto result = playDac(*cmd.pattern, cmd.loop);
     if (result == DacPlayback::Played) return true;
     if (result == DacPlayback::Interrupted) {
       uint8_t silence[dacSamplesPerBuffer];
@@ -164,29 +246,14 @@ bool playPattern(const Pattern& pattern, bool loop) {
     if (!switchToPwm() || commandWaiting(0)) return false;
   }
 #endif
-  if (!pwmReady) return false;
-  uint32_t duration = 0;
-  for (size_t i = 0; i < pattern.count; ++i) duration += pattern.notes[i].ms;
-  do {
-    for (size_t i = 0; i < pattern.count; ++i) {
-      const auto& note = pattern.notes[i];
-      ledcWriteTone(speakerPin, note.hz);
-      if (note.hz) ledcWrite(speakerPin, std::min(512u, pattern.gain * 3 * volumeStep.load()));
-      if (commandWaiting(pdMS_TO_TICKS(note.ms))) {
-        ledcWrite(speakerPin, 0);
-        return false;
-      }
-    }
-    ledcWrite(speakerPin, 0);
-  } while (loop && !commandWaiting(pdMS_TO_TICKS(duration)) && !yieldAfterCycle.load());
-  return true;
+  return pwmChannel && playPwm(cmd);
 }
 
 void audioTask(void*) {
   Playback command;
   for (;;) {
     if (xQueueReceive(commands, &command, portMAX_DELAY) != pdTRUE) continue;
-    if (command.pattern) playPattern(*command.pattern, command.loop);
+    if (command.pattern) playPattern(command);
 #ifndef DESKBUDDY_WOKWI
     if (dac && !commandWaiting(0) && !setDacBias(false)) switchToPwm();
 #endif
@@ -246,15 +313,15 @@ bool soundBegin() {
 #ifndef DESKBUDDY_WOKWI
     if (useDac) endDac();
 #endif
-    if (pwmReady) {
-      ledcDetach(speakerPin);
-      pwmReady = false;
+    if (pwmChannel) {
+      rmt_disable(pwmChannel);
+      releasePwm();
     }
     vQueueDelete(commands);
     commands = nullptr;
     return false;
   }
-  Serial.println(useDac ? "Audio output: PCM DAC" : "Audio output: PWM");
+  Serial.println(useDac ? "Audio output: PCM DAC" : "Audio output: PCM over PWM");
   return true;
 }
 
