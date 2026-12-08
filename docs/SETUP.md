@@ -8,6 +8,7 @@ Cấu hình mặc định là **JC2432W328C**, ESP32-WROOM-32, flash 4 MB, TFT S
 | --- | --- |
 | TFT HSPI | MOSI 13, MISO 12, SCK 14, CS 15, DC 2 |
 | Đèn nền ST7789 | GPIO 27 |
+| LED RGB mặt trước | Đỏ GPIO 4, xanh lá GPIO 16, xanh dương GPIO 17 (sáng ở mức thấp) |
 | Nút BOOT | GPIO 0, gọi dậy thủ công từ Deep Sleep |
 | Cảm ứng I2C | SDA 33, SCL 32, RST 25, địa chỉ 0x15 |
 | Cảm ứng XPT2046 dự phòng | CLK 25, MOSI 32, MISO 39, CS 33, IRQ 36 |
@@ -16,6 +17,8 @@ Cấu hình mặc định là **JC2432W328C**, ESP32-WROOM-32, flash 4 MB, TFT S
 Nếu board thực tế dùng ILI9341, thay `-DST7789_2_DRIVER=1` bằng `-DILI9341_2_DRIVER=1` trong env `desk-buddy-cyd` và bỏ hai dòng `TFT_WIDTH` / `TFT_HEIGHT`. Firmware chọn đèn nền GPIO 21 cho driver này. Nạp qua USB lần đầu để PlatformIO ghi cả bootloader và bảng phân vùng.
 
 ## Thông báo và thời gian sáng màn hình
+
+LED mặt trước sáng xanh lá khi máy thức và nháy xanh lá mỗi giây khi còn popup, kể cả sau khi đèn nền tắt. Đóng popup cuối cùng để LED sáng xanh lá liên tục trở lại. LED chuyển sang xanh dương ngay trước khi vào ngủ sâu, giữ màu này trong khi ngủ và trở về xanh lá khi máy thức.
 
 Khi DeskBuddy đang chạy, mỗi lời nhắc mới bật đèn nền trong 30 giây, sau đó áp dụng thời gian **Awake**. Với **Awake 10 giây**, nếu không chạm, màn hình tắt ở giây thứ 40. Với **Awake Always**, màn hình tiếp tục sáng. Báo thức và đếm ngược kết thúc dùng trực tiếp thời gian **Awake** như trước.
 

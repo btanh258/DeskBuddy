@@ -10,6 +10,7 @@
 
 #include "data.h"
 #include "device_config.h"
+#include "status_led.h"
 
 namespace {
 constexpr gpio_num_t wakeButton = GPIO_NUM_0;
@@ -38,6 +39,8 @@ void sleep(const NightSleepPlan& plan, bool stopWifi) {
     result = esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(seconds) * 1000000);
   if (result == ESP_OK) result = gpio_hold_en(backlight);
   if (result == ESP_OK) {
+    statusLedSetSleeping(true);
+    // The ESP32 latches the digital RGB outputs as it enters deep sleep.
     gpio_deep_sleep_hold_en();
     savedSleep = plan;
     if (plan.mode == NightSleepMode::Test)
@@ -51,6 +54,7 @@ void sleep(const NightSleepPlan& plan, bool stopWifi) {
     savedSleep = {};
     gpio_deep_sleep_hold_dis();
     gpio_hold_dis(backlight);
+    statusLedSetSleeping(false);
   }
   esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
   rtc_gpio_deinit(wakeButton);
@@ -63,6 +67,7 @@ bool restoreNightSleep(bool& testWake) {
   const auto cause = esp_sleep_get_wakeup_cause();
   if (cause != ESP_SLEEP_WAKEUP_UNDEFINED) rtc_gpio_deinit(wakeButton);
   pinMode(wakeButton, INPUT_PULLUP);
+  statusLedBegin();
   if (cause == ESP_SLEEP_WAKEUP_UNDEFINED) return false;
 
   const auto backlight = static_cast<gpio_num_t>(deviceConfig().backlightPin);
