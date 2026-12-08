@@ -18,7 +18,7 @@ Nếu board thực tế dùng ILI9341, thay `-DST7789_2_DRIVER=1` bằng `-DILI9
 
 ## Thông báo và thời gian sáng màn hình
 
-LED mặt trước sáng xanh lá khi máy thức và nháy xanh lá mỗi giây khi còn popup, kể cả sau khi đèn nền tắt. Đóng popup cuối cùng để LED sáng xanh lá liên tục trở lại. LED chuyển sang xanh dương ngay trước khi vào ngủ sâu, giữ màu này trong khi ngủ và trở về xanh lá khi máy thức.
+Khi máy thức, LED mặt trước sáng xanh lá dịu (PWM khoảng 3%). Khi còn popup, LED nháy xanh lá mỗi giây ở cùng độ sáng, kể cả sau khi đèn nền tắt. Đóng popup cuối cùng để LED sáng đều trở lại. Khi ngủ sâu, chân LED đỏ GPIO 4 dùng điện trở kéo xuống yếu như trạng thái mặc định của bo. Khi thức dậy, máy chuyển lại sang xanh lá dịu.
 
 Khi DeskBuddy đang chạy, mỗi lời nhắc mới bật đèn nền trong 30 giây, sau đó áp dụng thời gian **Awake**. Với **Awake 10 giây**, nếu không chạm, màn hình tắt ở giây thứ 40. Với **Awake Always**, màn hình tiếp tục sáng. Báo thức và đếm ngược kết thúc dùng trực tiếp thời gian **Awake** như trước.
 

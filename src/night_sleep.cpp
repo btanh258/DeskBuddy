@@ -40,7 +40,6 @@ void sleep(const NightSleepPlan& plan, bool stopWifi) {
   if (result == ESP_OK) result = gpio_hold_en(backlight);
   if (result == ESP_OK) {
     statusLedSetSleeping(true);
-    // The ESP32 latches the digital RGB outputs as it enters deep sleep.
     gpio_deep_sleep_hold_en();
     savedSleep = plan;
     if (plan.mode == NightSleepMode::Test)
