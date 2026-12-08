@@ -140,8 +140,7 @@ class ClipReader {
       current_ = decoder_.next((position_ & 2) ? byte & 15 : byte >> 4);
     }
     const int value = (position_++ & 1) ? current_ : (previous_ + current_) / 2;
-    const int scaled = value * gain;
-    return 128 + (scaled + (scaled < 0 ? -16384 : 16384)) / 32768;
+    return 128 + value * gain / 32768;
   }
 
   ImaDecoder decoder_;
