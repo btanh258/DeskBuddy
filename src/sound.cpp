@@ -30,6 +30,7 @@ rmt_channel_handle_t pwmChannel = nullptr;
 rmt_encoder_handle_t pwmEncoder = nullptr;
 constexpr unsigned pwmClockHz = 8000000;
 std::atomic<unsigned> volumeStep{1};
+SoundSample preview = SoundSample::Count;
 const Pattern* active = nullptr;
 const Pattern* pending = nullptr;
 const Pattern* repeating = nullptr;
@@ -38,11 +39,6 @@ std::atomic<uint32_t> generation{0};
 bool commandWaiting(TickType_t wait) {
   Playback next;
   return xQueuePeek(commands, &next, wait) == pdTRUE;
-}
-
-int playbackGain(const Pattern& pattern) {
-  const int step = volumeStep.load();
-  return step ? pattern.gain + (127 - pattern.gain) * (step - 1) / 3 : 0;
 }
 
 struct PwmStream {
@@ -86,7 +82,7 @@ size_t encodePwm(const void* data, size_t, size_t, size_t space,
     }
     stream.clip = ClipReader(*cmd.pattern);
     stream.position = 0;
-    stream.gain = playbackGain(*cmd.pattern);
+    stream.gain = volumeGain[volumeStep.load()];
   }
   return space;
 }
@@ -117,7 +113,7 @@ bool beginPwm() {
 
 bool playPwm(const Playback& cmd) {
   ClipReader clip(*cmd.pattern);
-  PwmStream stream{cmd, clip, clip.samples(), 0, 0, playbackGain(*cmd.pattern)};
+  PwmStream stream{cmd, clip, clip.samples(), 0, 0, volumeGain[volumeStep.load()]};
   auto* payload = &stream;
   const rmt_transmit_config_t tx{};
   if (rmt_transmit(pwmChannel, pwmEncoder, &payload, sizeof(payload), &tx) != ESP_OK) return false;
@@ -204,7 +200,7 @@ DacPlayback playDac(const Pattern& pattern, bool loop) {
   size_t used = 0;
   do {
     ClipReader clip(pattern);
-    const int gain = playbackGain(pattern);
+    const int gain = volumeGain[volumeStep.load()];
     const size_t length = clip.samples();
     // Keep cue and silence on the same DAC clock, including across DMA buffers.
     const size_t cycle = loop ? 2 * length : length;
@@ -264,6 +260,7 @@ void audioTask(void*) {
 // Scheduling is owned by the UI task. The worker only sees the newest playback
 // command, so an obsolete note cannot restart after a mute or a dismissal.
 void play(const Pattern* pattern) {
+  preview = SoundSample::Count;
   active = pattern;
   yieldAfterCycle.store(pattern && pattern == repeating && pending && pending != pattern);
   const Playback command{pattern, ++generation, pattern && pattern == repeating};
@@ -272,6 +269,10 @@ void play(const Pattern* pattern) {
 
 void request(const Pattern& pattern) {
   if (!commands || !soundEnabled()) return;
+  if (preview != SoundSample::Count) {
+    if (&pattern != &tapCue) play(&pattern);
+    return;
+  }
   if (!active || pattern.priority > active->priority) {
     if (active && active->priority > 1 && (!pending || pending->priority < active->priority)) pending = active;
     play(&pattern);
@@ -353,7 +354,10 @@ void soundCycleVolume() {
 
 void soundTick() {
   if (!commands || !soundEnabled()) return;
-  if (active && finished.load() == generation) active = nullptr;
+  if (active && finished.load() == generation) {
+    active = nullptr;
+    preview = SoundSample::Count;
+  }
   if (active) return;
   if (pending) {
     play(pending);
@@ -366,10 +370,31 @@ void soundTick() {
 void soundMutePrinter() {
   if (repeating && repeating->printer) repeating = nullptr;
   if (pending && pending->printer) pending = nullptr;
-  if (active && active->printer) {
+  if (active && active->printer && preview == SoundSample::Count) {
     play(pending);
     pending = nullptr;
   }
+}
+
+SoundSample soundPreviewPlaying() {
+  return finished.load() == generation.load() ? SoundSample::Count : preview;
+}
+
+void soundStopPreview() {
+  if (preview != SoundSample::Count) play(nullptr);
+}
+
+void soundPreview(SoundSample sample) {
+  static constexpr const Pattern* samples[] = {
+    &tapCue, &routineCue, &medicineCue, &alarmCue, &printDoneCue, &printErrorCue, &popupCue
+  };
+  static_assert(sizeof(samples) / sizeof(*samples) == static_cast<unsigned>(SoundSample::Count));
+  const auto index = static_cast<unsigned>(sample);
+  if (index >= static_cast<unsigned>(SoundSample::Count) || !commands || !soundEnabled()) return;
+  if (repeating || pending || (active && active != &tapCue && preview == SoundSample::Count &&
+                              finished.load() != generation.load())) return;
+  play(samples[index]);
+  preview = sample;
 }
 
 void beepPopup(bool printer) { request(printer ? printerPopupCue : popupCue); }

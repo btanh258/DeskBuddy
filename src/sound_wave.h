@@ -7,8 +7,10 @@
 namespace desk_audio {
 constexpr unsigned SampleRate = 24000;
 
+// Approximately 5 dB per step; full volume is capped below full-scale output.
+constexpr int volumeGain[] = {0, 14, 25, 45, 80};
+
 struct Pattern {
-  int gain;
   unsigned priority;
   bool printer;
   const uint8_t* audio;
@@ -17,18 +19,18 @@ struct Pattern {
 
 template<size_t B>
 constexpr Pattern cue(const uint8_t (&audio)[B],
-                      int gain, unsigned priority, bool printer = false) {
-  return {gain, priority, printer, audio, B};
+                      unsigned priority, bool printer = false) {
+  return {priority, printer, audio, B};
 }
 
-constexpr auto tapCue = cue(tapAudio, 27, 1);
-constexpr auto routineCue = cue(routineAudio, 38, 2);
-constexpr auto medicineCue = cue(medicineAudio, 45, 4);
-constexpr auto printDoneCue = cue(printDoneAudio, 44, 2, true);
-constexpr auto alarmCue = cue(alarmAudio, 45, 3);
-constexpr auto printErrorCue = cue(printErrorAudio, 50, 3, true);
-constexpr auto popupCue = cue(popupAudio, 38, 2);
-constexpr auto printerPopupCue = cue(popupAudio, 38, 2, true);
+constexpr auto tapCue = cue(tapAudio, 1);
+constexpr auto routineCue = cue(routineAudio, 2);
+constexpr auto medicineCue = cue(medicineAudio, 4);
+constexpr auto printDoneCue = cue(printDoneAudio, 2, true);
+constexpr auto alarmCue = cue(alarmAudio, 3);
+constexpr auto printErrorCue = cue(printErrorAudio, 3, true);
+constexpr auto popupCue = cue(popupAudio, 2);
+constexpr auto printerPopupCue = cue(popupAudio, 2, true);
 
 class ImaDecoder {
  public:
@@ -61,7 +63,10 @@ class ClipReader {
   explicit ClipReader(const Pattern& p) : pattern_(&p), raw_(p.audio == tapAudio) {}
   size_t samples() const { return raw_ ? pattern_->audioBytes : pattern_->audioBytes * 4; }
   uint8_t next(int gain) {
-    if (raw_) return 128 + (int(pattern_->audio[pos_++]) - 128) * gain / 127;
+    if (raw_) {
+      const int scaled = (int(pattern_->audio[pos_++]) - 128) * gain;
+      return 128 + (scaled + (scaled < 0 ? -63 : 63)) / 127;
+    }
     // Two 12 kHz IMA samples per byte. Interpolate each to two DAC samples.
     if ((pos_ & 1) == 0) {
       const unsigned byte = pattern_->audio[pos_ / 4];
@@ -69,7 +74,8 @@ class ClipReader {
       current_ = decoder_.next((pos_ & 2) ? byte & 15 : byte >> 4);
     }
     const int value = (pos_++ & 1) ? current_ : (previous_ + current_) / 2;
-    return 128 + value * gain / 32768;
+    const int scaled = value * gain;
+    return 128 + (scaled + (scaled < 0 ? -16384 : 16384)) / 32768;
   }
  private:
   const Pattern* pattern_;

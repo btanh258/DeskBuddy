@@ -230,6 +230,10 @@ bool soundEnabled();
 unsigned soundVolume();
 void soundCycleVolume();
 void soundTick();  // dispatch pending cues and re-arm repeating alerts
+enum class SoundSample { Touch, Routine, Medicine, Alarm, PrintDone, PrintError, Popup, Count };
+void soundPreview(SoundSample sample);
+void soundStopPreview();
+SoundSample soundPreviewPlaying();
 void beepTouch();
 void beepPopup(bool printer = false);
 void alarmLoopStart();  // repeat the alarm pattern until the reminder is dismissed

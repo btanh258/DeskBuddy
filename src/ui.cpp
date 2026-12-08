@@ -72,7 +72,7 @@ enum Control {
   Backlight, FlipDisplay, SoundToggle, WorkToggle, WorkPause, WaterPlus,
   MedCount, MedTime, MedToggle, ReminderDone, ReminderSnooze,
   TimeEditHour, TimeEditMinute, TimeEditDone, TimeEditCancel, AwakeMode, CycleTheme, SetLanguage,
-  SleepToggle, SleepTime, SleepOptions, SleepAction, SleepDismiss, SetForecastModel, MusicControl, OpenView, OpenPage
+  SoundMenuOpen, SoundMenuClose, SamplePlay, SleepToggle, SleepTime, SleepOptions, SleepAction, SleepDismiss, SetForecastModel, MusicControl, OpenView, OpenPage
 };
 static_assert(OpenPage < 64 && PageCount <= 8);
 enum class PrintConfirm { None, Pause, Cancel };
@@ -110,7 +110,7 @@ struct Fields {
   lv_obj_t *printerState, *file, *printProgress, *progressBar, *layer, *head, *bed;
   lv_obj_t *fan, *z, *printTime, *printLeft, *printPower, *printFinish, *printLeftIcon, *printFilament, *printMessage;
   lv_obj_t *pauseButton, *resumeButton, *cancelButton, *printMetrics, *printUnavailable;
-  lv_obj_t *wifi, *ip, *wifiDetail, *wifiSetupButton, *status, *brightnessValue, *otaUrl, *githubUpdateButton;
+  lv_obj_t *wifi, *ip, *wifiDetail, *wifiSetupButton, *status, *brightnessValue, *soundLevel, *otaUrl, *githubUpdateButton;
   lv_obj_t *workTime, *workState, *workButton, *workPause;
   lv_obj_t *water, *move, *waterReminder, *medCount, *medRow[WORK_MED_MAX];
   lv_obj_t *medTime[WORK_MED_MAX], *medToggle[WORK_MED_MAX], *medTaken[WORK_MED_MAX];
@@ -204,6 +204,14 @@ uint32_t breakLastShown = 0;         // last whole second shown on the button
 enum class TimeEdit { Alarm, Medicine, SleepStart, SleepEnd };
 lv_obj_t *timeEditor = nullptr, *editTimeLabel = nullptr, *editTimeSave = nullptr;
 lv_obj_t* sleepActions = nullptr;
+lv_obj_t* soundMenu = nullptr;
+constexpr const char* sampleNames[] = {
+  "Touch sound", "Health reminder", "Medicine", "Alarms", "Print complete", "Printer error", "Popup sound"
+};
+constexpr int sampleCount = static_cast<int>(SoundSample::Count);
+static_assert(sizeof(sampleNames) / sizeof(*sampleNames) == sampleCount);
+lv_obj_t* sampleButtons[sampleCount]{};
+SoundSample highlightedSample = SoundSample::Count;
 TimeEdit editKind = TimeEdit::Alarm;
 int editSlot = -1;
 int draftMinute = 0;
@@ -214,6 +222,7 @@ constexpr uint32_t UndoWindowMs = 5000;
 
 void interact(lv_event_t* event);
 void closeSleepActions();
+void closeSoundMenu();
 enum class WeatherGlyph {
   None, Sun, MostlyClear, PartlyCloudy, MostlyCloudy, Fog, Drizzle, Rain, FreezingRain, HeavyRain,
   Flurries, HeavySnow, SnowGrains, SnowShowers, Storm
@@ -1593,7 +1602,13 @@ void buildSettings() {
     lv_obj_add_event_cb(brightness, [](lv_event_t*) { persistUserState(); }, LV_EVENT_RELEASED, nullptr);
     button(body, themeCaption(), margin, 130, 148, touchHeight, CycleTheme);
     button(body, "Rotate", 164, 130, 148, touchHeight, FlipDisplay, 0, surface, {LV_SYMBOL_REFRESH, green});
-    updateSoundButton(button(body, "", margin, footerY, contentWidth, actionHeight, SoundToggle));
+    fields.soundLevel = button(body, "", margin, footerY, contentWidth, actionHeight,
+                               SoundToggle, 0, surface, {}, LV_EVENT_SHORT_CLICKED);
+    updateSoundButton(fields.soundLevel);
+    lv_obj_align(lv_obj_get_child(fields.soundLevel, 0), LV_ALIGN_TOP_MID, 0, 2);
+    label(fields.soundLevel, "Hold to preview", 4, 25, contentWidth - 8,
+          &lv_font_montserrat_12, muted, LV_TEXT_ALIGN_CENTER);
+    bind(fields.soundLevel, LV_EVENT_LONG_PRESSED, SoundMenuOpen, 0);
     lv_obj_update_layout(body);
   } else if (view == View::SleepSettings) {
     header("Sleep mode");
@@ -1724,6 +1739,7 @@ void buildWork() {
 void rebuildPage() {
   clearToast();
   closeSleepActions();
+  closeSoundMenu();
   printConfirm = PrintConfirm::None;
   plugConfirmation = PlugOffState::Blocked;
   stopwatchRenderedHundredths = -1;
@@ -1952,6 +1968,45 @@ void closeTimeEditor() {
   editSlot = -1;
 }
 
+void closeSoundMenu() {
+  if (!soundMenu) return;
+  soundStopPreview();
+  lv_obj_add_flag(soundMenu, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_del_async(soundMenu);
+  soundMenu = nullptr;
+  deviceTouchOrigin = nullptr;
+}
+
+void showSoundMenu() {
+  if (uiModalBusy()) return;
+  uiCancelSwipe();
+  if (auto* input = lv_indev_get_act()) lv_indev_wait_release(input);
+  soundMenu = box(lv_layer_top(), 0, 0, width, height, canvas);
+  lv_obj_add_flag(soundMenu, LV_OBJ_FLAG_CLICKABLE);
+  button(soundMenu, "", 8, 3, 44, 42, SoundMenuClose, 0, surface, backIcon);
+  label(soundMenu, "Sound preview", 62, 12, 250, &lv_font_montserrat_20);
+  highlightedSample = SoundSample::Count;
+  for (int i = 0; i < sampleCount; ++i) {
+    auto* item = button(soundMenu, sampleNames[i], 8 + (i % 2) * 156, 50 + (i / 2) * 47,
+                        148, 44, SamplePlay, i, surface, {LV_SYMBOL_PLAY, purple});
+    sampleButtons[i] = item;
+    enabled(item, soundEnabled());
+  }
+  auto* volume = button(soundMenu, "", 164, 191, 148, 44, SoundToggle);
+  updateSoundButton(volume);
+}
+
+void refreshPreviewHighlight() {
+  if (!soundMenu) return;
+  const auto playing = soundPreviewPlaying();
+  if (playing == highlightedSample) return;
+  if (highlightedSample != SoundSample::Count)
+    buttonColors(sampleButtons[static_cast<int>(highlightedSample)], surface);
+  if (playing != SoundSample::Count)
+    buttonColors(sampleButtons[static_cast<int>(playing)], selectedSurface);
+  highlightedSample = playing;
+}
+
 void closeSleepActions() {
   if (!sleepActions) return;
   deviceTouchOrigin = nullptr;
@@ -2041,7 +2096,8 @@ void interact(lv_event_t* event) {
   const bool reminderControl = control == ReminderDone || control == ReminderSnooze;
   if (reminderControl && (!reminder || lv_obj_get_parent(lv_obj_get_parent(source)) != reminder ||
                           deviceTouchOrigin != source)) return;
-  if (!reminderControl && control != SoundToggle && control != SleepAction && eventCode != LV_EVENT_VALUE_CHANGED) {
+  if (!reminderControl && control != SoundToggle && control != SamplePlay &&
+      control != SoundMenuOpen && control != SoundMenuClose && control != SleepAction && eventCode != LV_EVENT_VALUE_CHANGED) {
     beepTouch();
   }
   switch (control) {
@@ -2213,10 +2269,22 @@ void interact(lv_event_t* event) {
     case FlipDisplay:
       panelSetFlipped(!panelFlipped());
       break;
+    case SoundMenuOpen: showSoundMenu(); break;
+    case SoundMenuClose: closeSoundMenu(); break;
+    case SamplePlay:
+      if (soundMenu && lv_obj_get_parent(source) == soundMenu) {
+        soundPreview(static_cast<SoundSample>(argument));
+        refreshPreviewHighlight();
+      }
+      break;
     case SoundToggle:
+      if (soundMenu) soundStopPreview();
       soundCycleVolume();
       updateSoundButton(source);
-      if (soundEnabled()) beepTouch();
+      if (soundMenu) {
+        updateSoundButton(fields.soundLevel);
+        for (auto* item : sampleButtons) enabled(item, soundEnabled());
+      } else if (soundEnabled()) beepTouch();
       break;
     case WorkToggle:
       if (g_work.running) workStop(); else workStart();
@@ -2273,7 +2341,8 @@ void interact(lv_event_t* event) {
 
 #ifdef DESKBUDDY_WOKWI
 void uiSimNextPage() {
-  if (sleepActions) closeSleepActions();
+  if (soundMenu) closeSoundMenu();
+  else if (sleepActions) closeSleepActions();
   else if (!uiModalBusy()) pendingPage = adjacentTab(active, 1);
 }
 
@@ -2399,6 +2468,7 @@ void uiTick() {
   if (!backlightSleeping && fields.stopwatch && g_timer.swRunning && now - stopwatchPaintAt >= LV_DISP_DEF_REFR_PERIOD)
     updateStopwatch(now);
   lv_timer_handler();
+  refreshPreviewHighlight();
   if (pendingPage >= 0) {
     const auto page = static_cast<Page>(pendingPage);
     const auto target = page == Timer ? timerTab : View::Main;
@@ -2513,7 +2583,7 @@ bool uiInactiveForNightSleep(uint32_t now) {
 }
 
 bool uiBlocksScheduledSleep() {
-  if (timeEditor || sleepActions) return true;
+  if (timeEditor || sleepActions || soundMenu) return true;
   // A printer notice may be on top of a reminder that must keep the device awake.
   return std::any_of(notices.begin(), notices.end(), [](const Notice& notice) {
     return notice.kind != PrinterErrorReminder && notice.kind != PrintCompleteReminder &&
@@ -2561,7 +2631,7 @@ void uiShowToast(const char* msg, ToastSound sound) {
   if (sound == ToastSound::PrinterPopup && !printerQuietHours(time(nullptr))) beepPopup(true);
 }
 
-bool uiModalBusy() { return reminder || timeEditor || sleepActions; }
+bool uiModalBusy() { return reminder || timeEditor || sleepActions || soundMenu; }
 
 PendingMedicine uiPendingMedicine() {
   PendingMedicine pending{workLocalDay()};
@@ -2598,6 +2668,7 @@ void uiMutePrinterReminder() {
 bool uiShowReminder(int kind, int slot, const char* title, const char* message, bool audible, int day) {
   if (!body || (medicineKind(kind) && day < 0)) return false;
   closeSleepActions();
+  closeSoundMenu();
   clearToast();
   saveNoticeProgress();
   auto same = std::find_if(notices.begin(), notices.end(), [&](const Notice& n) {
