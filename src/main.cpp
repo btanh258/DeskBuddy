@@ -100,6 +100,7 @@ struct Snapshot {
   char wifiMessage[80] = "";
   char updateMessage[80] = "";
   char toast[80] = "";
+  ToastSound toastSound = ToastSound::Silent;
   char printerAlert[96] = "";
   bool printerAlertQuiet = false;
   char printerNotice[96] = "";
@@ -166,7 +167,8 @@ void updateStatus(const char* message) {
   publish(UpdateStatusChanged);
 }
 
-void notify(const char* message) {
+void notify(const char* message, ToastSound sound = ToastSound::Silent) {
+  network.toastSound = sound;
   strlcpy(network.toast, message, sizeof(network.toast));
   publish(ToastChanged);
 }
@@ -231,7 +233,7 @@ void paintNetwork(bool render, bool quietHours) {
     } else {
       char notice[sizeof(pendingNotice) + sizeof("Máy in: ")];
       snprintf(notice, sizeof(notice), tr("Printer: %s"), pendingNotice);
-      uiShowToast(notice);
+      uiShowToast(notice, ToastSound::PrinterPopup);
       pendingNotice[0] = 0;
     }
   }
@@ -239,7 +241,7 @@ void paintNetwork(bool render, bool quietHours) {
       plugSampleFresh(view.plug, now, PlugIdleFreshMs) && view.plug.on &&
       canTurnPlugOff(view.printer, printerFresh);
   uiSyncIdlePowerPrompt(canOfferPowerOff ? view.idlePowerPrompt : 0);
-  if (changes & ToastChanged) uiShowToast(view.toast);
+  if (changes & ToastChanged) uiShowToast(view.toast, view.toastSound);
 }
 
 bool due(uint32_t now, uint32_t deadline) {
@@ -1297,7 +1299,7 @@ class NetworkService {
       const bool expectedOff = bulb.on;
       pollLight(0);
       if (expectedOff && bulb.ok && bulb.on && bulb.countdownSeconds == 0)
-        notify("Timer ended; bulb still on");
+        notify("Timer ended; bulb still on", ToastSound::Popup);
       return true;
     }
     if (purifierConfirmLeft && due(now, purifierConfirmAt)) {
@@ -1784,7 +1786,7 @@ void setup() {
   uiUpdateClock();
   uiUpdateTimer();
   uiUpdateWork();
-  if (sleepTestWake) uiShowToast("Deep sleep test complete");
+  if (sleepTestWake) uiShowToast("Deep sleep test complete", ToastSound::Popup);
   uiTick();
   if (!brownoutRecovery && !nightWake && !trialBoot) beepTouch();
 

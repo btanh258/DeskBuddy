@@ -17,17 +17,20 @@ using namespace desk_audio;
 struct Playback {
   const Pattern* pattern;
   uint32_t generation;
+  bool loop;
 };
 
 QueueHandle_t commands = nullptr;
 std::atomic<uint32_t> finished{0};
+// Let a queued notification run at the boundary between two repetitions.
+std::atomic<bool> yieldAfterCycle{false};
 uint8_t speakerPin;
 bool pwmReady = false;
 std::atomic<unsigned> volumeStep{1};
 const Pattern* active = nullptr;
 const Pattern* pending = nullptr;
 const Pattern* repeating = nullptr;
-uint32_t generation = 0, repeatFromMs = 0;
+uint32_t generation = 0;
 
 bool commandWaiting(TickType_t wait) {
   Playback next;
@@ -60,7 +63,7 @@ bool setDacBias(bool playing) {
   if (playing == dacBiased) return true;
   // Keep the DAC enabled. Ramp the DC level without switching the pin
   // between DAC and GPIO, and park at code zero when playback is idle.
-  uint8_t ramp[8 * dacSamplesPerBuffer];
+  uint8_t ramp[SampleRate * 32 / 1000];
   for (size_t i = 0; i < sizeof(ramp); ++i) {
     const float t = float(i) / (sizeof(ramp) - 1);
     const auto level = static_cast<uint8_t>(pcmMidpoint * t * t * (3.0f - 2.0f * t));
@@ -113,38 +116,27 @@ DacPlayback writeDacSamples(uint8_t* data, size_t count) {
   return DacPlayback::Played;
 }
 
-DacPlayback playDac(const Pattern& pattern) {
-  const uint32_t start = millis();
-  uint32_t duration = 0;
-  uint8_t samples[4 * dacSamplesPerBuffer];
+DacPlayback playDac(const Pattern& pattern, bool loop) {
+  uint8_t buffer[4 * dacSamplesPerBuffer];
   size_t used = 0;
-  for (unsigned i = 0; i < pattern.count; ++i) {
-    const Note note = pattern.notes[i];
-    duration += note.ms;
-    const unsigned step = volumeStep.load();
-    const unsigned gain = step ? pattern.gain + (127 - pattern.gain) * (step - 1) / 3 : 0;
-    Voice voice(note, gain);
-    for (uint32_t pos = 0; pos < voice.samples;) {
-      const size_t count = std::min<size_t>(sizeof(samples) - used, voice.samples - pos);
-      for (size_t j = 0; j < count; ++j) samples[used + j] = voice.next();
-      used += count;
-      pos += count;
-      if (used == sizeof(samples)) {
-        const auto result = writeDacSamples(samples, used);
+  do {
+    ClipReader clip(pattern);
+    const int step = volumeStep.load();
+    const int gain = step ? pattern.gain + (127 - pattern.gain) * (step - 1) / 3 : 0;
+    const size_t length = clip.samples();
+    // Keep cue and silence on the same DAC clock, including across DMA buffers.
+    const size_t cycle = loop ? 2 * length : length;
+    for (size_t pos = 0; pos < cycle; ++pos) {
+      buffer[used++] = pos < length ? clip.next(gain) : pcmMidpoint;
+      if (used == sizeof(buffer)) {
+        const auto result = writeDacSamples(buffer, used);
         if (result != DacPlayback::Played) return result;
         used = 0;
       }
     }
-  }
-  if (used) {
-    const size_t padded = ((used + dacSamplesPerBuffer - 1) / dacSamplesPerBuffer) * dacSamplesPerBuffer;
-    std::fill(samples + used, samples + padded, pcmMidpoint);
-    const auto result = writeDacSamples(samples, padded);
-    if (result != DacPlayback::Played) return result;
-  }
-  const uint32_t elapsed = millis() - start;
-  if (elapsed < duration && commandWaiting(pdMS_TO_TICKS(duration - elapsed))) return DacPlayback::Interrupted;
-  return DacPlayback::Played;
+  } while (loop && !yieldAfterCycle.load() && !commandWaiting(0));
+  if (commandWaiting(0)) return DacPlayback::Interrupted;
+  return used ? writeDacSamples(buffer, used) : DacPlayback::Played;
 }
 
 bool switchToPwm() {
@@ -155,12 +147,12 @@ bool switchToPwm() {
 }
 #endif
 
-bool playPattern(const Pattern& pattern) {
+bool playPattern(const Pattern& pattern, bool loop) {
   if (commandWaiting(0)) return false;
 #ifndef DESKBUDDY_WOKWI
   if (dac && !setDacBias(true) && !switchToPwm()) return false;
   if (dac) {
-    const auto result = playDac(pattern);
+    const auto result = playDac(pattern, loop);
     if (result == DacPlayback::Played) return true;
     if (result == DacPlayback::Interrupted) {
       uint8_t silence[dacSamplesPerBuffer];
@@ -173,40 +165,28 @@ bool playPattern(const Pattern& pattern) {
   }
 #endif
   if (!pwmReady) return false;
-  for (unsigned i = 0; i < pattern.count; ++i) {
-    const auto& note = pattern.notes[i];
-    ledcWriteTone(speakerPin, note.hz);
-    if (note.hz) ledcWrite(speakerPin, std::min(512u, pattern.gain * 3 * volumeStep.load()));
-    if (commandWaiting(pdMS_TO_TICKS(note.ms))) {
-      ledcWrite(speakerPin, 0);
-      return false;
+  uint32_t duration = 0;
+  for (size_t i = 0; i < pattern.count; ++i) duration += pattern.notes[i].ms;
+  do {
+    for (size_t i = 0; i < pattern.count; ++i) {
+      const auto& note = pattern.notes[i];
+      ledcWriteTone(speakerPin, note.hz);
+      if (note.hz) ledcWrite(speakerPin, std::min(512u, pattern.gain * 3 * volumeStep.load()));
+      if (commandWaiting(pdMS_TO_TICKS(note.ms))) {
+        ledcWrite(speakerPin, 0);
+        return false;
+      }
     }
-  }
-  ledcWrite(speakerPin, 0);
+    ledcWrite(speakerPin, 0);
+  } while (loop && !commandWaiting(pdMS_TO_TICKS(duration)) && !yieldAfterCycle.load());
   return true;
-}
-
-// Only the audio worker accesses this state. Use a quiet lead-in on the first
-// cue after idle so an amplifier waking on signal gets it before the melody.
-void playCue(const Pattern& pattern) {
-  constexpr uint32_t coldAfterMs = 4 * 60 * 1000;
-  static bool warm = false;
-  static uint32_t lastOutputMs = 0;
-  if (!warm || uint32_t(millis() - lastOutputMs) >= coldAfterMs) {
-    const Note wakeNote{pattern.notes[0].hz, 300};
-    const Pattern leadIn{&wakeNote, 1, 6, 0};
-    warm = playPattern(leadIn);
-    if (!warm) return;
-  }
-  warm = playPattern(pattern) || commandWaiting(0);
-  lastOutputMs = millis();
 }
 
 void audioTask(void*) {
   Playback command;
   for (;;) {
     if (xQueueReceive(commands, &command, portMAX_DELAY) != pdTRUE) continue;
-    if (command.pattern) playCue(*command.pattern);
+    if (command.pattern) playPattern(*command.pattern, command.loop);
 #ifndef DESKBUDDY_WOKWI
     if (dac && !commandWaiting(0) && !setDacBias(false)) switchToPwm();
 #endif
@@ -218,7 +198,8 @@ void audioTask(void*) {
 // command, so an obsolete note cannot restart after a mute or a dismissal.
 void play(const Pattern* pattern) {
   active = pattern;
-  const Playback command{pattern, ++generation};
+  yieldAfterCycle.store(pattern && pattern == repeating && pending && pending != pattern);
+  const Playback command{pattern, ++generation, pattern && pattern == repeating};
   xQueueOverwrite(commands, &command);
 }
 
@@ -229,6 +210,7 @@ void request(const Pattern& pattern) {
     play(&pattern);
   } else if (pattern.priority > 1 && (!pending || pending->priority <= pattern.priority)) {
     pending = &pattern;
+    if (active == repeating) yieldAfterCycle.store(true);
   }
 }
 
@@ -304,15 +286,12 @@ void soundCycleVolume() {
 
 void soundTick() {
   if (!commands || !soundEnabled()) return;
-  if (active && finished.load() == generation) {
-    if (active == repeating) repeatFromMs = millis();
-    active = nullptr;
-  }
+  if (active && finished.load() == generation) active = nullptr;
   if (active) return;
   if (pending) {
     play(pending);
     pending = nullptr;
-  } else if (repeating && millis() - repeatFromMs >= repeating->repeatGapMs) {
+  } else if (repeating) {
     play(repeating);
   }
 }
@@ -326,6 +305,7 @@ void soundMutePrinter() {
   }
 }
 
+void beepPopup(bool printer) { request(printer ? printerPopupCue : popupCue); }
 void beepTouch() { request(tapCue); }
 void workReminderLoopStart() { startLoop(routineCue); }
 void medicineReminderStart(bool missed) {

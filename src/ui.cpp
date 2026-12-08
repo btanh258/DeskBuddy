@@ -514,14 +514,14 @@ int timerDigitsWidth(const lv_font_t* font, int count, char separator, int separ
 }
 
 void layoutStopwatch(const char* time, long seconds) {
-  const auto* fractionFont = &lv_font_montserrat_28;
+  const auto* fractionFont = &lv_font_montserrat_28_compressed;
   auto* timeFont = &lv_font_montserrat_48;
   const int fractionWidth = timerDigitsWidth(fractionFont, 2, '.', 1);
   const int colons = seconds >= 3600 ? 2 : 1;
   const int digits = static_cast<int>(strlen(time)) - colons;
   int timeWidth = timerDigitsWidth(timeFont, digits, ':', colons);
   if (timeWidth + fractionWidth > contentWidth) {
-    timeFont = &lv_font_montserrat_28;
+    timeFont = &lv_font_montserrat_28_compressed;
     timeWidth = timerDigitsWidth(timeFont, digits, ':', colons);
   }
 
@@ -559,7 +559,7 @@ void fitLargeNumber(lv_obj_t* field) {
   const char* value = lv_label_get_text(field);
   const auto* font = lv_txt_get_width(value, strlen(value), &lv_font_montserrat_48, 0, LV_TEXT_FLAG_NONE)
                          <= lv_obj_get_style_width(field, LV_PART_MAIN)
-      ? &lv_font_montserrat_48 : &lv_font_montserrat_28;
+      ? &lv_font_montserrat_48 : &lv_font_montserrat_28_compressed;
   if (lv_obj_get_style_text_font(field, LV_PART_MAIN) != font)
     lv_obj_set_style_text_font(field, font, 0);
 }
@@ -1060,7 +1060,7 @@ void buildWeatherOverview() {
   fields.weatherArt = box(current, 7, 8, 44, 35, surface);
   lv_obj_set_style_bg_opa(fields.weatherArt, LV_OPA_TRANSP, 0);
   lv_obj_add_event_cb(fields.weatherArt, drawWeatherGlyph, LV_EVENT_DRAW_MAIN, &homeGlyph);
-  fields.temp = label(current, "--", 54, 8, 94, &lv_font_montserrat_28);
+  fields.temp = label(current, "--", 54, 8, 94, &lv_font_montserrat_28_compressed);
   box(current, 150, 8, 1, currentHeight - 16, raised);
   fields.weather = label(current, "Weather offline", 160, 5, 136, &lv_font_montserrat_14);
   fields.location = label(current, "Location --", 160, 26, 136, &lv_font_montserrat_12, muted);
@@ -1102,7 +1102,7 @@ void buildPurifier() {
   auto* pm = box(body, margin, contentTop, contentWidth, pmHeight, selectedSurface, cardRadius);
   fields.purifierName = label(pm, purifierData.name, 10, 12, contentWidth - 20, &lv_font_montserrat_16);
   label(pm, "Indoor PM2.5", 10, 44, 135, &lv_font_montserrat_14, muted);
-  fields.purifierPm = label(pm, "--", 10, 65, 74, &lv_font_montserrat_28);
+  fields.purifierPm = label(pm, "--", 10, 65, 74, &lv_font_montserrat_28_compressed);
   label(pm, "ug/m3", 75, 79, 55, &lv_font_montserrat_14);
   fields.purifierStatus = button(pm, "", 148, 53, 146, touchHeight, NetAction, AirPurifier, surface);
   lv_obj_t** values[] = {&fields.purifierTemp, &fields.purifierHumidity, &fields.purifierFilter};
@@ -1262,7 +1262,7 @@ lv_obj_t* timeButton(lv_obj_t* parent, int x, int y, int w, int h, Control actio
 void buildTimer() {
   if (view == View::Presets) {
     header("Add time");
-    fields.countdown = label(body, "--:--", margin, 62, contentWidth, &lv_font_montserrat_28,
+    fields.countdown = label(body, "--:--", margin, 62, contentWidth, &lv_font_montserrat_28_compressed,
                              text, LV_TEXT_ALIGN_CENTER);
     constexpr struct { const char* label; int seconds; } presets[] = {
       {"+10 seconds", 10}, {"+1 minute", 60}, {"+5 minutes", 300}, {"+10 minutes", 600}
@@ -1286,13 +1286,13 @@ void buildTimer() {
       const int y = 116 + 58 * i;
       label(body, i == 0 ? "Alarm 1" : "Alarm 2", 12, y + 15, 79,
             vietnamese() ? &lv_font_montserrat_14 : &lv_font_montserrat_16);
-      fields.alarm[i] = timeButton(body, 94, y, 126, 50, AlarmTime, i, &lv_font_montserrat_28);
+      fields.alarm[i] = timeButton(body, 94, y, 126, 50, AlarmTime, i, &lv_font_montserrat_28_compressed);
       fields.alarmToggle[i] = button(body, "Off", 228, y, 84, 50, AlarmToggle, i, surface);
     }
   } else if (view == View::Stopwatch) {
     fields.stopwatch = label(body, "00:00", margin, 114, contentWidth, &lv_font_montserrat_48,
                              text, LV_TEXT_ALIGN_RIGHT);
-    fields.stopwatchFraction = label(body, "", margin, 114, contentWidth, &lv_font_montserrat_28,
+    fields.stopwatchFraction = label(body, "", margin, 114, contentWidth, &lv_font_montserrat_28_compressed,
                                     text, LV_TEXT_ALIGN_LEFT);
     lv_label_set_long_mode(fields.stopwatch, LV_LABEL_LONG_CLIP);
     lv_label_set_long_mode(fields.stopwatchFraction, LV_LABEL_LONG_CLIP);
@@ -1351,7 +1351,7 @@ void buildLights() {
     auto* card = box(body, margin, contentTop, contentWidth, 112, surface, cardRadius);
     label(card, "LAN connection", 12, 24, contentWidth - 24, &lv_font_montserrat_14, muted);
     fields.switchConnection = label(card, "Offline", 12, 49, contentWidth - 24,
-                                    vietnamese() ? &lv_font_montserrat_20 : &lv_font_montserrat_28);
+                                    vietnamese() ? &lv_font_montserrat_20 : &lv_font_montserrat_28_compressed);
     fields.device[device] = button(body, "Offline", margin, footerY, contentWidth, actionHeight, NetAction, device);
     fields.lightStatus[device] = lv_obj_get_child(fields.device[device], 0);
     return;
@@ -1750,7 +1750,7 @@ void rebuildPage() {
       break;
     case Printer:
       buildPrinter();
-      uiUpdatePrinter(printerData, plugData);
+      uiUpdatePrinter(printerData, plugData, false);
       break;
     case Settings:
       buildSettings();
@@ -2544,7 +2544,7 @@ void uiLoadAwakeSeconds(int seconds) {
   }
 }
 
-void uiShowToast(const char* msg) {
+void uiShowToast(const char* msg, ToastSound sound) {
   if (!body) return;
   clearToast();
   const auto* font = &desk_font_vi_16;
@@ -2557,6 +2557,8 @@ void uiShowToast(const char* msg) {
   lv_obj_center(message);
   toastAt = millis();
   wakeForNotice(ToastVisibleMs, toastAt);
+  if (sound == ToastSound::Popup) beepPopup();
+  if (sound == ToastSound::PrinterPopup && !printerQuietHours(time(nullptr))) beepPopup(true);
 }
 
 bool uiModalBusy() { return reminder || timeEditor || sleepActions; }
@@ -2585,7 +2587,7 @@ void uiSyncIdlePowerPrompt(uint32_t prompt) {
   idlePowerPromptShown = prompt;
   if (prompt)
     uiShowReminder(IdlePowerReminder, -1, "Printer idle",
-                   "Idle for 30 min. Turn off printer power?", false);
+                   "Idle for 30 min. Turn off printer power?", !printerQuietHours(time(nullptr)));
 }
 
 void uiMutePrinterReminder() {
@@ -2638,6 +2640,7 @@ void syncNoticeSound(bool arriving) {
     else if (kind >= 1 && kind <= 3) workReminderLoopStart();
     else if (kind == PrintCompleteReminder && arriving) beepPrintComplete();
     else if (kind == PrinterErrorReminder) printerErrorLoopStart();
+    else if (kind == IdlePowerReminder && arriving && !printerQuietHours(time(nullptr))) beepPopup(true);
   }
 }
 
@@ -3102,7 +3105,7 @@ void uiUpdateLights(const BulbState& bulb, const SwitchState switches[2], const 
   }
 }
 
-void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug) {
+void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug, bool automatic) {
   printerData = printer;
   plugData = plug;
   if (printerSampleFresh(printer, millis()) && (printer.jobActive || *printer.phase)) {
@@ -3119,7 +3122,7 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug) {
                             printer.issue == PrinterIssue::NotConfigured ? "Printer not configured" : "Printer offline";
   if (!fresh && !printerOfflineNotified && printer.issue != PrinterIssue::NotConfigured) {
     printerOfflineNotified = true;
-    uiShowToast(unavailable);
+    uiShowToast(unavailable, automatic ? ToastSound::PrinterPopup : ToastSound::Silent);
   } else if (fresh) {
     printerOfflineNotified = false;
   }

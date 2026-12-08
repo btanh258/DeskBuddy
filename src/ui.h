@@ -27,7 +27,7 @@ void uiUpdateWeather(const WeatherData &w);
 void uiUpdatePurifier(const PurifierData& data);
 void uiPurifierPowerDone();
 void uiTuyaDone(uint8_t mask);
-void uiUpdatePrinter(const PrinterData &p, const PlugState &plug);
+void uiUpdatePrinter(const PrinterData &p, const PlugState &plug, bool automatic = true);
 void uiUpdateLights(const BulbState &b, const SwitchState sw[2], const PlugState &plug);
 void uiUpdateTimer();
 void uiUpdateWork();              // every second: session, water, meds
@@ -44,7 +44,8 @@ void uiSetWifi(const char* ssid, const char* ip, const char* setupPassword);
 void uiSetUpdateAvailable(bool available);
 void uiSetWifiStatus(const char* message);
 void uiSetUpdateStatus(const char* message);
-void uiShowToast(const char* msg);  // Brief, non-modal status message
+enum class ToastSound { Silent, Popup, PrinterPopup };
+void uiShowToast(const char* msg, ToastSound sound = ToastSound::Silent);  // Brief, non-modal status message
 void uiBacklight(int pct);      // 10..100
 int uiAwakeSeconds();          // zero keeps the backlight on
 void uiLoadAwakeSeconds(int seconds);
