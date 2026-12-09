@@ -855,7 +855,7 @@ class NetworkService {
     online = false;
     releaseMusicStream();
     queuedMusic = {};
-    network.music = {};
+    network.music.reconnecting = network.music.session != 0;
     githubCheckPending = githubInstallPending = printerReadback = false;
     githubCandidate = {};
     setUpdateAvailable(false);
@@ -1123,6 +1123,14 @@ class NetworkService {
     polls[5] = millis();
   }
 
+  void musicConnectionLost() {
+    queuedMusic = {};
+    if (network.music.session && !network.music.reconnecting) {
+      network.music.reconnecting = true;
+      publish(MusicChanged);
+    }
+  }
+
   void serviceMusicStream() {
     if (!musicStream) return;
     if (!online || displayActivity.load() != DisplayActivity::Visible ||
@@ -1132,6 +1140,7 @@ class NetworkService {
     }
     const auto event = receiveNestMusic(*musicStream, network.music);
     if (event == MusicEvent::Updated) publish(MusicChanged);
+    if (event == MusicEvent::Reconnect) musicConnectionLost();
     if (event == MusicEvent::Reconnect || !network.music.session) releaseMusicStream();
   }
 
@@ -1147,15 +1156,13 @@ class NetworkService {
     if (result.request.kind == InternetPoll::Music) {
       const bool command = result.request.music.action != MusicAction::Status;
       musicStream = result.stream;
-      // A failed read can retain a fresh sample, but must never renew its age.
-      // A successful empty status clears the session immediately.
-      if (result.success || result.music.session || !network.music.fresh(millis())) {
-        if (result.music.session && !result.music.playing && !*result.music.title &&
-            result.music.session == network.music.session)
+      if (result.success || result.music.session) {
+        if (result.music.session && !*result.music.title && result.music.session == network.music.session &&
+            (!result.music.playing || !network.music.fresh(millis())))
           strlcpy(result.music.title, network.music.title, sizeof(result.music.title));
         network.music = result.music;
         publish(MusicChanged);
-      }
+      } else musicConnectionLost();
       if (command && !result.success) notify("Music control unavailable", ToastSound::Silent);
       // Broadcasts update the UI between snapshots. Reconcile a quiet channel
       // before the 18-second freshness limit, or retry a failed read sooner.
@@ -1243,7 +1250,8 @@ class NetworkService {
   bool pollOne() {
     const uint32_t now = millis();
     if (queuedMusic.action != MusicAction::Status) {
-      if (now - queuedMusic.queuedAt >= 5000) {
+      if (now - queuedMusic.queuedAt >= 5000 || !network.music.fresh(now) ||
+          queuedMusic.session != network.music.session) {
         queuedMusic = {};
         notify("Music control unavailable", ToastSound::Silent);
       } else if (requestInternet(InternetPoll::Music, queuedMusic)) {
@@ -1594,7 +1602,7 @@ class NetworkService {
         printer = true;
         break;
       case Action::NestMusic:
-        if (static_cast<uint32_t>(command.b) != network.music.session || !network.music.session ||
+        if (static_cast<uint32_t>(command.b) != network.music.session || !network.music.fresh(millis()) ||
             queuedMusic.action != MusicAction::Status || millis() - command.queuedAt >= 5000) {
           notify("Music control unavailable", ToastSound::Silent);
         } else {

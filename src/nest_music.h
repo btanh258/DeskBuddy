@@ -7,10 +7,11 @@ enum class MusicAction : uint8_t { Status, Play, Pause, Previous, Next, Quieter,
 struct MusicState {
   uint32_t session = 0, sampledAt = 0;
   bool playing = false, canPause = false, previous = false, next = false;
+  bool reconnecting = false;
   int volume = -1;
   char title[112] = "", artist[80] = "";
 
-  bool fresh(uint32_t now) const { return session && now - sampledAt < 18000; }
+  bool fresh(uint32_t now) const { return session && !reconnecting && now - sampledAt < 18000; }
 };
 
 struct MusicRequest {

@@ -1136,20 +1136,21 @@ void paintMusic() {
     putRaw(lv_obj_get_child(fields.musicBadge, 1), music.playing ? LV_SYMBOL_AUDIO : LV_SYMBOL_PAUSE);
   }
   if (!fields.track) return;
-  if (!fresh) {
+  if (!music.session) {
     view = View::Main;
     rebuild = true;
     return;
   }
   putRaw(fields.track, *music.title ? music.title : tr("Nest Mini"));
-  putRaw(fields.artist, !music.playing ? tr("Paused") : *music.artist ? music.artist : tr("Now playing"));
+  const char* subtitle = !music.playing ? tr("Paused") : *music.artist ? music.artist : tr("Now playing");
+  putRaw(fields.artist, fresh ? subtitle : tr("Reconnecting..."));
   auto* symbol = lv_obj_get_child(fields.playPause, 0);
   putRaw(symbol, music.playing ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
-  enabled(fields.playPause, !music.playing || music.canPause);
-  enabled(fields.previousTrack, music.previous);
-  enabled(fields.nextTrack, music.next);
-  enabled(fields.quieter, music.volume > 0);
-  enabled(fields.louder, music.volume >= 0 && music.volume < 100);
+  enabled(fields.playPause, fresh && (!music.playing || music.canPause));
+  enabled(fields.previousTrack, fresh && music.previous);
+  enabled(fields.nextTrack, fresh && music.next);
+  enabled(fields.quieter, fresh && music.volume > 0);
+  enabled(fields.louder, fresh && music.volume >= 0 && music.volume < 100);
   if (music.volume >= 0) format(fields.volume, "%d%%", music.volume);
   else putRaw(fields.volume, "--");
 }
@@ -2799,7 +2800,10 @@ void uiUpdateMusic(const MusicState& state) {
 }
 
 void uiUpdateClock() {
-  if (music.session && !musicFresh()) uiUpdateMusic({});
+  if (music.session && !music.reconnecting && !musicFresh()) {
+    music.reconnecting = true;
+    paintMusic();
+  }
   const time_t now = time(nullptr);
   const bool afterDark = useNightTheme(now);
   // Wait for the release or dismissal so a palette change cannot interrupt an action.

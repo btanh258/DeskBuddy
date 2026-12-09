@@ -302,6 +302,7 @@ constexpr Translation translations[] = {
     {"Ready to turn off", "Có thể tắt nguồn"},
     {"Rebuild and restart Wokwi to install.", "Build lại và khởi động lại Wokwi."},
     {"Receiving signed firmware...", "Đang nhận firmware đã ký…"},
+    {"Reconnecting...", "Đang kết nối lại…"},
     {"Red", "Đỏ"},
     {"Reminders", "Nhắc nhở"},
     {"Reopen the setup form and try again.", "Mở lại biểu mẫu thiết lập rồi thử lại."},

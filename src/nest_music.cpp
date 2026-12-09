@@ -276,8 +276,10 @@ MusicEvent receiveNestMusic(NestMusicStream& stream, MusicState& state) {
       cast.mediaFilter();
       if (!cast.parse(msg, doc)) return MusicEvent::Reconnect;
       if (doc["type"] != "MEDIA_STATUS" || !doc["status"].is<JsonArrayConst>()) continue;
-      JsonObjectConst status = doc["status"][0];
-      if (!status) { state = {}; return MusicEvent::Updated; }
+      const JsonArrayConst statuses = doc["status"];
+      if (!statuses.size()) { state = {}; return MusicEvent::Updated; }
+      JsonObjectConst status = statuses[0];
+      if (!status) return MusicEvent::Reconnect;
       if (status["mediaSessionId"] != stream.mediaId) return MusicEvent::Reconnect;
       if (status["playerState"] == "IDLE") { state = {}; return MusicEvent::Updated; }
       applyMedia(status, state);
@@ -300,7 +302,7 @@ bool readNestMusic(const MusicRequest& req, MusicState& state, NestMusicStream**
     searched = true;
     searchedAt = now;
   }
-  if (!endpoint.ip) return !control;
+  if (!endpoint.ip) return false;
   std::unique_ptr<NestMusicStream> channel(new (std::nothrow) NestMusicStream);
   if (!channel) return false;
   Cast& cast = channel->cast;
@@ -314,7 +316,8 @@ bool readNestMusic(const MusicRequest& req, MusicState& state, NestMusicStream**
   }
   JsonDocument q, r;
   q["type"] = "GET_STATUS";
-  if (!cast.join(receiver) || !cast.exchange(receiver, device, q, r) || r["type"] != "RECEIVER_STATUS") return false;
+  if (!cast.join(receiver) || !cast.exchange(receiver, device, q, r) ||
+      r["type"] != "RECEIVER_STATUS" || !r["status"].is<JsonObjectConst>()) return false;
   auto volume = r["status"]["volume"];
   if (volume["level"].is<float>() && volume["controlType"] != "fixed")
     state.volume = constrain(int(lroundf(volume["level"].as<float>() * 100)), 0, 100);
@@ -326,7 +329,7 @@ bool readNestMusic(const MusicRequest& req, MusicState& state, NestMusicStream**
       if (ns["name"] == media) {
         const char* to = app["transportId"] | "";
         const char* session = app["sessionId"] | "";
-        if (strlen(to) > 128 || strlen(session) > 128) return false;
+        if (!*to || !*session || strlen(to) > 128 || strlen(session) > 128) return false;
         transport = to;
         appId = session;
         break;
@@ -337,11 +340,15 @@ bool readNestMusic(const MusicRequest& req, MusicState& state, NestMusicStream**
   if (transport.empty() || appId.empty()) return !control;
   cast.mediaFilter();
   if (!cast.join(transport.c_str()) || !cast.exchange(transport.c_str(), media, q, r) || r["type"] != "MEDIA_STATUS") return false;
-  auto status = r["status"][0];
+  const JsonArrayConst statuses = r["status"];
+  if (!statuses) return false;
+  if (!statuses.size()) return !control;
+  auto status = statuses[0];
+  if (status["playerState"] == "IDLE") return !control;
   const bool playing = status["playerState"] == "PLAYING";
-  if (!playing && status["playerState"] != "PAUSED") return !control;
+  if (!playing && status["playerState"] != "PAUSED") return false;
   const uint32_t id = status["mediaSessionId"] | 0U;
-  if (!id) return !control;
+  if (!id) return false;
   state.session = sessionKey(endpoint.id, appId.c_str(), id);
   applyMedia(status, state);
   if (!control) {
@@ -377,9 +384,13 @@ bool readNestMusic(const MusicRequest& req, MusicState& state, NestMusicStream**
     default: return false;
   }
   if (!cast.exchange(transport.c_str(), media, q, r) || r["type"] != "MEDIA_STATUS") return false;
-  const auto updated = r["status"][0];
+  const JsonArrayConst replyStatuses = r["status"];
+  if (!replyStatuses) return false;
+  if (!replyStatuses.size()) { state = {}; return true; }
+  const JsonObjectConst updated = replyStatuses[0];
+  if (!updated) return false;
   if (updated["mediaSessionId"] == id && updated["playerState"] == "PAUSED") state.playing = false;
   if (updated["mediaSessionId"] == id && updated["playerState"] == "PLAYING") state.playing = true;
-  if (!updated || updated["playerState"] == "IDLE") state = {};
+  if (updated["playerState"] == "IDLE") state = {};
   return true;
 }
