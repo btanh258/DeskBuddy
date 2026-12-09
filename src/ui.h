@@ -17,6 +17,8 @@ bool uiTrackSwipe(lv_indev_t* input, lv_indev_data_t& sample);
 void uiTick();                  // lv_timer_handler + touch, call in loop()
 enum class DisplayActivity { Visible, Dark, ExtendedDark };
 DisplayActivity uiDisplayActivity(uint32_t now);
+bool uiViewingPrinter();
+bool uiViewingMusic();
 bool uiInactiveForNightSleep(uint32_t now);
 bool uiBlocksScheduledSleep();
 void uiSetSleepBacklight(bool entering);

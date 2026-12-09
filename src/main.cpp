@@ -27,6 +27,7 @@
 #include "data.h"
 #include "runtime.h"
 #include "nest_music.h"
+#include "poll_backoff.h"
 #include "profile.h"
 #ifdef DESKBUDDY_WOKWI
 #include "sim_buttons.h"
@@ -52,7 +53,7 @@ constexpr unsigned PurifierConfirmAttempts = 3;
 std::atomic<bool> networkStarted{false};
 bool brownoutRecovery = false;
 std::atomic<DisplayActivity> displayActivity{DisplayActivity::Visible};
-std::atomic<bool> weatherRefreshOnWake{false};
+std::atomic<bool> weatherRefreshOnWake{false}, musicRefreshOnOpen{false}, printerViewVisible{false};
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
 std::atomic<NightSleepMode> sleepRequested{NightSleepMode::None}, sleepGranted{NightSleepMode::None};
 std::atomic<bool> networkBlocksSleep{false};
@@ -678,7 +679,10 @@ class NetworkService {
     });
     if (!manager.autoConnect("DeskBuddy-Setup")) {
       const auto& config = deviceConfig();
-      if (*config.wifiSsid && strcmp(config.wifiSsid, "YOUR_WIFI_SSID") != 0) {
+      if (*config.wifiSsid && strcmp(config.wifiSsid, "YOUR_WIFI_SSID") != 0 &&
+          esp_wifi_get_config(WIFI_IF_STA, &portalPreviousWifi) == ESP_OK &&
+          esp_wifi_set_storage(WIFI_STORAGE_RAM) == ESP_OK) {
+        fallbackInRam = true;
         WiFi.begin(config.wifiSsid, config.wifiPassword);
         fallbackPending = true;
         fallbackDeadline = millis() + 8 * Second;
@@ -753,6 +757,8 @@ class NetworkService {
   bool clockWasValid = false, mdns = false;
   uint32_t polls[6] = {};
   uint32_t connectionGeneration = 0;
+  PollBackoff printerRetry, musicRetry;
+  bool wasViewingPrinter = false, awaitingMusicStatus = false, refreshDiscovery = false;
   MusicRequest queuedMusic;
   NestMusicStream* musicStream = nullptr;
   ForecastModel pollingModel = ForecastModel::IconGlobal;
@@ -794,7 +800,7 @@ class NetworkService {
   int metadataLayers = -1;
 #ifndef DESKBUDDY_WOKWI
   WiFiManager manager;
-  bool fallbackPending = false;
+  bool fallbackPending = false, fallbackInRam = false;
   bool portalTriedCredentials = false;
   wifi_config_t portalPreviousWifi{};
   uint32_t fallbackDeadline = 0;
@@ -824,6 +830,11 @@ class NetworkService {
 #else
     if (portalActive()) return;
     fallbackPending = false;
+    if (fallbackInRam) {
+      // Return to the saved profile before the portal snapshots or tests credentials.
+      restorePortalWifi();
+      fallbackInRam = false;
+    }
     if (esp_wifi_get_config(WIFI_IF_STA, &portalPreviousWifi) != ESP_OK) {
       portalPreviousWifi = {};
       wifiStatus("Wi-Fi setup could not start");
@@ -889,6 +900,9 @@ class NetworkService {
   void connect() {
     online = true;
     ++connectionGeneration;
+    refreshDiscovery = true;
+    printerRetry.reset();
+    musicRetry.reset();
     const uint32_t now = millis();
     for (auto& deadline : polls) deadline = now;
     strlcpy(network.ssid, WiFi.SSID().c_str(), sizeof(network.ssid));
@@ -1032,7 +1046,7 @@ class NetworkService {
   }
 
   bool pollPrinter() {
-    if (integrationConfig().printerTls) releaseMusicStream();
+    if (integrationConfig().printerTls && printerConfigured()) releaseMusicStream();
     PrinterData current;
     PrinterFile file;
     const uint32_t requestedAt = millis();
@@ -1120,7 +1134,10 @@ class NetworkService {
   void releaseMusicStream() {
     if (!musicStream) return;
     closeNestMusic(musicStream);
-    polls[5] = millis();
+    // A printer/weather TLS request may need the heap. Keep the original
+    // refresh cadence unless it interrupted a status reply already in flight.
+    if (awaitingMusicStatus) polls[5] = millis();
+    awaitingMusicStatus = false;
   }
 
   void musicConnectionLost() {
@@ -1138,10 +1155,29 @@ class NetworkService {
       releaseMusicStream();
       return;
     }
+    const auto previousSample = network.music.sampledAt;
     const auto event = receiveNestMusic(*musicStream, network.music);
     if (event == MusicEvent::Updated) publish(MusicChanged);
-    if (event == MusicEvent::Reconnect) musicConnectionLost();
-    if (event == MusicEvent::Reconnect || !network.music.session) releaseMusicStream();
+    const uint32_t now = millis();
+    if (event == MusicEvent::Reconnect || !network.music.session) {
+      if (event == MusicEvent::Reconnect) musicConnectionLost();
+      releaseMusicStream();
+      polls[5] = now + musicRetry.next(network.music.session ? 2000 : 8000);
+      return;
+    }
+    if (previousSample != network.music.sampledAt) {
+      awaitingMusicStatus = false;
+      polls[5] = now + 10 * Second;
+    }
+    if (!due(now, polls[5])) return;
+    if (!awaitingMusicStatus && refreshNestMusic(*musicStream)) {
+      awaitingMusicStatus = true;
+      polls[5] = now + 4 * Second;
+    } else {
+      musicConnectionLost();
+      releaseMusicStream();
+      polls[5] = now + musicRetry.next(2000);
+    }
   }
 
   void collectInternet() {
@@ -1164,9 +1200,11 @@ class NetworkService {
         publish(MusicChanged);
       } else musicConnectionLost();
       if (command && !result.success) notify("Music control unavailable", ToastSound::Silent);
-      // Broadcasts update the UI between snapshots. Reconcile a quiet channel
-      // before the 18-second freshness limit, or retry a failed read sooner.
-      polls[5] = millis() + (command ? 0 : musicStream ? 10000 : network.music.session ? 2000 : 8000);
+      if (musicStream || command) musicRetry.reset();
+      uint32_t interval = 0;
+      if (musicStream) interval = 10 * Second;
+      else if (!command) interval = musicRetry.next(network.music.session ? 2000 : 8000);
+      polls[5] = millis() + interval;
       return;
     }
     auto& cached = network.weather;
@@ -1198,8 +1236,10 @@ class NetworkService {
     if (internetBusy || githubCheckPending || githubInstallPending || !internetRequests) return false;
     if (kind == InternetPoll::Music && web.isOpen()) return false;
     releaseMusicStream();  // Share the TLS heap with weather, commands and reconnects.
+    if (kind == InternetPoll::Music && music.action == MusicAction::Status) music.refreshDiscovery = refreshDiscovery;
     const InternetRequest request{kind, music, connectionGeneration};
     internetBusy = xQueueSend(internetRequests, &request, 0) == pdTRUE;
+    if (internetBusy && music.refreshDiscovery) refreshDiscovery = false;
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
     if (internetBusy) networkBlocksSleep.store(true);
 #endif
@@ -1273,8 +1313,22 @@ class NetworkService {
       }
       if (!airQualityFresh(network.weather, now)) polls[1] = now;
     }
+    const bool printerVisible = printerViewVisible.load();
+    if (printerVisible && !wasViewingPrinter) {
+      printerRetry.reset();
+      polls[2] = now;
+    }
+    wasViewingPrinter = printerVisible;
+    if (musicRefreshOnOpen.exchange(false)) {
+      refreshDiscovery = !musicStream;
+      musicRetry.reset();
+      if (!awaitingMusicStatus) polls[5] = now;
+    }
     if (activity != pollingActivity) {
       if (activity == DisplayActivity::Visible) {
+        refreshDiscovery = !musicStream;
+        printerRetry.reset();
+        musicRetry.reset();
         polls[2] = polls[3] = polls[4] = polls[5] = now;
         nextTuya = 3;
       } else if (activity == DisplayActivity::Dark) {
@@ -1288,14 +1342,19 @@ class NetworkService {
     }
     // Start the active-session refresh before synchronous local-device polls.
     // Leave the shared worker available when a weather or air sample is due.
-    if (network.music.session && mdns && activity == DisplayActivity::Visible && due(now, polls[5]) &&
+    if (!musicStream && network.music.session && mdns && activity == DisplayActivity::Visible && due(now, polls[5]) &&
         !(clockReady() && (due(now, polls[0]) || due(now, polls[1])))) {
       if (requestInternet(InternetPoll::Music)) polls[5] = now + 2000;
     }
     if (!printerTlsBusy() && (printerReadback || due(now, polls[2]))) {
       printerReadback = false;
-      pollPrinter();
-      polls[2] = millis() + PrinterInterval;
+      const bool fresh = pollPrinter();
+      if (fresh || printerVisible) printerRetry.reset();
+      uint32_t interval = PrinterInterval;
+      if (!fresh && !printerVisible) interval = printerRetry.next(PrinterInterval);
+      else if (fresh && activity != DisplayActivity::Visible && network.printer.powerOffSafe)
+        interval = 2 * PrinterInterval;  // Keep idle readings inside the 15-second freshness window.
+      polls[2] = millis() + interval;
       return true;
     }
     if (lightReadbacks) {
@@ -1354,7 +1413,7 @@ class NetworkService {
         const auto kind = index == 0 ? InternetPoll::Weather : InternetPoll::AirQuality;
         if (!requestInternet(kind)) continue;
       } else if (index == 5) {
-        if (!mdns || activity != DisplayActivity::Visible || !requestInternet(InternetPoll::Music)) continue;
+        if (musicStream || !mdns || activity != DisplayActivity::Visible || !requestInternet(InternetPoll::Music)) continue;
       } else if (index == 3) {
         pollLight(nextTuya);
         if (activity != DisplayActivity::ExtendedDark) nextTuya = (nextTuya + 1) % 4;
@@ -1851,6 +1910,11 @@ void loop() {
   const uint32_t now = millis();
   const auto activity = uiDisplayActivity(now);
   const bool becameVisible = activity == DisplayActivity::Visible && activity != previousActivity;
+  const bool viewingMusic = activity == DisplayActivity::Visible && uiViewingMusic();
+  static bool lastMusicView = false;
+  if (viewingMusic && !lastMusicView) musicRefreshOnOpen.store(true);
+  lastMusicView = viewingMusic;
+  printerViewVisible.store(activity == DisplayActivity::Visible && uiViewingPrinter());
   if (becameVisible) weatherRefreshOnWake.store(true, std::memory_order_relaxed);
   if (activity != previousActivity) {
     displayActivity.store(activity, std::memory_order_relaxed);

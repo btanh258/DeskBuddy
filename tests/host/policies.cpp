@@ -1,4 +1,6 @@
 #include "notification_wake.h"
+#include "bounded_http_client.h"
+#include "poll_backoff.h"
 #include "data.h"
 #include "device_config.h"
 #include "firmware_format.h"
@@ -22,9 +24,32 @@ time_t now = 0;
 constexpr time_t Day = 1775001600;  // 2026-04-01 00:00 UTC
 }
 
-unsigned long millis() { return 0; }
-void uiLoadAwakeSeconds(int) {}
-int uiAwakeSeconds() { return 0; }
+static unsigned long ticks = 0;
+static int awakeSetting = 0;
+unsigned long millis() { return ticks; }
+void delay(unsigned long ms) { ticks += ms; }
+void uiLoadAwakeSeconds(int seconds) { awakeSetting = seconds; }
+int uiAwakeSeconds() { return awakeSetting; }
+
+struct SplitResponse {
+  unsigned long nextByte = 0, idleTimeout = 20;
+  bool open = true;
+  unsigned count = 0;
+  virtual int available() { return open && ticks >= nextByte; }
+  virtual uint8_t connected() { return open; }
+  virtual int read() { return -1; }
+  virtual int read(uint8_t* out, size_t size) {
+    if (!size || !available()) return -1;
+    *out = static_cast<uint8_t>('A' + count++);
+    nextByte = ticks + 5;
+    return 1;
+  }
+  virtual size_t readBytes(char*, size_t) = 0;
+  virtual size_t readBytes(uint8_t*, size_t) = 0;
+  void stop() { open = false; }
+  void setTimeout(unsigned long ms) { idleTimeout = ms; }
+  unsigned long getTimeout() { return idleTimeout; }
+};
 time_t testTime(time_t* out) { if (out) *out = now; return now; }
 
 bool testLocalTime(const time_t* value, tm* out) {
@@ -34,6 +59,22 @@ bool testLocalTime(const time_t* value, tm* out) {
 }
 
 int main() {
+  BoundedHttpClient<SplitResponse> response;
+  response.startRequest(12);
+  char body[5]{};
+  assert(response.readBytes(body, 4) == 3 && !strcmp(body, "ABC"));
+  assert(!response.connected() && ticks == 12);
+  BoundedHttpClient<SplitResponse> idleResponse;
+  idleResponse.nextByte = ticks + 30;
+  idleResponse.startRequest(100);
+  assert(idleResponse.readBytes(body, 2) == 0 && ticks == 32);
+  ticks = 0;
+  PollBackoff retries;
+  for (const uint32_t expected : {2000, 4000, 8000, 16000, 32000, 60000, 60000})
+    assert(retries.next(2000) == expected);
+  retries.reset();
+  assert(retries.next(8000) == 8000);
+
   char song[64];
   music_text::copy(song, "ĐIÊ\u0323P KHÚC – Mu\u031b\u0301t #1");
   assert(!strcmp(song, "ĐIỆP KHÚC – Mứt #1"));
@@ -89,6 +130,24 @@ int main() {
   assert(!resumeNightSleep(morning, morningWake).wakeAt);
   assert(!inAlarmWakeWindow(morning - 120, morningWake));
   assert(planNightSleep(evening + 86400).wakeAt == morning + 86400);
+
+  // An acknowledged evening dose can have an earlier schedule tomorrow.
+  now = evening;
+  auto& nightDose = g_work.meds[0];
+  nightDose.hour = 20;
+  nightDose.enabled = nightDose.taken = true;
+  nightDose.firedYday = workLocalDay();
+  nightDose.nextMinute = 6 * 60;
+  assert(planNightSleep(evening).wakeAt == morning - 3600 - nightAlarmLeadSeconds);
+  assert(planNightSleepNow(evening).wakeAt == morning - 3600 - nightAlarmLeadSeconds);
+  nightDose.taken = false;
+  nightDose.snoozeUntil = evening + 600;
+  assert(planNightSleep(evening).wakeAt == evening + 600 - nightAlarmLeadSeconds);
+  assert(!planNightSleep(evening + 599).wakeAt);
+  nightDose.snoozeUntil = 0;
+  assert(!planNightSleep(evening).wakeAt);
+  g_work = {};
+  now = 0;
 
   g_timer.alarms[0] = {6, 30, true, "Alarm 1", 126090};
   g_timer.alarms[1] = {5, 0, true, "Alarm 2", 126090};
@@ -492,7 +551,13 @@ int main() {
   Preferences::records.clear();
   loadUserState();
   assert(!g_work.meds[0].enabled && !g_work.meds[1].enabled);
-  assert(displayBrightness == 90);
+  assert(displayBrightness == 90 && uiAwakeSeconds() == 30);
+  loadUserState();
+  assert(uiAwakeSeconds() == 30);
+  uiLoadAwakeSeconds(0);
+  persistUserState();
+  loadUserState();
+  assert(uiAwakeSeconds() == 0);
   for (int percent : {10, 37, 100}) {
     displayBrightness = percent;
     persistUserState();
@@ -510,6 +575,12 @@ int main() {
   g_work = {};
   loadUserState();
   assert(g_work.running && g_work.sitSec == 24 && g_work.medCount == 3);
+  workSnoozeWater();
+  workSnoozeMove();
+  workSnoozeEye();
+  g_work = {};
+  loadUserState();
+  assert(g_work.snoozeWaterAt == 624 && g_work.snoozeMoveAt == 624 && g_work.snoozeEyeAt == 624);
   assert(g_work.meds[0].enabled && g_work.meds[0].minute == 15 && !g_work.meds[1].enabled);
   now = Day + 7 * 3600 + 15 * 60;
   assert(workTick1s(false) == 4);
@@ -535,7 +606,7 @@ int main() {
   storage.putInt("md0h", 10);
   storage.putBool("md1e", false);
   loadUserState();
-  assert(g_work.sitSec == 33 && g_work.running);
+  assert(g_work.sitSec == 33 && g_work.running && uiAwakeSeconds() == 0);
   assert(g_work.meds[0].enabled && g_work.meds[0].hour == 10 && !g_work.meds[1].enabled);
 
   now = Day;

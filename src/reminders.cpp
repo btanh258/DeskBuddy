@@ -1,4 +1,5 @@
 #include "data.h"
+#include "local_preferences.h"
 #include "night_sleep.h"
 
 #include <algorithm>
@@ -29,6 +30,37 @@ time_t localTimeAt(struct tm day, int hour, int minute, int dayOffset = 0) {
   return mktime(&day);
 }
 
+// The sleep window ends within one local day, so today and tomorrow suffice.
+time_t nextMedicineWake(time_t now, const tm& local, time_t end) {
+  if (end <= now) return 0;
+  time_t wake = end;
+  for (int offset = 0; offset <= 1; ++offset) {
+    tm day = local;
+    day.tm_mday += offset;
+    day.tm_hour = 12;
+    day.tm_isdst = -1;
+    if (mktime(&day) == -1) continue;
+    const int key = dayKey(day);
+    for (int i = 0; i < g_work.medCount; ++i) {
+      const auto& dose = g_work.meds[i];
+      if (!dose.enabled || dose.firedYday > key || dose.dismissedDay == key) continue;
+      const bool fired = dose.firedYday == key;
+      if (fired && dose.taken) continue;
+      if (fired && !dose.snoozeUntil) return 0;
+      const int minute = !fired && dose.nextMinute >= 0 ? dose.nextMinute : dose.hour * 60 + dose.minute;
+      auto at = localTimeAt(day, minute / 60, minute % 60);
+      if (fired && dose.snoozeUntil) {
+        at = dose.snoozeUntil;
+        // Work discards a previous day's snooze at midnight.
+        if (at >= localTimeAt(day, 0, 0, 1)) continue;
+      }
+      if (at <= now) return 0;  // Let the pending reminder be displayed.
+      wake = std::min(wake, at - nightAlarmLeadSeconds);
+    }
+  }
+  return wake > now ? wake : 0;
+}
+
 time_t wakeBeforeAlarm(time_t now, const struct tm& local, time_t wake) {
   for (const auto& alarm : g_timer.alarms) {
     if (!alarm.enabled) continue;
@@ -40,7 +72,7 @@ time_t wakeBeforeAlarm(time_t now, const struct tm& local, time_t wake) {
     if (at <= now) return 0;
     wake = std::min(wake, at - nightAlarmLeadSeconds);
   }
-  return wake > now ? wake : 0;
+  return nextMedicineWake(now, local, wake);
 }
 
 void upgradeDay(int& key, const struct tm& calendar) {
@@ -324,9 +356,14 @@ void workAddGlass() {
   if (count < WORK_WATER_MAX) ++count;
 }
 
-void workSnoozeWater() { g_work.snoozeWaterAt = g_work.sitSec + WORK_SNOOZE_SEC; }
-void workSnoozeMove() { g_work.snoozeMoveAt = g_work.sitSec + WORK_SNOOZE_SEC; }
-void workSnoozeEye() { g_work.snoozeEyeAt = g_work.sitSec + WORK_SNOOZE_SEC; }
+static void snoozeWorkReminder(long& deadline) {
+  deadline = g_work.sitSec + WORK_SNOOZE_SEC;
+  persistUserState(true);
+}
+
+void workSnoozeWater() { snoozeWorkReminder(g_work.snoozeWaterAt); }
+void workSnoozeMove() { snoozeWorkReminder(g_work.snoozeMoveAt); }
+void workSnoozeEye() { snoozeWorkReminder(g_work.snoozeEyeAt); }
 
 bool workMedTaken(int slot, int day) {
   time_t now;

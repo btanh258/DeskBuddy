@@ -1,8 +1,6 @@
 #pragma once
 
 #include <Arduino.h>
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
 
 template<typename Client>
 class BoundedHttpClient : public Client {
@@ -19,12 +17,33 @@ class BoundedHttpClient : public Client {
   int read() override {
     if (expired()) return -1;
     const int value = Client::read();
-    if (value < 0) vTaskDelay(1);
+    if (value < 0) delay(1);
     return value;
   }
 
   int read(uint8_t* buffer, size_t size) override {
     return expired() ? -1 : Client::read(buffer, size);
+  }
+
+  size_t readBytes(char* buffer, size_t size) override {
+    return readBytes(reinterpret_cast<uint8_t*>(buffer), size);
+  }
+
+  size_t readBytes(uint8_t* buffer, size_t size) override {
+    size_t used = 0;
+    uint32_t lastByte = millis();
+    while (used < size && !expired()) {
+      const int count = Client::read(buffer + used, size - used);
+      if (count > 0) {
+        used += static_cast<size_t>(count);
+        lastByte = millis();
+        continue;
+      }
+      // TLS may return -1 between records on a live connection.
+      if (!Client::connected() || millis() - lastByte >= this->getTimeout()) break;
+      delay(1);
+    }
+    return used;
   }
 
  private:

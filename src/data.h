@@ -25,19 +25,16 @@ struct WeatherData {
   // Next 24 hours in eight 3-hour bins, starting at the current hour.
   float hourlyTemp[8] = {NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN};
   int hourlyHour[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
-  int hourlyCode[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
   float hourlyPrecipMm[8] = {NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN};  // mm per 3-hour bin
   // Air quality (Open-Meteo air-quality API, no key): -1 = not available
   uint32_t aqiUpdatedMs = 0;
   int aqi = -1;                    // US AQI
   float pm25 = 0;
   char aqiText[24] = "--";
-  // 8 days incl. today
-  char dailyDay[8][4] = {"", "", "", "", "", "", "", ""};
-  float dailyMax[8] = {0}, dailyMin[8] = {0};
-  int dailyCode[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
-  int dailyPrecip[8] = {0};
-  char sunrise[6] = "--:--", sunset[6] = "--:--";
+  // 7 days including today
+  char dailyDay[7][4]{};
+  float dailyMax[7]{}, dailyMin[7]{};
+  int dailyCode[7] = {-1, -1, -1, -1, -1, -1, -1};
   uint32_t updatedMs = 0;
 };
 inline bool weatherFresh(const WeatherData& data, uint32_t now) {

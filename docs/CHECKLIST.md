@@ -4,6 +4,10 @@
 | --- | --- |
 | Khởi động | Nạp qua USB. Mở serial 115200, cấp nguồn lại, kiểm tra màn hình hiển thị và đúng chiều. |
 | Cảm ứng và loa | Chạm tâm và bốn góc ở cả hai hướng xoay, vuốt ngang và giữ nút. Khi màn hình ngủ, lần chạm đánh thức không được kích hoạt nút. Cho Timer hết giờ khi đang ngủ, kiểm tra màn hình sáng và có thể bấm Stop bằng một tay trên bàn. |
+| Tiết kiệm pin | Trên cùng board và điện áp cấp, ghi dòng trung bình khi màn hình sáng với Nest rảnh, sáng khi đang phát, đèn nền tắt và ngủ sâu. Ghi độ sáng, thời lượng lấy mẫu và trạng thái máy in. |
+| Nest Mini | Khi đang phát, ngắt rồi nối lại loa. Tắt màn hình trong lúc dò loa rồi chạm để thức. Bật HTTPS cho Moonraker, kiểm tra trạng thái bài hát và máy in cùng cập nhật, thao tác điều khiển đúng phiên. |
+| Nhắc thuốc trong giấc ngủ | Đặt liều trong khung ngủ và thử hoãn 10 phút. Kiểm tra thiết bị thức trước từng mốc và chỉ báo một lần trước khi xử lý. |
+| Wi-Fi dự phòng | Lưu mạng A, cấu hình mạng dự phòng B và tắt A lúc khởi động. Thử cả khi B hoạt động và khi B mất mạng. Khôi phục A, khởi động lại và xác nhận máy kết nối A. |
 | Mạng lỗi | Ngắt Wi-Fi hoặc tắt máy in trong khi đang chạy đếm ngược. Thử vuốt và bấm nút, rồi khôi phục mạng. Ngắt NTP lúc khởi động và kiểm tra trạng thái chờ, sau đó cho đồng bộ muộn trong ngày. |
 | Home | Khi NTP và Internet hoạt động, đối chiếu giờ, AQI, dự báo theo giờ và bảy ngày. Dùng cấu hình `auto` và một múi giờ IANA khác để kiểm tra mốc giờ. |
 | Timer | Thử tạm dừng, tiếp tục, hủy và reset. Đặt báo thức gần giờ hiện tại. Khởi động lại để kiểm tra lịch đã lưu. |

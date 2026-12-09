@@ -29,12 +29,17 @@ static_assert(sizeof(SessionCheckpoint) == 36 && sizeof(DoseCheckpoint) == 40 &&
 class LocalPreferences {
  public:
   void load() {
+    Preferences probe;
+    const bool existingInstall = probe.begin("deskbuddy", true);
+    if (existingInstall) probe.end();
     ready = state.begin("deskbuddy", false);
     if (!ready) return;
     savedForecastModel = state.getInt("forecast_model", static_cast<int>(ForecastModel::IconGlobal));
     forecastModel.store(parseForecastModel(savedForecastModel));
-    uiLoadAwakeSeconds(state.getInt("display_awake", 0));
-    awakeSeconds = uiAwakeSeconds();
+    // Older installs could keep Always without ever writing display_awake.
+    awakeSeconds = state.getInt("display_awake", existingInstall ? 0 : 30);
+    uiLoadAwakeSeconds(awakeSeconds);
+    if (!existingInstall && !state.putInt("display_awake", awakeSeconds)) awakeSeconds = -1;
     savedBrightness = state.getInt("display_bright", DefaultDisplayBrightness);
     displayBrightness = constrain(savedBrightness, 10, 100);
     savedTheme = state.getInt("display_theme", 0);

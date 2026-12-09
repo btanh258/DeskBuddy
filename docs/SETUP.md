@@ -28,17 +28,17 @@ Thông báo ngắn về trạng thái và phản hồi lệnh, như Wi-Fi ngoạ
 
 ## Ngủ sâu
 
-Trên bản CYD ST7789, mở **Settings → System** để bật hoặc tắt **Deep sleep** và đặt giờ bắt đầu, kết thúc. Mặc định là 23:00–07:00 theo giờ địa phương. Trong khung giờ đã đặt, DeskBuddy có thể ngủ sâu khi đã hết 30 phút không thao tác, kể cả khi chọn **Awake Always**. Báo thức hoặc đếm ngược vừa reo cũng bắt đầu lại khoảng chờ này. Đồng hồ cần có giờ hợp lệ. DeskBuddy hoãn lần vào ngủ khi có bộ đếm ngược đang đặt, stopwatch đang chạy, hộp thoại ngoài nhóm thông báo máy in đang mở hoặc khi cổng cấu hình hay cập nhật đang hoạt động. Các hộp thoại nhắc tắt nguồn máy in, báo lỗi và báo in xong cho phép DeskBuddy ngủ theo lịch khi đủ điều kiện. Lịch ngủ áp dụng cả khi máy in đang in, tạm dừng hoặc mất kết nối.
+Trên bản CYD ST7789, mở **Settings → Sleep mode** để bật hoặc tắt **Deep sleep** và đặt giờ bắt đầu, kết thúc. Mặc định là 23:00–07:00 theo giờ địa phương. Trong khung giờ đã đặt, DeskBuddy có thể ngủ sâu khi đã hết 30 phút không thao tác, kể cả khi chọn **Awake Always**. Báo thức hoặc đếm ngược vừa reo cũng bắt đầu lại khoảng chờ này. Đồng hồ cần có giờ hợp lệ. DeskBuddy hoãn lần vào ngủ khi có bộ đếm ngược đang đặt, stopwatch đang chạy, hộp thoại ngoài nhóm thông báo máy in đang mở hoặc khi cổng cấu hình hay cập nhật đang hoạt động. Các hộp thoại nhắc tắt nguồn máy in, báo lỗi và báo in xong cho phép DeskBuddy ngủ theo lịch khi đủ điều kiện. Lịch ngủ áp dụng cả khi máy in đang in, tạm dừng hoặc mất kết nối.
 
-- Với một báo thức trong khung giờ ngủ, ESP32 hẹn khởi động trước báo thức 60 giây. Sau khi bạn tắt báo thức và đèn nền tự tắt, DeskBuddy có thể ngủ tiếp ngay đến báo thức kế tiếp hoặc đến giờ kết thúc đã đặt.
-- Nếu không có báo thức trong khung giờ, ESP32 thức ở giờ kết thúc. Nhấn rồi nhả **BOOT** trước mốc đã hẹn sẽ đưa thiết bị trở lại giấc ngủ.
+- ESP32 thức trước mốc sớm nhất 60 giây, gồm báo thức Timer, lịch thuốc và giờ nhắc lại liều đã hoãn còn hiệu lực trong ngày. Sau khi bạn tắt báo thức và đèn nền tự tắt, DeskBuddy có thể ngủ tiếp ngay đến báo thức kế tiếp hoặc đến giờ kết thúc đã đặt.
+- Nếu không có mốc cần nhắc trong khung giờ, ESP32 thức ở giờ kết thúc. Nhấn rồi nhả **BOOT** trước mốc đã hẹn sẽ đưa thiết bị trở lại giấc ngủ.
 - Thông báo ngắn vẫn được hiện đủ thời gian sáng và không tính lại 30 phút không thao tác.
 
-Trong Deep Sleep, DeskBuddy tạm dừng Wi‑Fi, các lời nhắc Work và việc theo dõi máy in. Nhấn **BOOT** để gọi dậy thủ công. Cảm ứng vẫn gọi dậy đèn nền trong trạng thái tắt màn hình thông thường. Thời gian thức thực tế phụ thuộc sai số đồng hồ RTC trên board.
+Trong Deep Sleep, DeskBuddy tạm dừng Wi‑Fi, các lời nhắc uống nước, vận động, nghỉ mắt và việc theo dõi máy in. Nhấn **BOOT** để gọi dậy thủ công. Cảm ứng vẫn gọi dậy đèn nền trong trạng thái tắt màn hình thông thường. Thời gian thức thực tế phụ thuộc sai số đồng hồ RTC trên board.
 
-Trong **Settings → System**, nhấn giữ nhãn **Deep sleep** để mở hai lựa chọn. Cả hai dùng được khi đã tắt lịch ngủ sâu.
+Trong **Settings → Sleep mode**, mở **Sleep options** để xem hai lựa chọn. Cả hai dùng được khi đã tắt lịch ngủ sâu.
 
-- **Deep sleep now** (**Ngủ sâu ngay**) dùng được ngoài khung giờ tự động và bỏ qua khoảng chờ 30 phút. Khi đồng hồ đã đồng bộ, thiết bị thức vào giờ kết thúc đã đặt kế tiếp hoặc trước báo thức Timer kế tiếp 60 giây, tùy mốc nào đến trước. Khi chưa đồng bộ, nhấn **BOOT** để thức. Nhấn **BOOT** sau khi ngủ thủ công sẽ bắt đầu một khoảng hoạt động mới ngay cả khi vẫn trong giờ ngủ.
+- **Deep sleep now** (**Ngủ sâu ngay**) dùng được ngoài khung giờ tự động và bỏ qua khoảng chờ 30 phút. Khi đồng hồ đã đồng bộ, thiết bị thức vào giờ kết thúc đã đặt kế tiếp hoặc trước báo thức hay lời nhắc thuốc kế tiếp 60 giây, tùy mốc nào đến trước. Khi chưa đồng bộ, nhấn **BOOT** để thức. Nhấn **BOOT** sau khi ngủ thủ công sẽ bắt đầu một khoảng hoạt động mới ngay cả khi vẫn trong giờ ngủ.
 - **Test deep sleep** thử ngủ trong khoảng 60 giây. Nhấn **BOOT** để thức sớm. Sau khi thức, DeskBuddy hiện thông báo **Đã thức sau khi thử ngủ sâu**.
 
 Dừng bộ đếm hoặc stopwatch đang chạy trước khi chọn. **Deep sleep now** chờ tối đa 5 giây để dịch vụ mạng rảnh. Đóng cổng cấu hình Wi‑Fi và hoàn tất cập nhật firmware trước khi thử lại nếu máy báo chưa thể ngủ.

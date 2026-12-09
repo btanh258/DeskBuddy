@@ -17,9 +17,11 @@ struct MusicState {
 struct MusicRequest {
   MusicAction action = MusicAction::Status;
   uint32_t session = 0, queuedAt = 0;
+  bool refreshDiscovery = false;
 };
 
 class NestMusicStream;
+bool refreshNestMusic(NestMusicStream& stream);
 enum class MusicEvent { None, Updated, Reconnect };
 
 // A successful status read can transfer its connected Cast channel to the caller.

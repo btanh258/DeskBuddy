@@ -123,7 +123,7 @@ int pendingPage = -1;
 bool rain = false, rebuild = false;
 bool githubUpdateAvailable = false;
 int reminderKind = 0, reminderSlot = -1;
-int awakeMode = AwakeModeCount - 1;
+int awakeMode = 3;  // 30 seconds before preferences load.
 bool backlightSleeping = false, touchDown = false, wakingTouch = false;
 bool deviceTouchMoved = false;
 lv_obj_t* deviceTouchOrigin = nullptr;
@@ -2579,6 +2579,9 @@ void uiTick() {
     panelBacklight(0);
   }
 }
+
+bool uiViewingPrinter() { return active == Printer; }
+bool uiViewingMusic() { return active == Home && view == View::Music; }
 
 DisplayActivity uiDisplayActivity(uint32_t now) {
   if (!backlightSleeping) return DisplayActivity::Visible;

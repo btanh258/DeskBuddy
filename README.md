@@ -1,10 +1,10 @@
 # DeskBuddy
 
-DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết, lịch âm và tin trong ngày, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL hiển thị ngang ở độ phân giải 320 × 240. Chọn **English** hoặc **Tiếng Việt** trong **Settings → System → Language**. Phiên bản hiện tại là **2.2.54**.
+DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết, lịch âm và thông tin nhạc từ Nest Mini, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL hiển thị ngang ở độ phân giải 320 × 240. Chọn **English** hoặc **Tiếng Việt** trong **Settings → System → Language**. Bản phát hành chính thức là **2.4.3**.
 
 ![Giao diện sáng của năm tab và màn hình Hẹn giờ với dữ liệu mẫu](docs/navigation-pages.png)
 
-[Thanh điều hướng ở giao diện sáng và tối](docs/navigation-day-night.png) · [Bản phát hành 2.2.50](https://github.com/btanh258/DeskBuddy/releases/tag/v2.2.50)
+[Thanh điều hướng ở giao diện sáng và tối](docs/navigation-day-night.png) · [Bản phát hành 2.4.3](https://github.com/btanh258/DeskBuddy/releases/tag/v2.4.3)
 
 ## Sáu màn hình
 
@@ -19,7 +19,7 @@ Chạm tab hoặc vuốt ngang theo thứ tự **Thiết bị → Máy in 3D →
 | **Timer** | Các chế độ **Timer**, **Stopwatch** và **Alarms**. **Stopwatch** hiển thị đến 1/100 giây. Chọn **+ Time** để cộng 10 giây, 1 phút, 5 phút hoặc 10 phút. **Pause / Resume** giữ thời gian còn lại. Sau **Cancel**, nút **Undo** khôi phục bộ đếm trong 5 giây. Báo thức và đếm ngược đến hạn đánh thức màn hình. Hai báo thức lưu trên thiết bị và có thể báo các mốc đã lỡ khi đồng bộ giờ muộn. |
 | **Settings** | **Display & sound** có độ sáng, xoay 180°, âm lượng và thời gian tắt đèn nền. **Wi-Fi** có nút mở và hủy cấu hình. **System** có ngôn ngữ, công tắc ngủ sâu và giờ bắt đầu, kết thúc. **Update** cung cấp GitHub OTA và Web OTA. |
 
-Trong **Settings → Display & sound**, nút **Awake** chuyển giữa **5s**, **10s**, **15s**, **30s** và **Always**. Khi hết thời gian chờ, đèn nền tắt còn bộ đếm và lời nhắc tiếp tục chạy. Chạm một lần để bật lại đèn nền. Lựa chọn được lưu trên thiết bị.
+Trong **Settings → Sleep mode**, nút **Awake** chuyển giữa **5s**, **10s**, **15s**, **30s** và **Always**. Khi hết thời gian chờ, đèn nền tắt còn bộ đếm và lời nhắc tiếp tục chạy. Chạm một lần để bật lại đèn nền. Trong bản đang phát triển, máy mới dùng 30 giây. Máy nâng cấp giữ lựa chọn trước đó, kể cả **Always**.
 
 ## Build và nạp lên CYD
 

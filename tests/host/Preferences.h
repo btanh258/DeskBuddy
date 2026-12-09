@@ -11,7 +11,8 @@ class Preferences {
   inline static std::map<std::string, std::vector<uint8_t>> records;
   inline static bool writable = true;
 
-  bool begin(const char*, bool) { return true; }
+  bool begin(const char*, bool readOnly) { return !readOnly || !records.empty(); }
+  void end() {}
   bool isKey(const char* key) const { return records.count(key) != 0; }
 
   size_t getBytesLength(const char* key) const {

@@ -8,6 +8,7 @@
 class String {};
 
 unsigned long millis();
+void delay(unsigned long ms);
 time_t testTime(time_t* out);
 bool testLocalTime(const time_t* value, tm* out);
 

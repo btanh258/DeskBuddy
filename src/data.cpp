@@ -104,7 +104,6 @@ bool readForecast(JsonDocument& doc, ForecastModel model) {
   filter["current"] = true;
   filter["hourly"]["time"] = true;
   filter["hourly"]["temperature_2m"] = true;
-  filter["hourly"]["weather_code"] = true;
   filter["hourly"]["precipitation"] = true;
   filter["daily"] = true;
   const char* modelId = model == ForecastModel::Auto ? "best_match" :
@@ -113,10 +112,9 @@ bool readForecast(JsonDocument& doc, ForecastModel model) {
       String("https://api.open-meteo.com/v1/forecast?models=") + modelId + "&" + weatherCoordinates() +
           "&current=temperature_2m,relative_humidity_2m,apparent_temperature,"
           "precipitation_probability,weather_code,wind_speed_10m"
-          "&hourly=temperature_2m,weather_code,precipitation"
-          "&daily=weather_code,temperature_2m_max,temperature_2m_min,"
-          "precipitation_probability_max,sunrise,sunset"
-          "&timezone=" + forecastTimezone() + "&forecast_days=8&forecast_hours=48",
+          "&hourly=temperature_2m,precipitation"
+          "&daily=weather_code,temperature_2m_max,temperature_2m_min"
+          "&timezone=" + forecastTimezone() + "&forecast_days=7&forecast_hours=25",
       doc, filter);
 }
 
@@ -147,9 +145,7 @@ void fillHourly(JsonObjectConst hourly, const char* currentTime, WeatherData& re
     if (hour < 0) continue;
     result.hourlyHour[i] = hour;
     const auto temp = hourly["temperature_2m"][index];
-    const auto code = hourly["weather_code"][index];
     if (isNumber(temp)) result.hourlyTemp[i] = temp.as<float>();
-    if (code.is<int>()) result.hourlyCode[i] = code.as<int>();
 
     // Open-Meteo timestamps precipitation at the end of its accumulation hour.
     // For a bin starting at 18:00, add the amounts at 19:00, 20:00 and 21:00.
@@ -191,13 +187,7 @@ void fillDaily(JsonObjectConst daily, WeatherData& result) {
     if (code.is<int>()) result.dailyCode[i] = code.as<int>();
     result.dailyMax[i] = isNumber(high) ? high.as<float>() : NAN;
     result.dailyMin[i] = isNumber(low) ? low.as<float>() : NAN;
-    result.dailyPrecip[i] = daily["precipitation_probability_max"][i] | -1;
   }
-
-  const char* sunrise = daily["sunrise"][0] | "";
-  const char* sunset = daily["sunset"][0] | "";
-  if (hourAt(sunrise) >= 0) strlcpy(result.sunrise, sunrise + 11, sizeof(result.sunrise));
-  if (hourAt(sunset) >= 0) strlcpy(result.sunset, sunset + 11, sizeof(result.sunset));
 }
 
 const char* airQualityLabel(int aqi) {

@@ -114,6 +114,13 @@ class Cast {
     return send(to, connection, R"({"type":"CONNECT","origin":{}})");
   }
 
+  bool requestMediaStatus(const char* transport, uint32_t mediaId) {
+    char json[96];
+    snprintf(json, sizeof(json), R"({"type":"GET_STATUS","requestId":%d,"mediaSessionId":%lu})",
+             ++sequence, static_cast<unsigned long>(mediaId));
+    return send(transport, media, json);
+  }
+
   bool exchange(const char* to, const char* channel, JsonDocument& request, JsonDocument& reply) {
     const int id = ++sequence;
     request["requestId"] = id;
@@ -236,6 +243,10 @@ class NestMusicStream {
   uint32_t mediaId = 0;
 };
 
+bool refreshNestMusic(NestMusicStream& stream) {
+  return stream.cast.requestMediaStatus(stream.transport.c_str(), stream.mediaId);
+}
+
 void closeNestMusic(NestMusicStream*& stream) {
   delete stream;
   stream = nullptr;
@@ -297,7 +308,7 @@ bool readNestMusic(const MusicRequest& req, MusicState& state, NestMusicStream**
   const bool control = req.action != MusicAction::Status;
   const auto now = millis();
   if (control && now - req.queuedAt >= 5000) return false;
-  if (!searched || now - searchedAt >= (endpoint.ip ? 120000U : 30000U)) {
+  if (req.refreshDiscovery || !searched || now - searchedAt >= (endpoint.ip ? 120000U : 30000U)) {
     endpoint = findMini();
     searched = true;
     searchedAt = now;
