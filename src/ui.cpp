@@ -4,7 +4,6 @@
 #include "ui_language.h"
 #include "ui_theme.h"
 #include "panel.h"
-#include "status_led.h"
 #include "local_preferences.h"
 #include "night_sleep.h"
 #include "printer_power.h"
@@ -2578,9 +2577,6 @@ void uiTick() {
     plugConfirmation = PlugOffState::Blocked;
     panelBacklight(0);
   }
-#if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
-  statusLedUpdate(uiModalBusy() || toast, millis());
-#endif
 }
 
 DisplayActivity uiDisplayActivity(uint32_t now) {
@@ -2647,6 +2643,7 @@ void uiShowToast(const char* msg, ToastSound sound) {
 }
 
 bool uiModalBusy() { return reminder || timeEditor || sleepActions || soundMenu; }
+bool uiStatusPopupOpen() { return uiModalBusy() || toast; }
 
 PendingMedicine uiPendingMedicine() {
   PendingMedicine pending{workLocalDay()};

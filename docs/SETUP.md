@@ -18,7 +18,7 @@ Nếu board thực tế dùng ILI9341, thay `-DST7789_2_DRIVER=1` bằng `-DILI9
 
 ## Thông báo và thời gian sáng màn hình
 
-Khi máy thức, LED mặt trước sáng xanh lá ở mức PWM 0,5%. Khi còn popup, LED nháy xanh lá mỗi giây ở cùng độ sáng, kể cả sau khi đèn nền tắt. Đóng popup cuối cùng để LED sáng đều trở lại. Khi ngủ sâu, chân LED đỏ GPIO 4 dùng điện trở kéo xuống yếu như trạng thái mặc định của bo. Khi thức dậy, máy chuyển lại sang xanh lá dịu.
+Khi máy thức, LED mặt trước sáng xanh lá dịu. LED chuyển sang **xanh dương sáng đều** khi có tác vụ chặn ngủ sâu, kể cả ban ngày. Ví dụ, đếm ngược còn thời gian (kể cả lúc tạm dừng), bấm giờ đang chạy, cổng cấu hình Wi-Fi hoặc Web OTA đang mở, firmware đang kiểm tra, cài đặt hay chờ xác nhận, hoặc dịch vụ mạng đang bận xử lý yêu cầu. Cả hai màu dùng PWM 0,5%. Khi có hộp thoại hoặc thông báo ngắn, LED ưu tiên nháy xanh lá (sáng 0,5 giây, tắt 0,5 giây), kể cả khi đèn nền tắt. Đóng thông báo cuối cùng, LED trở về xanh dương nếu vẫn còn tác vụ chặn, hoặc xanh lá nếu đã hết. Trong giấc ngủ sâu, LED đỏ sáng mờ.
 
 Khi DeskBuddy đang chạy, mỗi lời nhắc mới bật đèn nền trong 30 giây, sau đó áp dụng thời gian **Awake**. Với **Awake 10 giây**, nếu không chạm, màn hình tắt ở giây thứ 40. Với **Awake Always**, màn hình tiếp tục sáng. Báo thức và đếm ngược kết thúc dùng trực tiếp thời gian **Awake** như trước.
 

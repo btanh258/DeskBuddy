@@ -22,6 +22,7 @@
 #include "firmware_verify.h"
 #include "integration_portal.h"
 #include "night_sleep.h"
+#include "status_led.h"
 #include "printer_power.h"
 #include "data.h"
 #include "runtime.h"
@@ -54,6 +55,7 @@ std::atomic<DisplayActivity> displayActivity{DisplayActivity::Visible};
 std::atomic<bool> weatherRefreshOnWake{false};
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
 std::atomic<NightSleepMode> sleepRequested{NightSleepMode::None}, sleepGranted{NightSleepMode::None};
+std::atomic<bool> networkBlocksSleep{false};
 uint32_t sleepActionRequestedAt = 0;
 #endif
 
@@ -692,9 +694,15 @@ class NetworkService {
       serviceMusicStream();
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
       const auto sleep = sleepRequested.load();
+      const bool firmwareBusy = web.isOpen() || githubCheckPending || githubInstallPending;
+      const bool portal = portalActive();
+      networkBlocksSleep.store(!nightSleepCanPauseNetwork(NightSleepMode::Scheduled, firmwareBusy, portal, internetBusy));
 #endif
       Command command;
       if (xQueueReceive(commands, &command, 0) == pdTRUE) {
+#if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
+        networkBlocksSleep.store(true);
+#endif
 #ifdef DESKBUDDY_PROFILE
         const auto started = profileClock();
         const uint32_t waited = millis() - command.queuedAt;
@@ -704,8 +712,7 @@ class NetworkService {
         profileCommand(waited, profileClock() - started);
 #endif
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
-      } else if (nightSleepCanPauseNetwork(sleep, web.isOpen() || githubCheckPending || githubInstallPending,
-                                           portalActive(), internetBusy)) {
+      } else if (nightSleepCanPauseNetwork(sleep, firmwareBusy, portal, internetBusy)) {
         // Hand off between network operations so sleep cannot interrupt an update.
         releaseMusicStream();
         sleepGranted.store(sleep);
@@ -1186,6 +1193,9 @@ class NetworkService {
     releaseMusicStream();  // Share the TLS heap with weather, commands and reconnects.
     const InternetRequest request{kind, music, connectionGeneration};
     internetBusy = xQueueSend(internetRequests, &request, 0) == pdTRUE;
+#if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
+    if (internetBusy) networkBlocksSleep.store(true);
+#endif
     return internetBusy;
   }
 
@@ -1665,10 +1675,9 @@ void tryNightSleep(const NightSleepPlan& plan) {
   sleepRequested.store(NightSleepMode::None);
 }
 
-void updateNightSleep(time_t wallTime, bool periodic) {
+void updateNightSleep(time_t wallTime, bool periodic, bool timerActive) {
   static uint32_t retryAt = 0;
   const uint32_t now = millis();
-  const bool timerActive = g_timer.cdLeftSec > 0 || g_timer.cdDone || g_timer.swRunning;
   const auto action = sleepRequested.load();
   if (action == NightSleepMode::Manual || action == NightSleepMode::Test) {
     const bool test = action == NightSleepMode::Test;
@@ -1873,7 +1882,13 @@ void loop() {
   }
   if (snapshotLock) paintNetwork(screenVisible || darkPaint, quietHours);
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
-  if (boot != FirmwareBootResult::Pending) updateNightSleep(wallTime, periodic);
+  const bool timerActive = g_timer.cdLeftSec > 0 || g_timer.cdDone || g_timer.swRunning;
+  const bool bootPending = boot == FirmwareBootResult::Pending;
+  const bool queued = commands && uxQueueMessagesWaiting(commands);
+  const auto requested = sleepRequested.load();
+  const bool waitingForNetwork = commands && requested != NightSleepMode::None && requested != sleepGranted.load();
+  statusLedUpdate(uiStatusPopupOpen(), timerActive || bootPending || networkBlocksSleep.load() || queued || waitingForNetwork, now);
+  if (!bootPending) updateNightSleep(wallTime, periodic, timerActive);
 #endif
 #ifdef DESKBUDDY_WOKWI
   static uint32_t lastReport = 0;

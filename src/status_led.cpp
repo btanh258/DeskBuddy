@@ -10,25 +10,38 @@ namespace {
 // JC2432W328C front LED. Each channel lights when driven low.
 constexpr uint8_t redPin = 4, greenPin = 16, bluePin = 17;
 constexpr uint32_t blinkHalfPeriodMs = 500;
-// The inverted output lights green for 82 of 16384 ticks (~0.5%).
-constexpr uint8_t greenPwmBits = 14;
-constexpr uint32_t greenPwmHz = 1000;
-constexpr uint32_t greenDimDuty = 82, greenOffDuty = 0;
+// Both active-low channels use the same 82 of 16384 ticks (~0.5%).
+constexpr uint8_t pwmBits = 14;
+constexpr uint32_t pwmHz = 1000, dimDuty = 82;
 bool available = false;
-bool greenPwm = false;
-bool greenOn = true;
 bool blinking = false;
 uint32_t blinkStartedAt = 0;
 
-void startGreenPwm() {
-  greenPwm = ledcAttach(greenPin, greenPwmHz, greenPwmBits);
-  if (greenPwm && ledcOutputInvert(greenPin, true) &&
-      ledcWrite(greenPin, greenOn ? greenDimDuty : greenOffDuty)) return;
-  if (greenPwm) ledcDetach(greenPin);
-  greenPwm = false;
-  pinMode(greenPin, OUTPUT);
-  digitalWrite(greenPin, HIGH);
-}
+struct LedChannel {
+  uint8_t pin;
+  bool on;
+  bool attached = false;
+
+  void start() {
+    attached = ledcAttach(pin, pwmHz, pwmBits);
+    if (attached && ledcOutputInvert(pin, true) && ledcWrite(pin, on ? dimDuty : 0)) return;
+    suspend();
+  }
+
+  void set(bool light) {
+    if (light != on && attached) ledcWrite(pin, light ? dimDuty : 0);
+    on = light;
+  }
+
+  void suspend() {
+    if (attached) ledcDetach(pin);
+    attached = false;
+    pinMode(pin, OUTPUT);
+    digitalWrite(pin, HIGH);
+  }
+};
+LedChannel green{greenPin, true}, blue{bluePin, false};
+
 }
 
 void statusLedBegin() {
@@ -43,28 +56,27 @@ void statusLedBegin() {
   }
   gpio_hold_dis(GPIO_NUM_4);
   available = true;
-  startGreenPwm();
+  green.start();
+  blue.start();
 }
 
-void statusLedUpdate(bool popupOpen, uint32_t now) {
+void statusLedUpdate(bool popupOpen, bool sleepBlocked, uint32_t now) {
   if (!available) return;
   if (popupOpen && !blinking) blinkStartedAt = now;
   blinking = popupOpen;
   // Start with the dark half so a new popup is visible from steady green.
-  const bool on = !popupOpen || (now - blinkStartedAt) % (2 * blinkHalfPeriodMs) >= blinkHalfPeriodMs;
-  if (on != greenOn) {
-    greenOn = on;
-    if (greenPwm) ledcWrite(greenPin, on ? greenDimDuty : greenOffDuty);
-  }
+  const bool blueOn = sleepBlocked && !popupOpen;
+  const bool greenOn = popupOpen ? (now - blinkStartedAt) % (2 * blinkHalfPeriodMs) >= blinkHalfPeriodMs
+                                 : !blueOn;
+  blue.set(blueOn);
+  green.set(greenOn);
 }
 
 void statusLedSetSleeping(bool sleeping) {
   if (!available) return;
   if (sleeping) {
-    if (greenPwm) ledcDetach(greenPin);
-    greenPwm = false;
-    pinMode(greenPin, OUTPUT);
-    digitalWrite(greenPin, HIGH);
+    green.suspend();
+    blue.suspend();
     // v2.2.50 left GPIO4 at its reset bias. A weak sink gives the red
     // indicator its original glow; driving the active-low LED would be brighter.
     pinMode(redPin, INPUT_PULLDOWN);
@@ -74,7 +86,8 @@ void statusLedSetSleeping(bool sleeping) {
     pinMode(redPin, OUTPUT);
     digitalWrite(redPin, HIGH);
     gpio_hold_dis(GPIO_NUM_4);
-    startGreenPwm();
+    green.start();
+    blue.start();
   }
 }
 #endif

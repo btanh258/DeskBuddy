@@ -37,6 +37,7 @@ constexpr int MissedMedicineReminder = 9;
 constexpr int IdlePowerReminder = 10;
 bool uiShowReminder(int kind, int slot, const char* title, const char* msg, bool audible = true, int day = -1);
 bool uiModalBusy();              // reminder or time editor is up
+bool uiStatusPopupOpen();        // also includes a brief status toast
 PendingMedicine uiPendingMedicine();
 void uiMutePrinterReminder();
 void uiSyncIdlePowerPrompt(uint32_t prompt);
