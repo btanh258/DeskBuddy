@@ -48,6 +48,8 @@ class PrinterIdlePowerPrompt {
   static constexpr uint32_t IntervalMs = 30 * 60 * 1000;
   static constexpr uint32_t MaxObservationGapMs = 2 * 60 * 1000;
 
+  uint32_t cycle() const { return idleCycle; }
+
   uint32_t update(uint32_t now, IdlePowerObservation observation, bool cooled) {
     if (observation == IdlePowerObservation::NotIdle ||
         (counting && now - lastConfirmedAt >= MaxObservationGapMs)) {
@@ -62,6 +64,7 @@ class PrinterIdlePowerPrompt {
     lastConfirmedAt = now;
     if (!counting) {
       counting = true;
+      ++idleCycle;
       idleSince = now;
       offered = 0;
     }
@@ -74,9 +77,14 @@ class PrinterIdlePowerPrompt {
     return offered;
   }
 
+  void retry(uint32_t prompt) {
+    if (prompt && prompt == offered) offered = 0;
+  }
+
   bool defer(uint32_t prompt, uint32_t now) {
     if (!prompt || prompt != offered) return false;
     offered = 0;
+    ++idleCycle;
     idleSince = now;
     return true;
   }
@@ -84,7 +92,7 @@ class PrinterIdlePowerPrompt {
  private:
   bool counting = false;
   uint32_t idleSince = 0, lastConfirmedAt = 0;
-  uint32_t lastOffer = 0, offered = 0;
+  uint32_t lastOffer = 0, offered = 0, idleCycle = 0;
 };
 
 inline bool printerConfirmedIdle(const char* klippy, const char* job, const char* idle,

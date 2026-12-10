@@ -231,11 +231,7 @@ void panelBegin() {
   pointer.type = LV_INDEV_TYPE_POINTER;
   pointer.read_cb = readTouch;
   lv_indev_drv_register(&pointer);
-#ifdef DESKBUDDY_WOKWI
-  lv_timer_set_period(pointer.read_timer, 10);
-#else
-  lv_timer_set_period(pointer.read_timer, 15);
-#endif
+  lv_timer_set_period(pointer.read_timer, TouchReadScreenOnMs);
 }
 
 void panelBacklight(int percent) {
@@ -245,6 +241,7 @@ void panelBacklight(int percent) {
   const bool on = percent > 0;
   if (backlightOn == on) return;
   backlightOn = on;
+  lv_timer_set_period(pointer.read_timer, on ? TouchReadScreenOnMs : TouchReadScreenOffMs);
   // LVGL invalidations resume the refresh timer, so pause both while dark.
   lv_disp_enable_invalidation(nullptr, on);
   auto* refresh = _lv_disp_get_refr_timer(nullptr);

@@ -43,16 +43,21 @@ time_t nextMedicineWake(time_t now, const tm& local, time_t end) {
     const int key = dayKey(day);
     for (int i = 0; i < g_work.medCount; ++i) {
       const auto& dose = g_work.meds[i];
-      if (!dose.enabled || dose.firedYday > key || dose.dismissedDay == key) continue;
+      if (!dose.enabled) continue;
+      for (const auto& old : dose.carried) {
+        if (old.until <= now) return 0;
+        wake = std::min(wake, static_cast<time_t>(old.until) - nightAlarmLeadSeconds);
+      }
+      if (dose.firedYday > key || dose.dismissedDay == key) continue;
       const bool fired = dose.firedYday == key;
       if (fired && dose.taken) continue;
       if (fired && !dose.snoozeUntil) return 0;
       const int minute = !fired && dose.nextMinute >= 0 ? dose.nextMinute : dose.hour * 60 + dose.minute;
       auto at = localTimeAt(day, minute / 60, minute % 60);
-      if (fired && dose.snoozeUntil) {
-        at = dose.snoozeUntil;
-        // Work discards a previous day's snooze at midnight.
-        if (at >= localTimeAt(day, 0, 0, 1)) continue;
+      if (dose.snoozeUntil && dose.firedYday <= key) {
+        if (dose.snoozeUntil <= now) return 0;
+        wake = std::min(wake, dose.snoozeUntil - nightAlarmLeadSeconds);
+        if (fired) continue;
       }
       if (at <= now) return 0;  // Let the pending reminder be displayed.
       wake = std::min(wake, at - nightAlarmLeadSeconds);
@@ -94,6 +99,7 @@ void syncWaterDate(const struct tm& calendar) {
 
 unsigned long lastWorkTick = 0;
 bool workClockStarted = false;
+uint32_t breakRemainingMs = 0, workRemainderMs = 0;
 
 void resetWorkClock() {
   lastWorkTick = millis();
@@ -101,6 +107,7 @@ void resetWorkClock() {
 }
 
 void resetSitting() {
+  breakRemainingMs = workRemainderMs = 0;
   g_work.sitSec = 0;
   g_work.sinceMove = 0;
   g_work.sinceWater = 0;
@@ -117,9 +124,14 @@ void advanceSitting() {
     lastWorkTick = now;
     workClockStarted = true;
   }
-  const unsigned long seconds = (now - lastWorkTick) / 1000;
-  lastWorkTick += seconds * 1000;
+  const uint32_t elapsed = now - lastWorkTick;
+  lastWorkTick = now;
+  const auto resting = std::min(elapsed, breakRemainingMs);
+  breakRemainingMs -= resting;
   if (!g_work.running || g_work.paused) return;
+  const uint64_t working = static_cast<uint64_t>(elapsed - resting) + workRemainderMs;
+  const long seconds = working / 1000;
+  workRemainderMs = working % 1000;
   g_work.sitSec += seconds;
   g_work.sinceMove += seconds;
   g_work.sinceWater += seconds;
@@ -135,6 +147,21 @@ bool sittingReminderDue(long elapsed, long interval, long& snoozeAt) {
   return elapsed >= interval;
 }
 
+// Retain the original occurrence before the daily fields are reused.
+void carryPreviousDose(MedDose& dose, int today) {
+  const int day = dose.firedYday;
+  if (day < 0 || day >= today) return;
+  if (dose.enabled && !dose.taken && dose.dismissedDay != day && dose.carriedOn(day) == dose.carried.end()) {
+    tm date{};
+    date.tm_year = day / 1000;
+    date.tm_mday = day % 1000 + 1;
+    const time_t due = dose.snoozeUntil ? dose.snoozeUntil : localTimeAt(date, dose.hour, dose.minute);
+    dose.carried.push_back({due, day, dose.hour * 60 + dose.minute});
+  }
+  dose.snoozeUntil = 0;
+  dose.firedYday = -1;
+}
+
 int medicationTick(bool overlayBusy, PendingMedicine pendingDoses) {
   struct tm calendar{};
   time_t now;
@@ -144,10 +171,22 @@ int medicationTick(bool overlayBusy, PendingMedicine pendingDoses) {
   const int today = dayKey(calendar);
   const int minute = calendar.tm_hour * 60 + calendar.tm_min;
   int pending = -1;
+  const CarriedDose* carried = nullptr;
   for (int i = 0; i < WORK_MED_MAX; ++i) {
     auto& dose = g_work.meds[i];
     upgradeDay(dose.firedYday, calendar);
     if (dose.firedYday > today) continue;
+    carryPreviousDose(dose, today);
+    if (i < g_work.medCount && dose.enabled && pending < 0) {
+      for (const auto& old : dose.carried) {
+        const bool shown = pendingDoses.carriedVisible && pendingDoses.carriedVisible(i, old.day);
+        if (now >= old.until && !shown) {
+          pending = i;
+          carried = &old;
+          break;
+        }
+      }
+    }
     if (dose.firedYday != today) {
       if (dose.nextMinute >= 0) {
         dose.hour = dose.nextMinute / 60;
@@ -176,15 +215,20 @@ int medicationTick(bool overlayBusy, PendingMedicine pendingDoses) {
   if (overlayBusy || pending < 0) return 0;
   g_work.medEventSlot = pending;
   const auto& dose = g_work.meds[pending];
-  g_work.medEventMissed = minute - (dose.hour * 60 + dose.minute) >= 30;
+  g_work.medEventDay = carried ? carried->day : dose.firedYday;
+  const auto dueAt = carried ? carried->until : dose.snoozeUntil;
+  g_work.medEventMissed = dueAt ? now - dueAt >= 30 * 60 : minute - (dose.hour * 60 + dose.minute) >= 30;
   return 4;
 }
 
 MedDose* activeDose(int slot, int day, time_t& now) {
   struct tm calendar{};
   if (slot < 0 || slot >= g_work.medCount || slot >= WORK_MED_MAX || !readClock(calendar, now) ||
-      day != dayKey(calendar)) return nullptr;
+      day > dayKey(calendar)) return nullptr;
   auto& dose = g_work.meds[slot];
+  const auto old = dose.carriedOn(day);
+  if (old != dose.carried.end()) return dose.enabled && now >= old->until ? &dose : nullptr;
+  if (day != dayKey(calendar) && !dose.snoozeUntil) return nullptr;
   return dose.enabled && dose.firedYday == day && !dose.taken && dose.dismissedDay != day &&
          now >= dose.snoozeUntil ? &dose : nullptr;
 }
@@ -212,7 +256,7 @@ NightSleepPlan planNightSleep(time_t now) {
   if (end <= now) return {};
 
   const auto wake = wakeBeforeAlarm(now, local, end);
-  return wake ? NightSleepPlan{wake, end, NightSleepMode::Scheduled} : NightSleepPlan{};
+  return wake ? NightSleepPlan{wake, end, NightSleepMode::Scheduled, wake < end} : NightSleepPlan{};
 }
 
 NightSleepPlan planNightSleepNow(time_t now) {
@@ -222,13 +266,7 @@ NightSleepPlan planNightSleepNow(time_t now) {
   auto end = localTimeAt(local, endMinute / 60, endMinute % 60);
   if (end <= now) end = localTimeAt(local, endMinute / 60, endMinute % 60, 1);
   const auto wake = wakeBeforeAlarm(now, local, end);
-  return wake ? NightSleepPlan{wake, 0, NightSleepMode::Manual} : NightSleepPlan{};
-}
-
-NightSleepPlan resumeNightSleep(time_t now, const NightSleepPlan& previous) {
-  return previous.mode == NightSleepMode::Scheduled && nightSleepSettings.enabled &&
-         now >= ClockValidSince && now < previous.wakeAt
-      ? previous : NightSleepPlan{};
+  return wake ? NightSleepPlan{wake, 0, NightSleepMode::Manual, wake < end} : NightSleepPlan{};
 }
 
 bool inAlarmWakeWindow(time_t now, const NightSleepPlan& previous) {
@@ -256,6 +294,7 @@ void TimerMgr::tick(unsigned long nowMs) {
 }
 
 void TimerMgr::cdStart(long seconds) {
+  cdPaused = false;
   cdTotalSec = seconds > 0 ? seconds : 0;
   cdLeftSec = cdTotalSec;
   cdRunning = cdLeftSec > 0;
@@ -264,6 +303,7 @@ void TimerMgr::cdStart(long seconds) {
 }
 
 void TimerMgr::cdStop() {
+  cdPaused = false;
   cdRunning = false;
   cdLeftSec = 0;
   cdDone = false;
@@ -311,7 +351,7 @@ int workTick1s(bool overlayBusy, PendingMedicine pendingDoses) {
   advanceSitting();
   const int medicationReminder = medicationTick(overlayBusy, pendingDoses);
   if (medicationReminder) return medicationReminder;
-  if (overlayBusy || !g_work.running || g_work.paused) return 0;
+  if (overlayBusy || !g_work.running || g_work.paused || breakRemainingMs) return 0;
 
   if (sittingReminderDue(g_work.sinceMove, WORK_MOVE_EVERY_SEC, g_work.snoozeMoveAt)) {
     g_work.sinceMove = 0;
@@ -326,6 +366,18 @@ int workTick1s(bool overlayBusy, PendingMedicine pendingDoses) {
     return 3;
   }
   return 0;
+}
+
+bool workBreakActive() { return breakRemainingMs != 0; }
+
+void workSetRemainingBreak(uint32_t ms) {
+  advanceSitting();
+  breakRemainingMs = ms;
+}
+
+void workBeginBreak(uint32_t seconds) {
+  advanceSitting();
+  breakRemainingMs = std::max(breakRemainingMs, static_cast<uint32_t>(seconds * 1000));
 }
 
 void workStart() {
@@ -348,6 +400,11 @@ void workPauseToggle() {
 }
 
 void workAddGlass() {
+  if (g_work.running) {
+    advanceSitting();
+    g_work.sinceWater = 0;
+    g_work.snoozeWaterAt = -1;
+  }
   struct tm calendar{};
   time_t now;
   const bool dayKnown = readClock(calendar, now);
@@ -369,8 +426,12 @@ bool workMedTaken(int slot, int day) {
   time_t now;
   auto* dose = activeDose(slot, day, now);
   if (!dose) return false;
-  dose->taken = true;
-  dose->snoozeUntil = 0;
+  auto old = dose->carriedOn(day);
+  if (old != dose->carried.end()) dose->carried.erase(old);
+  else {
+    dose->taken = true;
+    dose->snoozeUntil = 0;
+  }
   g_work.medEventSlot = -1;
   return true;
 }
@@ -379,8 +440,12 @@ bool workMedDismiss(int slot, int day) {
   time_t now;
   auto* dose = activeDose(slot, day, now);
   if (!dose) return false;
-  dose->dismissedDay = day;
-  dose->snoozeUntil = 0;
+  auto old = dose->carriedOn(day);
+  if (old != dose->carried.end()) dose->carried.erase(old);
+  else {
+    dose->dismissedDay = day;
+    dose->snoozeUntil = 0;
+  }
   g_work.medEventSlot = -1;
   return true;
 }
@@ -389,7 +454,9 @@ bool workMedSnooze(int slot, int day) {
   time_t now;
   auto* dose = activeDose(slot, day, now);
   if (!dose) return false;
-  dose->snoozeUntil = now + WORK_SNOOZE_SEC;
+  const auto old = dose->carriedOn(day);
+  if (old != dose->carried.end()) old->until = now + WORK_SNOOZE_SEC;
+  else dose->snoozeUntil = now + WORK_SNOOZE_SEC;
   g_work.medEventSlot = -1;
   return true;
 }
@@ -406,8 +473,10 @@ void workSetMedTime(int slot, int minuteOfDay) {
   }
   struct tm calendar{};
   time_t now;
-  const bool acknowledged = dose.taken || (dose.firedYday >= 0 && dose.dismissedDay == dose.firedYday);
-  if (acknowledged && (!readClock(calendar, now) || dose.firedYday >= dayKey(calendar))) {
+  const bool validClock = readClock(calendar, now);
+  if (validClock) carryPreviousDose(dose, dayKey(calendar));
+  const bool keepToday = dose.snoozeUntil || dose.taken || (dose.firedYday >= 0 && dose.dismissedDay == dose.firedYday);
+  if (keepToday && (!validClock || dose.firedYday >= dayKey(calendar))) {
     dose.nextMinute = minuteOfDay;
     return;
   }

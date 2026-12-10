@@ -16,9 +16,11 @@ namespace {
 constexpr gpio_num_t wakeButton = GPIO_NUM_0;
 RTC_DATA_ATTR NightSleepPlan savedSleep{};
 RTC_DATA_ATTR unsigned long savedStopwatchMs = 0;
+RTC_DATA_ATTR long savedCountdownLeft = 0, savedCountdownTotal = 0;
+RTC_DATA_ATTR bool savedCountdownPaused = false;
 NightSleepPlan previousSleep;
 
-void sleep(const NightSleepPlan& plan, bool stopWifi) {
+void sleep(const NightSleepPlan& plan) {
   const auto backlight = static_cast<gpio_num_t>(deviceConfig().backlightPin);
   const time_t now = time(nullptr);
   if (backlight == wakeButton) {
@@ -47,7 +49,7 @@ void sleep(const NightSleepPlan& plan, bool stopWifi) {
     else if (timerWake) Serial.printf("Deep sleep, wake epoch=%lld or BOOT\n", static_cast<long long>(plan.wakeAt));
     else Serial.println("Manual deep sleep, wake with BOOT");
     Serial.flush();
-    const bool wifiStopped = stopWifi && esp_wifi_stop() == ESP_OK;
+    const bool wifiStopped = esp_wifi_stop() == ESP_OK;
     result = esp_deep_sleep_try_to_start();
     if (wifiStopped) esp_wifi_start();
     savedSleep = {};
@@ -78,20 +80,30 @@ bool restoreNightSleep(bool& testWake) {
   previousSleep = savedSleep;
   savedSleep = {};
   testWake = previousSleep.mode == NightSleepMode::Test;
-  if (previousSleep.mode != NightSleepMode::None) g_timer.swAccumMs = savedStopwatchMs;
-  if (cause == ESP_SLEEP_WAKEUP_EXT0 && previousSleep.mode != NightSleepMode::Manual) {
-    const auto pressedAt = millis();
-    while (digitalRead(wakeButton) == LOW && millis() - pressedAt < 2000) delay(10);
-    const auto plan = resumeNightSleep(time(nullptr), previousSleep);
-    if (plan.wakeAt) sleep(plan, false);
+  if (previousSleep.mode != NightSleepMode::None) {
+    g_timer.swAccumMs = savedStopwatchMs;
+    g_timer.cdLeftSec = savedCountdownLeft;
+    g_timer.cdTotalSec = savedCountdownTotal;
+    g_timer.cdPaused = savedCountdownPaused;
   }
+  // Only a timer wake before an alarm may skip the normal inactivity period.
+  if (cause != ESP_SLEEP_WAKEUP_TIMER) previousSleep = {};
   return true;
 }
+
+bool wokeOnSchedule() {
+  return previousSleep.mode == NightSleepMode::Scheduled || previousSleep.mode == NightSleepMode::Manual;
+}
+
+bool wokeBeforeReminder() { return wokeOnSchedule() && previousSleep.beforeReminder; }
 
 bool resumingSleepAfterAlarm(time_t now) { return inAlarmWakeWindow(now, previousSleep); }
 
 void enterNightSleep(const NightSleepPlan& plan) {
   savedStopwatchMs = g_timer.swAccumMs;
-  sleep(plan, true);
+  savedCountdownLeft = g_timer.cdLeftSec;
+  savedCountdownTotal = g_timer.cdTotalSec;
+  savedCountdownPaused = g_timer.cdPaused;
+  sleep(plan);
 }
 #endif

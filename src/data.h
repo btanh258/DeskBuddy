@@ -2,6 +2,9 @@
 // Device configuration is kept in the private configuration header.
 #pragma once
 #include <atomic>
+#include <algorithm>
+#include <vector>
+#include "device_polling.h"
 #include <Arduino.h>
 #include <time.h>
 
@@ -33,10 +36,15 @@ struct WeatherData {
   char aqiText[24] = "--";
   // 7 days including today
   char dailyDay[7][4]{};
+  int utcOffsetSeconds = 0;
+  int dailyDate[7]{};  // Local calendar date, YYYYMMDD, zero for a missing day.
   float dailyMax[7]{}, dailyMin[7]{};
   int dailyCode[7] = {-1, -1, -1, -1, -1, -1, -1};
   uint32_t updatedMs = 0;
 };
+inline int forecastDate(const tm& local) {
+  return (local.tm_year + 1900) * 10000 + (local.tm_mon + 1) * 100 + local.tm_mday;
+}
 inline bool weatherFresh(const WeatherData& data, uint32_t now) {
   return data.ok && data.model == forecastModel.load() && now - data.updatedMs < WeatherFreshMs;
 }
@@ -50,6 +58,7 @@ bool fetchAirQuality(WeatherData &out);
 void setWeatherLocation(WeatherData& out);
 
 struct PurifierData {
+  uint32_t sampledMs = 0;
   bool configured = false, sampled = false, online = false;
   char name[32] = "Purifier 4";
   int on = -1, mode = -1, pm25 = -1, humidity = -1, filter = -1;
@@ -61,7 +70,7 @@ bool setPurifierPower(bool on);
 
 // ---------- Printer (Moonraker, LAN) ----------
 constexpr uint32_t PrinterFreshMs = 15000;
-enum class PrinterIssue : uint8_t { None, NotConfigured, Unauthorized };
+enum class PrinterIssue : uint8_t { None, NotConfigured, Unauthorized, PowerOff };
 struct PrinterData {
   uint32_t session = 0;  // local generation; zero means no identified active job
   bool cancelReady = false;
@@ -100,11 +109,15 @@ struct PrinterJobId {
   char id[32] = {};
   double start = 0;
 };
-bool fetchPrinter(PrinterData &out, PrinterFile& file);
+enum class PrinterRead { Regular, BeforeSleep, BeforePowerOff };
+bool fetchPrinter(PrinterData &out, PrinterFile& file, PrinterRead kind = PrinterRead::Regular);
 bool printerConfigured();
-bool fetchActiveJobId(const String& path, PrinterJobId& out);
+bool fetchHistoryJob(const String& path, PrinterJobId& out, bool cancelled);
+inline bool fetchActiveJobId(const String& path, PrinterJobId& out) {
+  return fetchHistoryJob(path, out, false);
+}
 enum class PrinterMetadataStep { Lookup, Tail };
-void fetchPrinterMetadata(const String& path, PrinterData& out, PrinterMetadataStep step);
+bool fetchPrinterMetadata(const String& path, PrinterData& out, PrinterMetadataStep step);
 int printerPost(const char* path);  // HTTP status, or zero if no request could be made
 
 // ---------- Tuya LAN v3.5 (LynkTuyaLocal) ----------
@@ -115,14 +128,15 @@ int printerPost(const char* path);  // HTTP status, or zero if no request could 
 struct BulbState {
   bool on = false;
   int bright = 0, temp = 0;
-  char mode[12] = "white";
+  char mode[12] = "", hsv[13] = "";
   bool ok = false;
   int countdownSeconds = -1;  // Negative when the bulb does not report a countdown.
   uint32_t sampledMs = 0;
 };
-struct SwitchState { bool on=false; bool ok=false; };
+struct SwitchState { bool on=false; bool ok=false; uint32_t sampledMs=0; };
 constexpr uint32_t PlugDisplayFreshMs = 20000;
-constexpr uint32_t PlugIdleFreshMs = 75000;
+// The idle reminder uses only relay state. Watt/amp displays still require a 20 s sample.
+constexpr uint32_t PlugIdleFreshMs = BackgroundPlugIntervalMs + 15000;
 struct PlugState {
   bool on = false, ok = false;
   float watts = -1, amps = -1;   // negative when the corresponding DPS is unavailable
@@ -132,6 +146,7 @@ inline bool plugSampleFresh(const PlugState& plug, uint32_t now, uint32_t maxAge
   return plug.ok && now - plug.sampledMs < maxAge;
 }
 void tuyaBegin();
+bool tuyaPlugConfigured();
 bool tuyaGetBulb(BulbState &s);
 bool tuyaSetBulb(bool on);
 bool tuyaSetBulbOffTimer(int seconds);  // 0 cancels the timer.
@@ -148,7 +163,7 @@ bool tuyaSetPlug(bool on);
 struct TimerMgr {
   // countdown
   long cdTotalSec = 0, cdLeftSec = 0;
-  bool cdRunning = false, cdDone = false;
+  bool cdRunning = false, cdDone = false, cdPaused = false;
   unsigned long cdLastTickMs = 0;
   // stopwatch
   bool swRunning = false;
@@ -156,6 +171,7 @@ struct TimerMgr {
   // alarms (2 slots, stored in NVS by main.cpp)
   struct Alarm { int hour=7, minute=0; bool enabled=false; char label[12]="Alarm"; int firedDay=-1; };
   Alarm alarms[2];
+  bool blocksDeepSleep() const { return cdRunning || cdDone || swRunning; }
   void tick(unsigned long nowMs);  // call every loop; sets cdDone on expiry
   void cdStart(long sec);
   void cdStop();
@@ -175,7 +191,21 @@ void alarmScheduleChanged(int slot, bool timeChanged = false);
 #define WORK_WATER_MAX 99
 #define WORK_SNOOZE_SEC 600        // snooze a reminder for 10 min
 #define WORK_MED_MAX 4             // up to 4 doses per day
+struct CarriedDose {
+  int64_t until = 0;
+  int32_t day = -1, minute = 0;
+  bool operator==(const CarriedDose& other) const {
+    return until == other.until && day == other.day && minute == other.minute;
+  }
+};
 struct MedDose {
+  std::vector<CarriedDose> carried;
+  auto carriedOn(int day) {
+    return std::find_if(carried.begin(), carried.end(), [day](const CarriedDose& d) { return d.day == day; });
+  }
+  auto carriedOn(int day) const {
+    return std::find_if(carried.begin(), carried.end(), [day](const CarriedDose& d) { return d.day == day; });
+  }
   int hour=8, minute=0;
   bool enabled=false;
   int firedYday=-1, dismissedDay=-1;
@@ -190,6 +220,7 @@ struct WorkMgr {
   long sinceWater=0, sinceMove=0, sinceEye=0;  // seconds since last fire
   long snoozeWaterAt=-1, snoozeMoveAt=-1, snoozeEyeAt=-1;  // sitSec values; -1 = none
   int medEventSlot=-1;           // slot of the med reminder being shown
+  int medEventDay=-1;
   bool medEventMissed=false;
   // water counter (per calendar day)
   int waterGlasses=0, waterYday=-1, pendingWaterGlasses=0;
@@ -201,12 +232,16 @@ extern WorkMgr g_work;
 struct PendingMedicine {
   int day = -1;
   uint8_t slots = 0;
+  bool (*carriedVisible)(int slot, int day) = nullptr;
 };
 int workLocalDay();
 // Called approximately once a second from the UI loop. Timers use elapsed
 // monotonic time and keep counting while a reminder overlay is visible.
 // Returns 0 none, 1 water, 2 move, 3 eye, 4 medication.
 int workTick1s(bool overlayBusy, PendingMedicine pendingDoses = {});
+bool workBreakActive();
+void workBeginBreak(uint32_t seconds);
+void workSetRemainingBreak(uint32_t ms);
 void workStart();                 // Start session (resets sit timers)
 void workStop();                  // End session (resets sit timers)
 void workPauseToggle();           // Pause / resume sitting timer

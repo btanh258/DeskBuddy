@@ -8,6 +8,7 @@
 
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
+#include <Preferences.h>
 #include <WiFiClient.h>
 #include <WiFiClientSecure.h>
 #include <esp_random.h>
@@ -21,13 +22,18 @@
 namespace {
 
 struct CrealityStatus {
+  bool valid = false, phaseKnown = false;
   const char* phase = nullptr;
   std::optional<uint32_t> errorCode;
 };
 
 CrealityStatus crealityStatus(JsonObjectConst snapshot) {
   CrealityStatus report;
-  report.phase = crealityPrintPhase(snapshot["state"] | -1, snapshot["selfTestStep"] | -1);
+  report.valid = snapshot["state"].is<int>();
+  const int state = snapshot["state"] | -1;
+  const int step = snapshot["selfTestStep"] | -1;
+  report.phase = crealityPrintPhase(state, step);
+  report.phaseKnown = (state != 1 && state != 9) || step == 0 || report.phase;
   const auto code = snapshot["err"]["errcode"];
   if (code.is<uint32_t>()) report.errorCode = code.as<uint32_t>();
   return report;
@@ -35,6 +41,23 @@ CrealityStatus crealityStatus(JsonObjectConst snapshot) {
 
 // Only a valid vendor snapshot can clear a previously reported fault.
 uint32_t crealityError = 0;
+
+// The configured host is fixed until reboot. Remember support through deep sleep and updates.
+bool knownCrealityHost(bool observed) {
+  static bool loaded = false, known = false;
+  if (!loaded || (observed && !known)) {
+    Preferences prefs;
+    if (prefs.begin("deskbuddy", false)) {
+      const char* host = deviceConfig().printerHost;
+      if (!loaded) known = prefs.getString("creality_host") == host;
+      if (observed && !known) prefs.putString("creality_host", host);
+      prefs.end();
+    }
+    loaded = true;
+    known |= observed;
+  }
+  return known;
+}
 
 void formatCrealityError(PrinterData& out) {
   snprintf(out.message, sizeof(out.message), "Creality %lu", static_cast<unsigned long>(crealityError));
@@ -150,28 +173,28 @@ struct PrinterConnection {
   std::optional<BoundedHttpClient<WiFiClientSecure>> secure;
   HTTPClient http;
 
-  bool open(const String& path) {
+  bool open(const String& path, bool finalRead = false) {
     if (!printerConfigured()) return false;
     const auto& config = deviceConfig();
     const auto& access = integrationConfig();
     http.useHTTP10(true);
-    http.setConnectTimeout(1800);
-    http.setTimeout(2500);
+    http.setConnectTimeout(finalRead ? 800 : 1800);
+    http.setTimeout(finalRead ? 800 : 2500);
     const String endpoint = String(config.printerHost) + ":" + String(config.printerPort) + path;
     if (access.printerTls) {
       if (!clockReady()) return false;
       if (!secure) {
         if (!tlsLock.try_lock()) return false;
         secure.emplace();
-        secure->setHandshakeTimeout(4);
+        secure->setHandshakeTimeout(finalRead ? 1 : 4);
         if (*access.printerCa) secure->setCACert(access.printerCa);
         else secure->useBuiltinCACertBundle();
       }
-      secure->startRequest(9000);
+      secure->startRequest(finalRead ? 2500 : 9000);
       if (!http.begin(*secure, "https://" + endpoint)) return false;
       if (*access.printerApiKey) http.addHeader("X-Api-Key", access.printerApiKey);
     } else {
-      plain.startRequest(6000);
+      plain.startRequest(finalRead ? 2500 : 6000);
       if (!http.begin(plain, "http://" + endpoint)) return false;
     }
     http.addHeader("Cache-Control", "no-cache, no-store");
@@ -230,6 +253,7 @@ bool readMetadata(const char* filename, Metadata& meta) {
   JsonDocument doc;
   if (deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter))) return false;
   const auto result = doc["result"];
+  if (!result.is<JsonObjectConst>()) return false;
   meta.grams = positive(result["filament_weight_total"]);
   meta.seconds = positive(result["estimated_time"]);
   meta.layers = result["layer_count"] | -1;
@@ -280,7 +304,9 @@ bool readGcodeTail(const char* filename, Metadata& meta) {
   const String path = String("/server/files/gcodes/") + encodePath(filename, true);
   if (!connection.open(path)) return false;
   http.addHeader("Range", "bytes=-65536");
-  if (http.GET() != 206) return false;
+  const int code = http.GET();
+  if (code == HTTP_CODE_OK || code == 416) return true;  // No usable range. Never download the whole file.
+  if (code != 206) return false;
   int remaining = http.getSize();
   if (remaining <= 0 || remaining > TailBytes) return false;
 
@@ -315,6 +341,10 @@ bool readGcodeTail(const char* filename, Metadata& meta) {
         else overflow = true;
       }
     }
+  }
+  if (remaining == 0 && length && !overflow) {
+    line[length] = '\0';
+    readTailLine(line, meta);
   }
   return remaining == 0;
 }
@@ -379,26 +409,30 @@ bool printerStatus(PrinterConnection& connection, PrinterData& out) {
 
 }  // namespace
 
-void fetchPrinterMetadata(const String& path, PrinterData& out, PrinterMetadataStep step) try {
+bool fetchPrinterMetadata(const String& path, PrinterData& out, PrinterMetadataStep step) try {
   Metadata meta{out.modelGrams, out.estTime, out.totalLayer};
+  bool completed;
   if (step == PrinterMetadataStep::Lookup) {
     Metadata info;
-    if (readMetadata(path.c_str(), info)) {
+    completed = readMetadata(path.c_str(), info);
+    if (completed) {
       if (info.grams >= 0) meta.grams = info.grams;
       if (info.seconds > 0) meta.seconds = info.seconds;
       if (info.layers > 0) meta.layers = info.layers;
     }
   } else {
-    readGcodeTail(path.c_str(), meta);
+    completed = readGcodeTail(path.c_str(), meta);
   }
   out.modelGrams = meta.grams;
   out.estTime = meta.seconds;
   out.totalLayer = meta.layers;
+  return completed;
 } catch (const std::bad_alloc&) {
   Serial.println("Printer metadata skipped: low memory");
+  return false;
 }
 
-bool fetchActiveJobId(const String& path, PrinterJobId& out) try {
+bool fetchHistoryJob(const String& path, PrinterJobId& out, bool cancelled) try {
   PrinterConnection connection;
   auto& http = connection.http;
   if (!connection.open("/server/history/list?limit=1&order=desc") ||
@@ -413,8 +447,11 @@ bool fetchActiveJobId(const String& path, PrinterJobId& out) try {
   const auto job = doc["result"]["jobs"][0];
   const char* id = job["job_id"] | "";
   const double start = job["start_time"] | 0.0;
+  const char* status = job["status"] | "";
+  const bool expected = cancelled ? (!strcmp(status, "cancelled") || !strcmp(status, "canceled")) :
+                                    !strcmp(status, "in_progress");
   if (!*id || strlen(id) >= sizeof(out.id) || !isfinite(start) || start <= 0 ||
-      path != (job["filename"] | "") || strcmp(job["status"] | "", "in_progress") != 0)
+      path != (job["filename"] | "") || !expected)
     return false;
   strlcpy(out.id, id, sizeof(out.id));
   out.start = start;
@@ -427,7 +464,8 @@ bool printerConfigured() {
   return integrationConfig().printerEnabled && *deviceConfig().printerHost;
 }
 
-bool fetchPrinter(PrinterData& out, PrinterFile& file) try {
+bool fetchPrinter(PrinterData& out, PrinterFile& file, PrinterRead kind) try {
+  const bool finalRead = kind == PrinterRead::BeforeSleep;
   file = {};
   static constexpr char path[] =
       "/printer/objects/query?print_stats&virtual_sdcard&display_status&webhooks"
@@ -438,7 +476,7 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) try {
   }
   PrinterConnection connection;
   auto& http = connection.http;
-  if (!connection.open(path)) return false;
+  if (!connection.open(path, finalRead)) return false;
 #ifdef DESKBUDDY_WOKWI
   const char* headers[] = {"Date"};
   http.collectHeaders(headers, 1);
@@ -446,7 +484,7 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) try {
   const int code = http.GET();
   if (code != HTTP_CODE_OK) {
     http.end();
-    return !authFailure(code, out) && code > 0 && printerStatus(connection, out);
+    return !authFailure(code, out) && !finalRead && code > 0 && printerStatus(connection, out);
   }
 #ifdef DESKBUDDY_WOKWI
   seedSimulatorClock(http.header("Date").c_str());
@@ -481,9 +519,10 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) try {
   const auto sd = status["virtual_sdcard"];
   const auto display = status["display_status"];
   const auto hooks = status["webhooks"];
-  const char* klippy = hooks["state"] | "unknown";
+  const char* klippy = hooks["state"] | "";
+  if (!*klippy) return !finalRead && printerStatus(connection, out);
   if (strcmp(klippy, "ready") == 0 && !print["state"].is<const char*>())
-    return printerStatus(connection, out);
+    return !finalRead && printerStatus(connection, out);
 
   PrinterData result;
   result.ok = true;
@@ -498,11 +537,27 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) try {
   const bool sdActive = sd["is_active"] | false;
   const char* vendorPhase = nullptr;
   const bool startingPrint = !strcmp(job, "printing") && (print["info"]["current_layer"] | (sd["layer"] | 0)) == 0;
-  if (result.klippyReady && prepare >= 0 && !integrationConfig().printerTls &&
-      (crealityError || prepare > 0 || !strcmp(job, "complete") || !strcmp(job, "standby") || startingPrint)) {
+  static uint32_t lastVendorAt = 0;
+  static bool idleChecked = false, vendorHasPhase = false;
+  static bool lastComplete = false;
+  bool vendorSeen = !integrationConfig().printerTls && knownCrealityHost(false);
+  bool vendorConfirmed = false;
+  const bool complete = !strcmp(job, "complete");
+  const bool stableIdle = result.klippyReady && (complete || !strcmp(job, "standby")) &&
+                          !busy && !sdActive && prepare == 0;
+  if (!stableIdle || complete != lastComplete) idleChecked = false;
+  lastComplete = complete;
+  const bool vendorDue = kind == PrinterRead::BeforePowerOff || !idleChecked || vendorHasPhase || crealityError || millis() - lastVendorAt >= 60000;
+  if (!finalRead && vendorDue && result.klippyReady && !integrationConfig().printerTls &&
+      ((kind == PrinterRead::BeforePowerOff && vendorSeen) || (prepare >= 0 && (crealityError || prepare > 0 || !strcmp(job, "complete") || !strcmp(job, "standby") || startingPrint)))) {
     const auto vendor = CrealitySnapshot().read(deviceConfig().printerHost);
+    vendorConfirmed = vendor.valid && vendor.phaseKnown;
+    if (vendor.valid) vendorSeen = knownCrealityHost(true);
     if (vendor.errorCode) crealityError = *vendor.errorCode;
     vendorPhase = vendor.phase;
+    vendorHasPhase = vendorPhase != nullptr;
+    idleChecked = stableIdle;
+    lastVendorAt = millis();
   }
   const char* operation = result.klippyReady && !crealityError
       ? printerOperation(job, prepare, vendorPhase, busy, sdActive) : nullptr;
@@ -511,7 +566,9 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) try {
     strlcpy(result.phase, operation, sizeof(result.phase));
     if (terminal || !strcmp(job, "standby")) strlcpy(result.state, operation, sizeof(result.state));
   }
-  result.powerOffSafe = !operation && printerConfirmedIdle(hooks["state"] | "", job, idle,
+  const bool vendorAllowsCut = kind != PrinterRead::BeforePowerOff || !vendorSeen ||
+                               integrationConfig().printerTls || vendorConfirmed;
+  result.powerOffSafe = vendorAllowsCut && !operation && printerConfirmedIdle(hooks["state"] | "", job, idle,
                                              sd["is_active"].is<bool>(), sd["is_active"] | false);
   result.jobActive = result.klippyReady &&
       !terminal && (strcmp(job, "printing") == 0 || strcmp(job, "paused") == 0 ||
@@ -573,7 +630,7 @@ bool fetchPrinter(PrinterData& out, PrinterFile& file) try {
   } else if (!result.error && !operation && strcmp(job, "standby") == 0 && busy) {
     strlcpy(result.phase, "Busy", sizeof(result.phase));
   }
-  if (*filename && (result.jobActive || !strcmp(job, "complete"))) {
+  if (*filename && (result.jobActive || terminal)) {
     file.path = filename;
     file.size = sd["file_size"] | 0U;
     file.eventTime = doc["result"]["eventtime"] | -1.0;

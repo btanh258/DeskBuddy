@@ -18,6 +18,7 @@ struct NightSleepPlan {
   time_t wakeAt = 0;
   time_t endAt = 0;
   NightSleepMode mode = NightSleepMode::None;
+  bool beforeReminder = false;
 };
 
 NightSleepPlan planNightSleep(time_t now);
@@ -26,17 +27,17 @@ NightSleepPlan planNightSleepNow(time_t now);
 inline NightSleepPlan planNightSleepTest(time_t now) {
   return {now + nightSleepTestSeconds, 0, NightSleepMode::Test};
 }
-NightSleepPlan resumeNightSleep(time_t now, const NightSleepPlan& previous);
 bool inAlarmWakeWindow(time_t now, const NightSleepPlan& previous);
 inline bool nightSleepCanPauseNetwork(NightSleepMode mode, bool firmwareBusy, bool portalActive, bool internetBusy) {
-  return mode != NightSleepMode::None && !firmwareBusy &&
-         (mode == NightSleepMode::Test || (!portalActive && !internetBusy));
+  return mode != NightSleepMode::None && !firmwareBusy && !portalActive && !internetBusy;
 }
 void requestNightSleepTest();
 void requestNightSleepNow();
 
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
 bool restoreNightSleep(bool& testWake);
+bool wokeOnSchedule();
+bool wokeBeforeReminder();
 bool resumingSleepAfterAlarm(time_t now);
 void enterNightSleep(const NightSleepPlan& plan);
 #endif

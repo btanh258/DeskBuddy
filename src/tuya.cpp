@@ -60,6 +60,8 @@ void tuyaBegin() {
   }
 }
 
+bool tuyaPlugConfigured() { return devices[PowerPlug] != nullptr; }
+
 bool tuyaGetBulb(BulbState& out) {
   JsonDocument doc;
   if (!readStatus(Bulb, "20", doc)) return false;
@@ -67,12 +69,14 @@ bool tuyaGetBulb(BulbState& out) {
   const auto dps = doc["dps"].as<JsonObjectConst>();
   BulbState result;
   result.on = dps["20"].as<bool>();
-  result.bright = dps["22"] | 0;
-  result.temp = dps["23"] | 0;
+  result.bright = dps["22"] | -1;
+  result.temp = dps["23"] | -1;
   const int countdown = dps["26"].is<int>() ? dps["26"].as<int>() : -1;
   if (countdown >= 0 && countdown <= 86400) result.countdownSeconds = countdown;
   result.sampledMs = millis();
-  strlcpy(result.mode, dps["21"] | "white", sizeof(result.mode));
+  strlcpy(result.mode, dps["21"] | "", sizeof(result.mode));
+  const char* hsv = dps["24"] | "";
+  if (strlen(hsv) == 12) strlcpy(result.hsv, hsv, sizeof(result.hsv));
   result.ok = true;
   out = result;
   return true;
@@ -92,8 +96,7 @@ bool tuyaSetBulbBright(int percent) {
 }
 
 bool tuyaSetBulbTemp(int percent) {
-  auto& device = devices[Bulb];
-  return device && device->setDps("23", temperatureValue(percent));
+  return tuyaSetBulbWhite(percent);
 }
 
 bool tuyaSetBulbWhite(int percent) {
@@ -123,7 +126,7 @@ bool tuyaGetSwitch(int index, SwitchState& out) {
   JsonDocument doc;
   if (device == DeviceCount || !readStatus(device, "1", doc)) return false;
 
-  out = {doc["dps"]["1"].as<bool>(), true};
+  out = {doc["dps"]["1"].as<bool>(), true, millis()};
   return true;
 }
 

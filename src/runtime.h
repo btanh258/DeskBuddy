@@ -12,6 +12,7 @@ enum class NetworkAction {
   SwitchPower,
   PlugPower,  // a = requested power state
   PrinterIdlePowerReply,
+  PrinterPowerOn,
   PurifierPower,
   PrinterPause,
   PrinterResume,
@@ -19,6 +20,7 @@ enum class NetworkAction {
   GithubCheckUpdate,
   GithubInstallUpdate,
   EnableWebUpdate,
+  CloseWebUpdate,
   WifiSetup,
   WifiCancelSetup,
   NestMusic
@@ -58,4 +60,5 @@ inline int tuyaCommandDevice(NetworkAction action, int index) {
 bool networkRequest(NetworkAction action, int a = 0, int b = 0, int c = 0);
 
 bool networkRequestForPrint(NetworkAction action, uint32_t session);
+bool networkPowerOnPrinter(uint32_t visit);
 bool networkReplyToIdlePower(bool turnOff, uint32_t prompt);

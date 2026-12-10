@@ -20,6 +20,13 @@ struct DoseCheckpoint {
   int32_t hour, minute, enabled, fired, dismissed, taken, nextMinute, reserved;
 };
 
+struct DoseCheckpointV2 {
+  DoseCheckpoint daily;
+  CarriedDose first;
+};
+
+static_assert(sizeof(CarriedDose) == 16 && sizeof(DoseCheckpointV2) == 56);
+
 struct WaterCheckpoint {
   int32_t day, glasses, pending;
 };
@@ -110,9 +117,29 @@ class LocalPreferences {
       dose.taken = state.getBool(key("md", i, "t"), false);
       dose.snoozeUntil = state.getLong64(key("md", i, "s"), 0);
       DoseCheckpoint stored;
-      const char* name = key("dose", i, "v1");
-      if (state.getBytesLength(name) == sizeof(stored) &&
-          state.getBytes(name, &stored, sizeof(stored)) == sizeof(stored)) {
+      DoseCheckpointV2 full{};
+      const char* name = key("dose", i, "v2");
+      const auto length = state.getBytesLength(name);
+      bool hasV2 = false;
+      dose.carried.clear();
+      if (length == sizeof(full)) {
+        hasV2 = state.getBytes(name, &full, sizeof(full)) == sizeof(full);
+      } else if (length > sizeof(full) && (length - sizeof(full)) % sizeof(CarriedDose) == 0) {
+        std::vector<uint8_t> bytes(length);
+        if (state.getBytes(name, bytes.data(), length) == length) {
+          memcpy(&full, bytes.data(), sizeof(full));
+          dose.carried.resize((length - sizeof(DoseCheckpoint)) / sizeof(CarriedDose));
+          memcpy(dose.carried.data(), bytes.data() + sizeof(DoseCheckpoint), length - sizeof(DoseCheckpoint));
+          hasV2 = true;
+        }
+      }
+      if (hasV2) {
+        stored = full.daily;
+        if (full.first.until && dose.carried.empty()) dose.carried.push_back(full.first);
+      }
+      name = key("dose", i, "v1");
+      if (hasV2 || (state.getBytesLength(name) == sizeof(stored) &&
+                    state.getBytes(name, &stored, sizeof(stored)) == sizeof(stored))) {
         dose.hour = stored.hour;
         dose.minute = stored.minute;
         dose.enabled = stored.enabled;
@@ -161,9 +188,18 @@ class LocalPreferences {
       auto& saved = work.meds[i];
       const auto currentDose = doseRecord(dose);
       const auto previousDose = doseRecord(saved);
-      if (memcmp(&currentDose, &previousDose, sizeof(currentDose)) != 0 &&
-          state.putBytes(key("dose", i, "v1"), &currentDose, sizeof(currentDose)) == sizeof(currentDose))
-        saved = dose;
+      if (memcmp(&currentDose, &previousDose, sizeof(currentDose)) == 0 && dose.carried == saved.carried) continue;
+      const auto name = key("dose", i, "v2");
+      if (dose.carried.size() <= 1) {
+        if (state.putBytes(name, &currentDose, sizeof(currentDose)) == sizeof(currentDose)) saved = dose;
+      } else {
+        // Commit today's state and all earlier snoozes in one NVS write.
+        const auto extra = (dose.carried.size() - 1) * sizeof(CarriedDose);
+        std::vector<uint8_t> bytes(sizeof(currentDose) + extra);
+        memcpy(bytes.data(), &currentDose, sizeof(currentDose));
+        memcpy(bytes.data() + sizeof(currentDose), dose.carried.data() + 1, extra);
+        if (state.putBytes(name, bytes.data(), bytes.size()) == bytes.size()) saved = dose;
+      }
     }
   }
 
@@ -188,8 +224,9 @@ class LocalPreferences {
             static_cast<int32_t>(g_work.snoozeMoveAt), static_cast<int32_t>(g_work.snoozeEyeAt)};
   }
 
-  static DoseCheckpoint doseRecord(const MedDose& dose) {
-    return {dose.snoozeUntil, dose.hour, dose.minute, dose.enabled, dose.firedYday, dose.dismissedDay, dose.taken, dose.nextMinute, 0};
+  static DoseCheckpointV2 doseRecord(const MedDose& dose) {
+    return {{dose.snoozeUntil, dose.hour, dose.minute, dose.enabled, dose.firedYday, dose.dismissedDay, dose.taken, dose.nextMinute, 0},
+            dose.carried.empty() ? CarriedDose{} : dose.carried.front()};
   }
 
   const char* key(const char* prefix, int slot, const char* field) {

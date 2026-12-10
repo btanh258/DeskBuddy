@@ -109,7 +109,7 @@ struct Fields {
   lv_obj_t *printerState, *file, *printProgress, *progressBar, *layer, *head, *bed;
   lv_obj_t *fan, *z, *printTime, *printLeft, *printPower, *printFinish, *printLeftIcon, *printFilament, *printMessage;
   lv_obj_t *pauseButton, *resumeButton, *cancelButton, *printMetrics, *printUnavailable;
-  lv_obj_t *wifi, *ip, *wifiDetail, *wifiSetupButton, *status, *brightnessValue, *soundLevel, *otaUrl, *githubUpdateButton;
+  lv_obj_t *wifi, *ip, *wifiDetail, *wifiSetupButton, *status, *brightnessValue, *soundLevel, *otaUrl, *githubUpdateButton, *webUpdateButton;
   lv_obj_t *workTime, *workState, *workButton, *workPause;
   lv_obj_t *water, *move, *waterReminder, *medCount, *medRow[WORK_MED_MAX];
   lv_obj_t *medTime[WORK_MED_MAX], *medToggle[WORK_MED_MAX], *medTaken[WORK_MED_MAX];
@@ -122,6 +122,8 @@ View bulbTimerReturn = View::Bulb;
 int pendingPage = -1;
 bool rain = false, rebuild = false;
 bool githubUpdateAvailable = false;
+WebOtaState webOtaState = WebOtaState::Closed;
+bool wifiViewDirty = true, wifiClockReady = false;
 int reminderKind = 0, reminderSlot = -1;
 int awakeMode = 3;  // 30 seconds before preferences load.
 bool backlightSleeping = false, touchDown = false, wakingTouch = false;
@@ -129,17 +131,38 @@ bool deviceTouchMoved = false;
 lv_obj_t* deviceTouchOrigin = nullptr;
 uint32_t lastTouchAt = 0, backlightOffAt = 0;
 uint32_t lastNightActivityAt = 0;
+bool interactedOutsideAlarm = false;
 PlugOffState plugConfirmation = PlugOffState::Blocked;
-bool printerOfflineNotified = false;
+bool printerLossStarted = false, printerLossConfirmed = false;
+uint32_t printerLossAt = 0;
 PrintConfirm printConfirm = PrintConfirm::None;
 uint32_t printConfirmAt = 0, printConfirmSession = 0;
 uint32_t plugArmedAt = 0, tickAt = 0;
 uint32_t toastAt = 0;
+#if defined(ARDUINO_ARCH_ESP32) && !defined(DESKBUDDY_WOKWI)
+RTC_DATA_ATTR
+#endif
+char deferredToast[80]{};
 bool printerRenderedFresh = false, weatherRenderedFresh = false, aqiRenderedFresh = false;
 bool plugPowerRenderedFresh = false;
 long stopwatchRenderedHundredths = -1;
 uint32_t stopwatchPaintAt = 0;
 WeatherData weatherData;
+time_t renderedHomeMinute = -1;
+int renderedHomeDate = -1;
+int renderedForecastDate = 0;
+int todayAtForecastLocation(const WeatherData& current, time_t now) {
+  if (now < ClockValidSince) return 0;
+  const time_t shifted = now + current.utcOffsetSeconds;
+  tm calendar{};
+#ifdef _WIN32
+  if (gmtime_s(&calendar, &shifted)) return 0;
+#else
+  if (!gmtime_r(&shifted, &calendar)) return 0;
+#endif
+  return forecastDate(calendar);
+}
+void updateDailyForecast(const WeatherData& current, int today);
 PurifierData purifierData;
 PrinterData printerData;
 BulbState bulbData;
@@ -161,13 +184,15 @@ uint8_t tuyaPending = 0;
 // Break countdown inside the reminder dialog (eye 20 s, move 5 min).
 lv_obj_t* reminderAction = nullptr;  // the dialog's primary button
 lv_obj_t* idlePowerMessage = nullptr;
-uint32_t idlePowerPromptShown = 0;
+uint32_t idlePowerPromptShown = 0, lastIdleCycleShown = 0;
+uint32_t powerOnVisit = 0, declinedPowerVisit = 0;
+bool powerOnPending = false, checkingPrinterPlug = false;
 struct Notice {
   int kind, slot, day;
   std::string title, message;
   bool audible;
   uint32_t ringStartedAt = 0;
-  bool counting = false, finished = false;
+  bool counting = false, finished = false, announceOnReveal = false;
   uint32_t started = 0, duration = 0;
 };
 // Keep only the front notice rendered. Older ones use no LVGL objects.
@@ -182,6 +207,7 @@ bool alarmKind(int kind) { return kind == 5 || kind == 6; }
 bool repeatingKind(int kind) {
   return (kind >= 1 && kind <= 4) || alarmKind(kind) || kind == PrinterErrorReminder;
 }
+bool routineKind(int kind) { return kind >= 1 && kind <= 3; }
 bool medicineKind(int kind) { return kind == 4 || kind == MissedMedicineReminder; }
 
 void wakeForNotice(uint32_t holdMs, uint32_t now = millis()) {
@@ -196,6 +222,7 @@ void syncNoticeSound(bool arriving);
 void renderNotice(bool arriving);
 void clearToast();
 bool breakCounting = false;          // a break countdown is running
+bool workViewDirty = true;
 bool breakFinished = false;          // countdown reached 0; button shows "Done"
 uint32_t breakStartedAt = 0, breakDurationMs = 0;
 uint32_t breakLastShown = 0;         // last whole second shown on the button
@@ -215,7 +242,7 @@ SoundSample highlightedSample = SoundSample::Count;
 TimeEdit editKind = TimeEdit::Alarm;
 int editSlot = -1;
 int draftMinute = 0;
-bool countdownPaused = false, undoRunning = false, undoPaused = false;
+bool undoRunning = false, undoPaused = false;
 long undoSeconds = 0;
 uint32_t undoAt = 0;
 constexpr uint32_t UndoWindowMs = 5000;
@@ -1517,11 +1544,17 @@ void showBrightness(lv_obj_t* field) {
 }
 
 void updateSettingsWifi() {
+  if (backlightSleeping || active != Settings || view != View::Wifi) return;
+  const bool validTime = clockReady();
+  if (!wifiViewDirty && wifiClockReady == validTime) return;
+  wifiViewDirty = false;
+  wifiClockReady = validTime;
+  putParagraph(fields.status, wifiStatus);
   putParagraph(fields.wifi, ssid, strcmp(ssid, "Offline") == 0 && strcmp(ip, "--") == 0);
   format(fields.ip, "IP: %s", ip);
   const bool setupActive = *setupPassword;
   if (setupActive) format(fields.wifiDetail, "Setup key: %s", setupPassword);
-  else put(fields.wifiDetail, clockReady() ? "Time ready" : WaitingForTime);
+  else put(fields.wifiDetail, validTime ? "Time ready" : WaitingForTime);
   if (fields.wifiSetupButton) {
     caption(fields.wifiSetupButton, setupActive ? "Cancel setup" : "Wi-Fi setup");
     buttonColors(fields.wifiSetupButton, setupActive ? danger : green);
@@ -1535,6 +1568,10 @@ void updateSettingsOtaUrl() {
 }
 
 void updateSettingsUpdateStatus() {
+  if (fields.webUpdateButton) {
+    caption(fields.webUpdateButton, webOtaState == WebOtaState::Closed ? "Open web OTA" : "Close web OTA");
+    enabled(fields.webUpdateButton, webOtaState != WebOtaState::Receiving);
+  }
   {
     char username[16], password[11], version[24];
     char text[112];
@@ -1655,7 +1692,7 @@ void buildSettings() {
     fields.ip = label(body, "", 12, 90, 296, &lv_font_montserrat_14);
     fields.wifiDetail = label(body, "", 12, 107, 296, &lv_font_montserrat_14);
     fields.status = paragraph(body, 12, 124, 296, 60, muted);
-    putParagraph(fields.status, wifiStatus);
+    wifiViewDirty = true;
 #ifdef DESKBUDDY_WOKWI
     button(body, "Connect Wi-Fi", margin, footerY, contentWidth, actionHeight, NetAction, 10, green);
 #else
@@ -1675,7 +1712,7 @@ void buildSettings() {
     fields.status = paragraph(body, 12, 122, 296, 60);
     fields.githubUpdateButton = button(body, githubUpdateAvailable ? "Install update" : "Check update",
                                        margin, footerY, 148, actionHeight, NetAction, 12, green);
-    button(body, "Open web OTA", 164, footerY, 148, actionHeight, NetAction, 11);
+    fields.webUpdateButton = button(body, "Open web OTA", 164, footerY, 148, actionHeight, NetAction, 11);
     updateSettingsOtaUrl();
 #endif
     updateSettingsUpdateStatus();
@@ -1753,6 +1790,7 @@ void rebuildPage() {
   lv_obj_set_height(body, height - top);
   switch (active) {
     case Home:
+      renderedHomeMinute = renderedHomeDate = -1;
       buildHome();
       uiUpdateWeather(weatherData);
       break;
@@ -1773,6 +1811,7 @@ void rebuildPage() {
       buildSettings();
       break;
     case Work:
+      workViewDirty = true;
       buildWork();
       uiUpdateWork();
       break;
@@ -1899,6 +1938,7 @@ void withdrawNotices(int kind, bool automatic) {
 // break runs (it starts again when the countdown reaches 0).
 void startBreakCountdown(int kind) {
   const uint32_t seconds = kind == 3 ? 20 : 300;  // eye 20 s, move 5 min
+  workBeginBreak(seconds);
   breakStartedAt = millis();
   breakDurationMs = seconds * 1000UL;
 #ifdef DESKBUDDY_WOKWI
@@ -1924,12 +1964,27 @@ void replyToIdlePowerPrompt(bool turnOff) {
 
 void reminderSnoozeTap() {
   if (!reminder) return;
+  if (reminderKind == PrinterPowerOnReminder) {
+    declinedPowerVisit = powerOnVisit;
+    hideReminder();
+    return;
+  }
   if (reminderKind == IdlePowerReminder) {
     replyToIdlePowerPrompt(false);
     return;
   }
   if (reminderKind < 1 || reminderKind > 4) return;
   if (reminderKind == 1) workSnoozeWater();
+  if (breakCounting && (reminderKind == 2 || reminderKind == 3)) {
+    uint32_t otherBreak = 0;
+    const uint32_t now = millis();
+    for (const auto& notice : notices) {
+      if (&notice == &notices.front() || !notice.counting) continue;
+      const uint32_t elapsed = now - notice.started;
+      if (elapsed < notice.duration) otherBreak = std::max(otherBreak, notice.duration - elapsed);
+    }
+    workSetRemainingBreak(otherBreak);
+  }
   if (reminderKind == 2) workSnoozeMove();
   if (reminderKind == 3) workSnoozeEye();
   if (reminderKind == 4 && workMedSnooze(reminderSlot, notices.front().day)) persistUserState();
@@ -1938,6 +1993,13 @@ void reminderSnoozeTap() {
 
 void reminderActionTap() {
   if (!reminder) return;
+  if (reminderKind == PrinterPowerOnReminder) {
+    if (networkPowerOnPrinter(powerOnVisit)) {
+      powerOnPending = true;
+      hideReminder();
+    } else uiShowToast("Network busy. Try again.", ToastSound::Silent);
+    return;
+  }
   if (reminderKind == IdlePowerReminder) {
     replyToIdlePowerPrompt(true);
     return;
@@ -1947,7 +2009,7 @@ void reminderActionTap() {
     startBreakCountdown(reminderKind);
     return;
   }
-  if (reminderKind == 1) { workAddGlass(); persistUserState(); }
+  if (reminderKind == 1) { workAddGlass(); persistUserState(true); }
   if ((reminderKind == 4 && workMedTaken(reminderSlot, notices.front().day)) ||
       (reminderKind == MissedMedicineReminder && workMedDismiss(reminderSlot, notices.front().day)))
     persistUserState();
@@ -2141,7 +2203,7 @@ void interact(lv_event_t* event) {
       break;
     case CountdownToggle:
       undoSeconds = 0;
-      countdownPaused = g_timer.cdRunning;
+      g_timer.cdPaused = g_timer.cdRunning;
       if (g_timer.cdRunning) g_timer.cdRunning = false;
       else if (g_timer.cdLeftSec > 0) {
         g_timer.cdRunning = true;
@@ -2152,15 +2214,15 @@ void interact(lv_event_t* event) {
       if (undoSeconds && millis() - undoAt < UndoWindowMs) {
         g_timer.cdStart(undoSeconds);
         g_timer.cdRunning = undoRunning;
-        countdownPaused = undoPaused;
+        g_timer.cdPaused = undoPaused;
         undoSeconds = 0;
       } else if (g_timer.cdLeftSec) {
         undoSeconds = g_timer.cdLeftSec;
         undoRunning = g_timer.cdRunning;
-        undoPaused = countdownPaused;
+        undoPaused = g_timer.cdPaused;
         undoAt = millis();
         g_timer.cdStop();
-        countdownPaused = false;
+        g_timer.cdPaused = false;
       }
       break;
     case StopwatchToggle:
@@ -2193,7 +2255,10 @@ void interact(lv_event_t* event) {
           } else uiShowToast("Network busy. Try again.", ToastSound::Silent);
           break;
         case 10: request(*setupPassword ? NetworkAction::WifiCancelSetup : NetworkAction::WifiSetup); break;
-        case 11: request(NetworkAction::EnableWebUpdate); break;
+        case 11:
+          if (webOtaState != WebOtaState::Receiving)
+            request(webOtaState == WebOtaState::Open ? NetworkAction::CloseWebUpdate : NetworkAction::EnableWebUpdate);
+          break;
         case 12:
           request(githubUpdateAvailable ? NetworkAction::GithubInstallUpdate : NetworkAction::GithubCheckUpdate);
           break;
@@ -2305,7 +2370,7 @@ void interact(lv_event_t* event) {
       persistUserState();
       break;
     case WorkPause: workPauseToggle(); persistUserState(); break;
-    case WaterPlus: workAddGlass(); persistUserState(); break;
+    case WaterPlus: workAddGlass(); withdrawNotices(1, false); persistUserState(true); break;
     case MedCount:
       workSetMedCount(g_work.medCount % WORK_MED_MAX + 1);
       persistUserState();
@@ -2377,10 +2442,12 @@ void uiSimReminderSnooze() {
 }
 #endif
 
-void uiBegin() {
+void uiBegin(bool startDark) {
   night = useNightTheme(time(nullptr));
   panelBegin();
-  panelBacklight(displayBrightness);
+  backlightSleeping = startDark;
+  backlightOffAt = millis();
+  panelBacklight(startDark ? 0 : displayBrightness);
 
   auto* screen = lv_scr_act();
   lv_obj_remove_style_all(screen);
@@ -2397,6 +2464,12 @@ namespace {
 bool swipeHeld = false;
 }
 
+void uiWakeForUser() {
+  interactedOutsideAlarm = true;
+  lastNightActivityAt = millis();
+  wakeForNotice(0, lastNightActivityAt);
+}
+
 void uiCancelSwipe() { swipeHeld = false; }
 
 bool uiTrackSwipe(lv_indev_t* input, lv_indev_data_t& sample) {
@@ -2407,6 +2480,8 @@ bool uiTrackSwipe(lv_indev_t* input, lv_indev_data_t& sample) {
   static unsigned samples = 0;
 #endif
   const bool pressed = sample.state == LV_INDEV_STATE_PRESSED;
+  if (pressed && !touchDown && !alarmKind(reminderKind) && !medicineKind(reminderKind))
+    interactedOutsideAlarm = true;
   if (pressed || touchDown) lastNightActivityAt = lastTouchAt = millis();
   touchDown = pressed;
   if (backlightSleeping && pressed) {
@@ -2471,10 +2546,12 @@ bool uiTrackSwipe(lv_indev_t* input, lv_indev_data_t& sample) {
   return true;
 }
 
-void uiTick() {
+uint32_t uiTick() {
   const uint32_t now = millis();
   lv_tick_inc(now - tickAt);
   tickAt = now;
+  if (active == Printer && printerLossStarted && !printerLossConfirmed && now - printerLossAt >= PrinterFreshMs)
+    uiUpdatePrinter(printerData, plugData);
   if ((active == Printer || fields.power) &&
       (printerRenderedFresh != printerSampleFresh(printerData, now) ||
        ((fields.printPower || fields.power) &&
@@ -2482,7 +2559,7 @@ void uiTick() {
     uiUpdatePrinter(printerData, plugData);
   if (!backlightSleeping && fields.stopwatch && g_timer.swRunning && now - stopwatchPaintAt >= LV_DISP_DEF_REFR_PERIOD)
     updateStopwatch(now);
-  lv_timer_handler();
+  const uint32_t nextLvgl = lv_timer_handler();
   refreshPreviewHighlight();
   if (pendingPage >= 0) {
     const auto page = static_cast<Page>(pendingPage);
@@ -2519,6 +2596,7 @@ void uiTick() {
     entry->finished = true;
     entry->audible = true;
     entry->ringStartedAt = millis();
+    if (medicineKind(reminderKind) || alarmKind(reminderKind)) continue;
     notices.splice(notices.begin(), notices, entry);
     clearNoticeView();
     wakeForNotice(soundEnabled() ? 0 : ReminderWakeMs);
@@ -2543,7 +2621,7 @@ void uiTick() {
       syncNoticeSound(false);
     } else {
       const uint32_t leftSec = (breakDurationMs - elapsed + 999) / 1000;
-      if (leftSec != breakLastShown) {
+      if (!backlightSleeping && leftSec != breakLastShown) {
 #ifdef DESKBUDDY_WOKWI
         if (breakLastShown == breakDurationMs / 1000)
           Serial.printf("Break ticking %d\n", reminderKind);
@@ -2558,7 +2636,7 @@ void uiTick() {
   const uint32_t audioNow = millis();
   bool refreshSound = false;
   for (auto& n : notices) {
-    if (n.audible && repeatingKind(n.kind) && audioNow - n.ringStartedAt >= MaxRingMs) {
+    if (n.audible && !n.announceOnReveal && repeatingKind(n.kind) && audioNow - n.ringStartedAt >= MaxRingMs) {
       n.audible = false;
       if (alarmKind(n.kind) || &n == &notices.front()) refreshSound = true;
     }
@@ -2578,16 +2656,29 @@ void uiTick() {
     plugConfirmation = PlugOffState::Blocked;
     panelBacklight(0);
   }
+  if (*deferredToast && !backlightSleeping && !touchDown && !uiModalBusy() && !toast) {
+    uiShowToast(deferredToast, ToastSound::Silent);
+    deferredToast[0] = 0;
+  }
+  const uint32_t spent = millis() - now;
+  return nextLvgl > spent ? nextLvgl - spent : 0;
 }
 
+bool uiViewingDevices() { return active == Lights; }
+bool uiViewingPrinterDetails() { return active == Printer && view != View::Main; }
 bool uiViewingPrinter() { return active == Printer; }
-bool uiViewingMusic() { return active == Home && view == View::Music; }
+HomeView uiHomeView() {
+  if (active != Home) return HomeView::Hidden;
+  return view == View::Music ? HomeView::Music : HomeView::Forecast;
+}
 
 DisplayActivity uiDisplayActivity(uint32_t now) {
   if (!backlightSleeping) return DisplayActivity::Visible;
   constexpr uint32_t pauseAfter = 30 * 60 * 1000;
   return now - backlightOffAt >= pauseAfter ? DisplayActivity::ExtendedDark : DisplayActivity::Dark;
 }
+
+bool uiCanResumeAfterAlarm() { return !interactedOutsideAlarm; }
 
 bool uiInactiveForNightSleep(uint32_t now) {
   constexpr uint32_t inactivityMs = 30 * 60 * 1000;
@@ -2597,12 +2688,14 @@ bool uiInactiveForNightSleep(uint32_t now) {
   return !touchDown && displayReady && now - lastNightActivityAt >= inactivityMs;
 }
 
-bool uiBlocksScheduledSleep() {
-  if (timeEditor || sleepActions || soundMenu) return true;
+bool uiBlocksScheduledSleep(bool settingsIdle) {
+  // The UI and any unsaved draft disappear only on successful deep sleep.
+  if ((!settingsIdle && (timeEditor || sleepActions || soundMenu)) || workBreakActive()) return true;
   // A printer notice may be on top of a reminder that must keep the device awake.
   return std::any_of(notices.begin(), notices.end(), [](const Notice& notice) {
+    if (routineKind(notice.kind)) return notice.counting;
     return notice.kind != PrinterErrorReminder && notice.kind != PrintCompleteReminder &&
-           notice.kind != IdlePowerReminder;
+           notice.kind != IdlePowerReminder && notice.kind != PrinterPowerOnReminder;
   });
 }
 
@@ -2630,7 +2723,12 @@ void uiLoadAwakeSeconds(int seconds) {
 }
 
 void uiShowToast(const char* msg, ToastSound sound) {
-  if (!body) return;
+  if (!body || (sound == ToastSound::Connection && backlightSleeping) ||
+      (sound == ToastSound::PrinterPopup && (backlightSleeping || uiModalBusy()))) return;
+  if (backlightSleeping && sound == ToastSound::Silent) {
+    strlcpy(deferredToast, msg, sizeof(deferredToast));
+    return;
+  }
   clearToast();
   const auto* font = &desk_font_vi_16;
   lv_point_t size;
@@ -2653,7 +2751,14 @@ PendingMedicine uiPendingMedicine() {
   PendingMedicine pending{workLocalDay()};
   if (pending.day < 0) return pending;
   const auto expired = [&pending](const Notice& notice) {
-    return medicineKind(notice.kind) && notice.day != pending.day;
+    if (!medicineKind(notice.kind) || notice.day == pending.day) return false;
+    const auto& dose = g_work.meds[notice.slot];
+    const auto old = dose.carriedOn(notice.day);
+    if (old != dose.carried.end())
+      return notice.kind == 4 && time(nullptr) - old->until >= 30 * 60;
+    // The scheduler moves the prior day into carried in this same tick
+    // and recreates the notice with the original date in its caption.
+    return true;
   };
   const bool replaceFront = !notices.empty() && expired(notices.front());
   notices.remove_if(expired);
@@ -2662,23 +2767,102 @@ PendingMedicine uiPendingMedicine() {
     renderNotice(true);
   }
   for (const auto& n : notices) {
-    if (medicineKind(n.kind) && n.slot >= 0 && n.slot < WORK_MED_MAX) pending.slots |= 1U << n.slot;
+    if (!medicineKind(n.kind) || n.slot < 0 || n.slot >= WORK_MED_MAX) continue;
+    if (n.day == pending.day) pending.slots |= 1U << n.slot;
   }
+  pending.carriedVisible = [](int slot, int day) {
+    return std::any_of(notices.begin(), notices.end(), [=](const Notice& n) {
+      return medicineKind(n.kind) && n.slot == slot && n.day == day;
+    });
+  };
   return pending;
 }
 
-void uiSyncIdlePowerPrompt(uint32_t prompt) {
+void uiSyncPrinterPowerOn(uint32_t visit, bool requestDone, bool checkingPlug) {
+  if (checkingPrinterPlug != checkingPlug) {
+    checkingPrinterPlug = checkingPlug;
+    if (active == Printer) uiUpdatePrinter(printerData, plugData);
+  }
+  if (requestDone) powerOnPending = false;
+  const auto previous = powerOnVisit;
+  powerOnVisit = visit;
+  if (!visit || active != Printer || backlightSleeping) {
+    if (previous) withdrawNotices(PrinterPowerOnReminder, false);
+    return;
+  }
+  if (visit != declinedPowerVisit && !powerOnPending && !uiModalBusy())
+    uiShowReminder(PrinterPowerOnReminder, -1, "Printer power off", "Turn on the printer with plug i7?", false);
+}
+
+void uiSyncIdlePowerPrompt(uint32_t prompt, uint32_t cycle) {
   if (prompt == idlePowerPromptShown) return;
+  const bool restored = prompt && lastIdleCycleShown == cycle;
+  if (restored && backlightSleeping) return;
   idlePowerPromptShown = prompt;
-  if (prompt)
+  if (prompt) {
+    lastIdleCycleShown = cycle;
     uiShowReminder(IdlePowerReminder, -1, "Printer idle",
-                   "Idle for 30 min. Turn off printer power?", !printerQuietHours(time(nullptr)));
-  else withdrawNotices(IdlePowerReminder, true);
+                   "Idle for 30 min. Turn off printer power?", !restored && !printerQuietHours(time(nullptr)));
+  } else withdrawNotices(IdlePowerReminder, false);
 }
 
 void uiMutePrinterReminder() {
   for (auto& n : notices)
     if (n.kind == PrinterErrorReminder || n.kind == PrintCompleteReminder) n.audible = false;
+}
+
+namespace {
+const char* const routineTitles[] = {"Drink water", "Move break", "Rest eyes"};
+const char* const routineMessages[] = {
+    "1 glass - 250 ml", "Walk 5 min - stand up, stretch", "Look far away for 20 seconds"};
+}
+
+void uiShowWorkNotice(int kind) {
+  if (routineKind(kind)) uiShowReminder(kind, -1, routineTitles[kind - 1], routineMessages[kind - 1]);
+}
+
+WorkNotices uiWorkNotices() {
+  WorkNotices saved;
+  unsigned i = 0;
+  for (const auto& n : notices) {
+    if (!routineKind(n.kind) || i == 3) continue;
+    saved.kinds[i++] = n.kind;
+    if (n.finished) saved.finishedMask |= 1U << n.kind;
+  }
+  return saved;
+}
+
+void uiRestoreWorkNotices(const WorkNotices& saved) {
+  const bool empty = notices.empty();
+  for (const auto kind : saved.kinds) {
+    if (!routineKind(kind)) continue;
+    notices.push_back({kind, -1, -1, routineTitles[kind - 1], routineMessages[kind - 1], false});
+    notices.back().finished = (saved.finishedMask & (1U << kind)) != 0;
+  }
+  if (empty && !notices.empty()) renderNotice(false);
+}
+
+void uiShowMedicineNotice(int slot) {
+  const auto& dose = g_work.meds[slot];
+  int minute = dose.hour * 60 + dose.minute;
+  const int day = g_work.medEventDay;
+  const auto old = dose.carriedOn(day);
+  if (old != dose.carried.end()) minute = old->minute;
+  char label[64];
+  snprintf(label, sizeof(label), tr("Dose %d - %02d:%02d"), slot + 1, minute / 60, minute % 60);
+  if (day != workLocalDay()) {
+    tm date{};
+    date.tm_year = day / 1000;
+    date.tm_mday = day % 1000 + 1;
+    date.tm_hour = 12;
+    date.tm_isdst = -1;
+    if (mktime(&date) != time_t(-1)) {
+      const auto length = strlen(label);
+      snprintf(label + length, sizeof(label) - length, " (%02d/%02d)", date.tm_mday, date.tm_mon + 1);
+    }
+  }
+  uiShowReminder(g_work.medEventMissed ? MissedMedicineReminder : 4, slot,
+                 g_work.medEventMissed ? "Missed reminder" : "Medicine", label, true, day);
 }
 
 bool uiShowReminder(int kind, int slot, const char* title, const char* message, bool audible, int day) {
@@ -2690,6 +2874,22 @@ bool uiShowReminder(int kind, int slot, const char* title, const char* message, 
   auto same = std::find_if(notices.begin(), notices.end(), [&](const Notice& n) {
     return n.kind == kind && n.slot == slot && n.day == day;
   });
+  const bool printerEvent = kind == PrintCompleteReminder || kind == IdlePowerReminder || kind == PrinterErrorReminder;
+  if (routineKind(kind) || printerEvent) {
+    if (same != notices.end() && same->counting) return true;
+    const auto priority = std::find_if(notices.rbegin(), notices.rend(), [](const Notice& n) {
+      return alarmKind(n.kind) || medicineKind(n.kind);
+    });
+    if (priority != notices.rend()) {
+      if (same == notices.end()) same = notices.insert(priority.base(), {kind, slot, day, title, message, audible});
+      same->title = title;
+      same->message = message;
+      same->audible = audible;
+      same->announceOnReveal = printerEvent;
+      same->ringStartedAt = millis();
+      return true;
+    }
+  }
   if (same != notices.end()) {
     same->title = title;
     same->message = message;
@@ -2737,6 +2937,14 @@ void syncNoticeSound(bool arriving) {
 }
 
 void renderNotice(bool arriving) {
+  if (!notices.empty() && notices.front().announceOnReveal) {
+    notices.front().announceOnReveal = false;
+    notices.front().ringStartedAt = millis();
+    if (notices.front().kind == PrinterErrorReminder && (printerQuietHours(time(nullptr)) ||
+        !printerSampleFresh(printerData, millis()) || !printerData.error))
+      notices.front().audible = false;
+    arriving = true;
+  }
   syncNoticeSound(arriving);
   if (notices.empty()) return;
   const auto& n = notices.front();
@@ -2762,7 +2970,7 @@ void renderNotice(bool arriving) {
     icon = {LV_SYMBOL_WARNING, danger};
   } else if (kind == PrintCompleteReminder) {
     icon = {LV_SYMBOL_OK, green};
-  } else if (kind == IdlePowerReminder) {
+  } else if (kind == IdlePowerReminder || kind == PrinterPowerOnReminder) {
     icon = {LV_SYMBOL_POWER, amber};
   }
   auto* dialog = dialogFrame(reminder, margin, 22, contentWidth, 196, icon.rgb);
@@ -2772,7 +2980,10 @@ void renderNotice(bool arriving) {
   label(dialog, title, 44, 12, 248, &lv_font_montserrat_20);
   auto* messageLabel = paragraph(dialog, 12, 49, 280, 77);
   putParagraph(messageLabel, message);
-  if (kind == IdlePowerReminder) {
+  if (kind == PrinterPowerOnReminder) {
+    button(dialog, "Keep off", 12, 132, 136, rowHeight, ReminderSnooze, 0, surface);
+    reminderAction = button(dialog, "Turn on printer", 156, 132, 136, rowHeight, ReminderDone, 0, green);
+  } else if (kind == IdlePowerReminder) {
     idlePowerMessage = messageLabel;
     button(dialog, "Keep on", 12, 132, 136, rowHeight, ReminderSnooze, 0, green);
     reminderAction = button(dialog, "Turn off", 156, 132, 136, rowHeight, ReminderDone, 0, danger);
@@ -2819,7 +3030,10 @@ void uiUpdateClock() {
   }
   if (active == Lights) updateBulbTimer();
   if (active == Settings && view == View::Wifi) updateSettingsWifi();
-  if (active != Home) return;
+  if (active != Home || backlightSleeping) return;
+  const auto minute = now / 60;
+  if (renderedHomeMinute == minute) return;
+  renderedHomeMinute = minute;
   struct tm local{};
   const bool valid = now >= ClockValidSince && localtime_r(&now, &local);
   const bool moon = !valid || nightWeatherAt(local.tm_hour);
@@ -2828,15 +3042,23 @@ void uiUpdateClock() {
     if (fields.weatherArt) lv_obj_invalidate(fields.weatherArt);
     for (auto* glyph : fields.dayGlyph) if (glyph) lv_obj_invalidate(glyph);
   }
+  const int dateKey = valid ? forecastDate(local) : 0;
+  const bool dateChanged = dateKey != renderedHomeDate;
+  renderedHomeDate = dateKey;
+  if (fields.day[0]) {
+    const int today = todayAtForecastLocation(weatherData, now);
+    if (today != renderedForecastDate) updateDailyForecast(weatherData, today);
+  }
   if (!fields.clock) return;
-  char date[32];
-  strlcpy(date, tr(WaitingForTime), sizeof(date));
   if (valid) {
     char clock[8];
     strftime(clock, sizeof(clock), "%H:%M", &local);
     put(fields.clock, clock);
-    snprintf(date, sizeof(date), "%s %02d/%02d", tr(weekdays[local.tm_wday]), local.tm_mday, local.tm_mon + 1);
   } else put(fields.clock, "--:--");
+  if (!dateChanged) return;
+  char date[32];
+  if (valid) snprintf(date, sizeof(date), "%s %02d/%02d", tr(weekdays[local.tm_wday]), local.tm_mday, local.tm_mon + 1);
+  else strlcpy(date, tr(WaitingForTime), sizeof(date));
   if (*setupPassword) snprintf(date, sizeof(date), tr("AP: %s"), setupPassword);
   const auto* font = uiFont(valid && !*setupPassword ? &lv_font_montserrat_20 : &lv_font_montserrat_14);
   if (lv_obj_get_style_text_font(fields.date, 0) != font) {
@@ -2942,23 +3164,27 @@ void updateHourlyForecast(const WeatherData& current) {
   }
 }
 
-void updateDailyForecast(const WeatherData& current) {
+void updateDailyForecast(const WeatherData& current, int today) {
+  renderedForecastDate = today;
   const bool detailed = view == View::Daily;
   const int days = detailed ? 7 : overviewColumns;
+  int first = 0;
+  while (first < 7 && current.dailyDate[first] < today) ++first;
   for (int i = 0; i < days; ++i) {
-    const bool available = weatherRenderedFresh && current.dailyDay[i][0];
-    const auto glyph = available && current.dailyCode[i] >= 0 ? glyphForCode(current.dailyCode[i]) : WeatherGlyph::None;
+    const int day = first + i;
+    const bool available = weatherRenderedFresh && day < 7 && current.dailyDate[day] && current.dailyDay[day][0];
+    const auto glyph = available && current.dailyCode[day] >= 0 ? glyphForCode(current.dailyCode[day]) : WeatherGlyph::None;
     if (dayGlyphs[i] != glyph) {
       dayGlyphs[i] = glyph;
       lv_obj_invalidate(fields.dayGlyph[i]);
     }
-    put(fields.day[i], available ? (i == 0 ? "Today" : current.dailyDay[i]) : "--");
+    put(fields.day[i], available ? (current.dailyDate[day] == today ? "Today" : current.dailyDay[day]) : "--");
     if (!detailed) continue;
-    if (available && isfinite(current.dailyMax[i]))
-      format(fields.dayHigh[i], "%.0f\xC2\xB0", current.dailyMax[i]);
+    if (available && isfinite(current.dailyMax[day]))
+      format(fields.dayHigh[i], "%.0f\xC2\xB0", current.dailyMax[day]);
     else put(fields.dayHigh[i], "--");
-    if (available && isfinite(current.dailyMin[i]))
-      format(fields.dayLow[i], "%.0f\xC2\xB0", current.dailyMin[i]);
+    if (available && isfinite(current.dailyMin[day]))
+      format(fields.dayLow[i], "%.0f\xC2\xB0", current.dailyMin[day]);
     else put(fields.dayLow[i], "--");
   }
 }
@@ -3030,7 +3256,7 @@ void uiUpdateWeather(const WeatherData& current) {
   if (fields.air) updateAirQuality(current.aqi, current.aqiText);
   if (view == View::Weather) updateWeatherOverview(current);
   if (fields.forecastTitle) updateHourlyForecast(current);
-  if (fields.day[0]) updateDailyForecast(current);
+  if (fields.day[0]) updateDailyForecast(current, todayAtForecastLocation(current, time(nullptr)));
 }
 
 namespace {
@@ -3095,7 +3321,7 @@ void uiUpdateTimer() {
   if (active != Timer) return;
   duration(fields.countdown, g_timer.cdLeftSec);
   updateStopwatch(millis());
-  const bool paused = countdownPaused && g_timer.cdLeftSec > 0;
+  const bool paused = g_timer.cdPaused && g_timer.cdLeftSec > 0;
   const char* action = g_timer.cdRunning ? "Pause" : paused ? "Resume" : "Start";
   caption(fields.cdButton, action);
   put(fields.cdState, g_timer.cdRunning ? "Counting down" : paused ? "Paused" :
@@ -3154,13 +3380,13 @@ void uiUpdateLights(const BulbState& bulb, const SwitchState switches[2], const 
   if (fields.bright) {
     const int brightnessPct = (constrain(bulb.bright, 10, 1000) - 10) * 100 / 990;
     const int temperaturePct = constrain(bulb.temp, 0, 1000) / 10;
-    if (bulb.ok) {
+    if (bulb.ok && bulb.bright >= 0) {
       format(fields.brightnessValue, "Brightness %d%%", brightnessPct);
       if (!lv_obj_has_state(fields.bright, LV_STATE_PRESSED))
         lv_slider_set_value(fields.bright, brightnessPct, LV_ANIM_OFF);
-      if (!lv_obj_has_state(fields.tempSlider, LV_STATE_PRESSED))
-        lv_slider_set_value(fields.tempSlider, temperaturePct, LV_ANIM_OFF);
     } else put(fields.brightnessValue, "Brightness --");
+    if (bulb.ok && bulb.temp >= 0 && !lv_obj_has_state(fields.tempSlider, LV_STATE_PRESSED))
+      lv_slider_set_value(fields.tempSlider, temperaturePct, LV_ANIM_OFF);
     enabled(fields.bright, bulb.ok && !(tuyaPending & 1));
     enabled(fields.tempSlider, bulb.ok && !(tuyaPending & 1));
   }
@@ -3201,6 +3427,15 @@ void uiUpdateLights(const BulbState& bulb, const SwitchState switches[2], const 
 }
 
 void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug, bool automatic) {
+  if ((printerSampleFresh(printer, millis()) && printer.klippyReady && !printer.error) ||
+      printer.issue == PrinterIssue::PowerOff) {
+    notices.remove_if([](const Notice& n) { return n.kind == PrinterErrorReminder && n.announceOnReveal; });
+  }
+  static char latestStatus[sizeof(printer.message)]{};
+  if (printer.issue == PrinterIssue::PowerOff || (printer.session && printer.session != printerData.session))
+    latestStatus[0] = 0;
+  if (printer.ok && !printer.error && *printer.message)
+    strlcpy(latestStatus, printer.message, sizeof(latestStatus));
   printerData = printer;
   plugData = plug;
   if (printerSampleFresh(printer, millis()) && (printer.jobActive || *printer.phase)) {
@@ -3215,12 +3450,16 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug, bool aut
   plugPowerRenderedFresh = plugFresh;
   const char* unavailable = printer.issue == PrinterIssue::Unauthorized ? "Moonraker auth failed" :
                             printer.issue == PrinterIssue::NotConfigured ? "Printer not configured" : "Printer offline";
-  if (!fresh && !printerOfflineNotified && printer.issue != PrinterIssue::NotConfigured) {
-    printerOfflineNotified = true;
-    uiShowToast(unavailable, automatic ? ToastSound::PrinterPopup : ToastSound::Silent);
-  } else if (fresh) {
-    printerOfflineNotified = false;
+  if (!fresh && printer.issue == PrinterIssue::None) {
+    if (!printerLossStarted) printerLossAt = sampleCheckedAt;
+    printerLossStarted = true;
+    printerLossConfirmed = sampleCheckedAt - printerLossAt >= PrinterFreshMs;
+    if (!printerLossConfirmed) unavailable = "Reconnecting...";
+  } else {
+    printerLossStarted = printerLossConfirmed = false;
+    if (printer.issue == PrinterIssue::PowerOff) unavailable = plug.ok ? "Printer power off" : "Plug offline";
   }
+  if (!fresh && checkingPrinterPlug) unavailable = "Checking plug i7...";
   const bool available = fresh && printer.klippyReady;
   const bool paused = available && strcmp(printer.state, "paused") == 0;
   const bool printing = available && !paused && printer.jobActive;
@@ -3252,8 +3491,9 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug, bool aut
   putParagraph(fields.file, hasJob ? printer.filename :
                available ? "No active print job" : unavailableMetrics, !hasJob);
   if (view == View::PrintStatus) {
-    const bool hasMessage = fresh && *printer.message;
-    putParagraph(fields.printMessage, hasMessage ? printer.message :
+    const char* message = *printer.message || printer.error ? printer.message : latestStatus;
+    const bool hasMessage = fresh && *message;
+    putParagraph(fields.printMessage, hasMessage ? message :
                  fresh ? "No printer message" : "", !hasMessage);
   } else {
     putRaw(fields.printMessage, fresh ? printer.message : "");
@@ -3360,21 +3600,40 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug, bool aut
   }
 }
 void uiUpdateWork() {
-  if (active != Work) return;
+  if (active != Work || backlightSleeping) return;
+  const bool force = workViewDirty;
+  workViewDirty = false;
   if (fields.medCount) {
-    format(lv_obj_get_child(fields.medCount, 0), "%d/day", g_work.medCount);
+    static int shownCount = -1;
+    static int shownDoses[WORK_MED_MAX]{};
+    if (force || shownCount != g_work.medCount) {
+      format(lv_obj_get_child(fields.medCount, 0), "%d/day", g_work.medCount);
+      shownCount = g_work.medCount;
+    }
     for (int i = 0; i < WORK_MED_MAX; ++i) {
-      hidden(fields.medRow[i], i >= g_work.medCount);
       const auto& med = g_work.meds[i];
+      const int state = (med.hour * 60 + med.minute) * 8 + med.enabled * 4 + med.taken * 2 + (i < shownCount);
+      if (!force && shownDoses[i] == state) continue;
+      shownDoses[i] = state;
+      hidden(fields.medRow[i], i >= shownCount);
       format(fields.medTime[i], "%02d:%02d", med.hour, med.minute);
       hidden(fields.medTaken[i], !med.taken);
       toggleState(fields.medToggle[i], med.enabled);
     }
+    return;
   }
-  format(fields.workTime, "%02ld:%02ld", g_work.sitSec / 3600, g_work.sitSec / 60 % 60);
-  fitLargeNumber(fields.workTime);
-  put(fields.workState, g_work.paused ? "Session paused" : "Work session");
-  if (fields.workButton) {
+  static long shownMinute = -1, shownMove = -1, shownWaterDue = -1;
+  static int shownSession = -1, shownWater = -1;
+  const long minute = g_work.sitSec / 60;
+  if (fields.workTime && (force || shownMinute != minute)) {
+    shownMinute = minute;
+    format(fields.workTime, "%02ld:%02ld", minute / 60, minute % 60);
+    fitLargeNumber(fields.workTime);
+  }
+  const int session = g_work.running ? (g_work.paused ? 2 : 1) : 0;
+  if (fields.workButton && (force || shownSession != session)) {
+    shownSession = session;
+    put(fields.workState, g_work.paused ? "Session paused" : "Work session");
     const int workButtonWidth = g_work.running ? 96 : 200;
     if (lv_obj_get_style_width(fields.workButton, LV_PART_MAIN) != workButtonWidth)
       lv_obj_set_width(fields.workButton, workButtonWidth);
@@ -3386,24 +3645,39 @@ void uiUpdateWork() {
     hidden(fields.workPause, !g_work.running);
   }
   const int water = min(WORK_WATER_MAX, g_work.waterGlasses + g_work.pendingWaterGlasses);
-  format(fields.water, "Water %d/%d", water, WORK_WATER_GOAL);
+  if (fields.water && (force || shownWater != water)) {
+    shownWater = water;
+    format(fields.water, "Water %d/%d", water, WORK_WATER_GOAL);
+  }
   if (!fields.move) return;
   if (g_work.running) {
     const long moveLeft = g_work.snoozeMoveAt >= 0 ? g_work.snoozeMoveAt - g_work.sitSec : WORK_MOVE_EVERY_SEC - g_work.sinceMove;
     const long waterLeft = g_work.snoozeWaterAt >= 0 ? g_work.snoozeWaterAt - g_work.sitSec : WORK_WATER_EVERY_SEC - g_work.sinceWater;
     const long moveMinutes = (max(0L, moveLeft) + 59) / 60;
-    format(fields.move, "Move in %ld %s", moveMinutes, tr(moveMinutes == 1 ? "minute" : "minutes"));
-    format(fields.waterReminder, "Water in %ld min", (max(0L, waterLeft) + 59) / 60);
-  } else {
+    const long waterMinutes = (max(0L, waterLeft) + 59) / 60;
+    if (force || shownMove != moveMinutes)
+      format(fields.move, "Move in %ld %s", moveMinutes, tr(moveMinutes == 1 ? "minute" : "minutes"));
+    if (force || shownWaterDue != waterMinutes)
+      format(fields.waterReminder, "Water in %ld min", waterMinutes);
+    shownMove = moveMinutes;
+    shownWaterDue = waterMinutes;
+  } else if (force || shownMove != -1) {
+    shownMove = shownWaterDue = -1;
     put(fields.move, "Move every 30 minutes");
     put(fields.waterReminder, "Water every hour");
   }
 }
 
 void uiSetWifi(const char* wifiName, const char* address, const char* password) {
-  snprintf(ssid, sizeof(ssid), "%s", wifiName && *wifiName ? wifiName : "Offline");
-  snprintf(ip, sizeof(ip), "%s", address && *address ? address : "--");
-  strlcpy(setupPassword, password, sizeof(setupPassword));
+  const char* name = wifiName && *wifiName ? wifiName : "Offline";
+  const char* newIp = address && *address ? address : "--";
+  wifiViewDirty |= strcmp(ssid, name) || strcmp(ip, newIp) || strcmp(setupPassword, password);
+  strlcpy(ssid, name, sizeof(ssid));
+  strlcpy(ip, newIp, sizeof(ip));
+  if (strcmp(setupPassword, password) != 0) {
+    strlcpy(setupPassword, password, sizeof(setupPassword));
+    renderedHomeMinute = renderedHomeDate = -1;
+  }
   if (active == Settings && view == View::Wifi) updateSettingsWifi();
   if (active == Settings && view == View::Update) updateSettingsOtaUrl();
   if (active == Home) uiUpdateClock();
@@ -3415,11 +3689,14 @@ void uiSetUpdateAvailable(bool available) {
 }
 
 void uiSetWifiStatus(const char* message) {
+  if (strcmp(wifiStatus, message) == 0) return;
   strlcpy(wifiStatus, message, sizeof(wifiStatus));
-  if (active == Settings && view == View::Wifi) putParagraph(fields.status, wifiStatus);
+  wifiViewDirty = true;
+  updateSettingsWifi();
 }
 
-void uiSetUpdateStatus(const char* message) {
+void uiSetUpdateStatus(const char* message, WebOtaState state) {
+  webOtaState = state;
   strlcpy(updateStatus, message, sizeof(updateStatus));
   if (active == Settings && view == View::Update) updateSettingsUpdateStatus();
 }

@@ -1,5 +1,7 @@
 # Giao diện 320 × 240
 
+Khi màn sáng ở Trang chủ hoặc trang dự báo, thời tiết cập nhật mỗi 15 phút và AQI ngoài trời mỗi 30 phút. Khi trở lại trang, dữ liệu còn hạn hiện ngay và từng mục đến hạn sẽ được tải lại. Trong màn điều khiển Nest Mini, hai lượt tải này chờ đến khi thoát màn điều khiển. Khi mở Hẹn giờ, chuyển sang tab khác hoặc tắt màn, DeskBuddy dừng lên lịch tải thời tiết, AQI và ngắt kết nối điều khiển loa. Loa tiếp tục phát nhạc độc lập. Khi dùng máy in qua HTTPS, DeskBuddy giữ kết nối Nest nếu bộ nhớ còn đủ cho hai kết nối. Khi bộ nhớ thấp, thiết bị nhường bộ nhớ cho máy in và đọc lại trạng thái nhạc.
+
 [Trang chủ với thanh điều hướng ở chế độ sáng và tối](navigation-day-night.png) · [Bản mô phỏng tương tác của giao diện cũ](dark-theme/index.html)
 
 Trong **Settings → Display & sound**, bấm nút chế độ để chuyển lần lượt **Theme Auto → Day Mode → Night Mode → Theme Auto**. Chọn **Day Mode** để dùng nền kem, chữ nâu và điểm nhấn xanh lá, hoặc **Night Mode** để dùng nền tím than với điểm nhấn hổ phách. DeskBuddy lưu lựa chọn trên thiết bị. **Theme Auto** theo giờ địa phương, chuyển sang ngày lúc 05:00 và sang đêm lúc 18:00, cùng mốc với icon thời tiết. Auto dùng giao diện đêm khi đang chờ đồng bộ giờ. Cả hai chế độ dùng độ sáng đã chọn trong **Display & sound** (10–100%). Tiếng chạm ở cả hai giao diện theo nút Sound On/Mute. Báo thức và lời nhắc theo cài đặt âm thanh của chúng.

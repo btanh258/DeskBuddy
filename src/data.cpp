@@ -106,6 +106,7 @@ bool readForecast(JsonDocument& doc, ForecastModel model) {
   filter["hourly"]["temperature_2m"] = true;
   filter["hourly"]["precipitation"] = true;
   filter["daily"] = true;
+  filter["utc_offset_seconds"] = true;
   const char* modelId = model == ForecastModel::Auto ? "best_match" :
                         model == ForecastModel::GfsGlobal ? "gfs_global" : "icon_global";
   return getWeatherJson(
@@ -183,6 +184,7 @@ void fillDaily(JsonObjectConst daily, WeatherData& result) {
     calendar.tm_isdst = -1;
     if (mktime(&calendar) == (time_t)-1) continue;
 
+    result.dailyDate[i] = forecastDate(calendar);
     strlcpy(result.dailyDay[i], days[calendar.tm_wday], sizeof(result.dailyDay[i]));
     if (code.is<int>()) result.dailyCode[i] = code.as<int>();
     result.dailyMax[i] = isNumber(high) ? high.as<float>() : NAN;
@@ -223,6 +225,7 @@ bool fetchWeather(WeatherData& out) {
 
   WeatherData result;
   result.model = out.model;
+  result.utcOffsetSeconds = doc["utc_offset_seconds"] | 0;
   fillHourly(doc["hourly"].as<JsonObjectConst>(), current["time"] | "", result);
   fillDaily(doc["daily"].as<JsonObjectConst>(), result);
   result.temp = current["temperature_2m"].as<float>();

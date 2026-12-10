@@ -1,6 +1,7 @@
 #include "notification_wake.h"
 #include "bounded_http_client.h"
 #include "poll_backoff.h"
+#include "home_polling.h"
 #include "data.h"
 #include "device_config.h"
 #include "firmware_format.h"
@@ -75,6 +76,33 @@ int main() {
   retries.reset();
   assert(retries.next(8000) == 8000);
 
+  HomeReadSchedule forecastSchedule, airSchedule;
+  const uint32_t start = UINT32_MAX - 4000;
+  assert(forecastSchedule.due(start) && airSchedule.due(start));
+  forecastSchedule.complete(start, true, 900000);
+  airSchedule.complete(start, true, 1800000);
+  assert(forecastSchedule.due(start + 1200000) && !airSchedule.due(start + 1200000));
+  for (const uint32_t delayMs : {30000, 60000, 120000, 300000, 300000}) {
+    forecastSchedule.complete(start, false, 900000);
+    assert(!forecastSchedule.due(start + delayMs - 1) && forecastSchedule.due(start + delayMs));
+  }
+  forecastSchedule.complete(start, true, 900000);
+  assert(!forecastSchedule.due(start + 899999));
+  forecastSchedule.complete(start, false, 900000);
+  assert(forecastSchedule.due(start + 30000));
+  TimerMgr timer;
+  timer.cdLeftSec = 60;
+  assert(!timer.blocksDeepSleep());
+  timer.cdPaused = true;
+  assert(!timer.blocksDeepSleep());
+  timer.cdStart(60);
+  assert(timer.blocksDeepSleep() && !timer.cdPaused);
+  timer.tick(millis() + 60000);
+  assert(timer.cdDone && timer.blocksDeepSleep());
+  timer.cdStop();
+  timer.swRunning = true;
+  assert(timer.blocksDeepSleep());
+
   char song[64];
   music_text::copy(song, "ĐIÊ\u0323P KHÚC – Mu\u031b\u0301t #1");
   assert(!strcmp(song, "ĐIỆP KHÚC – Mứt #1"));
@@ -122,12 +150,9 @@ int main() {
   const auto morningWake = planNightSleep(evening);
   const auto testWake = planNightSleepTest(evening);
   assert(testWake.mode == NightSleepMode::Test && testWake.wakeAt == evening + nightSleepTestSeconds && !testWake.endAt);
-  assert(!resumeNightSleep(evening + 5, testWake).wakeAt);
   assert(!inAlarmWakeWindow(testWake.wakeAt, testWake));
   assert(planNightSleepTest(0).wakeAt == nightSleepTestSeconds);
   assert(morningWake.mode == NightSleepMode::Scheduled && morningWake.wakeAt == morning && morningWake.endAt == morning);
-  assert(resumeNightSleep(evening + 600, morningWake).wakeAt == morning);
-  assert(!resumeNightSleep(morning, morningWake).wakeAt);
   assert(!inAlarmWakeWindow(morning - 120, morningWake));
   assert(planNightSleep(evening + 86400).wakeAt == morning + 86400);
 
@@ -153,8 +178,6 @@ int main() {
   g_timer.alarms[1] = {5, 0, true, "Alarm 2", 126090};
   const auto alarmWake = planNightSleep(evening);
   assert(alarmWake.wakeAt == alarm - 60 && alarmWake.endAt == morning);
-  assert(resumeNightSleep(evening + 600, alarmWake).wakeAt == alarmWake.wakeAt);
-  assert(!resumeNightSleep(alarmWake.wakeAt, alarmWake).wakeAt);
   assert(inAlarmWakeWindow(alarm, alarmWake));
   assert(!inAlarmWakeWindow(morning, alarmWake));
   assert(!planNightSleep(alarmWake.wakeAt).wakeAt);
@@ -181,17 +204,15 @@ int main() {
   nightSleepSettings.endMinute = nightSleepSettings.startMinute;
   assert(!planNightSleep(Day + 13 * 3600).wakeAt);
   nightSleepSettings = {false, 22 * 60, 7 * 60};
-  assert(!planNightSleep(evening).wakeAt && !resumeNightSleep(evening + 600, morningWake).wakeAt);
+  assert(!planNightSleep(evening).wakeAt);
 
   const auto bootOnly = planNightSleepNow(0);
   assert(bootOnly.mode == NightSleepMode::Manual && !bootOnly.wakeAt && !bootOnly.endAt);
-  assert(resumeNightSleep(0, bootOnly).mode == NightSleepMode::None);
   assert(planNightSleepNow(morning - 1).wakeAt == morning);
   assert(planNightSleepNow(morning).wakeAt == morning + 86400);
   const auto daytimeWake = planNightSleepNow(evening - 2 * 3600);
   assert(daytimeWake.mode == NightSleepMode::Manual && daytimeWake.wakeAt == morning && !daytimeWake.endAt);
   nightSleepSettings.enabled = true;
-  assert(resumeNightSleep(evening + 600, daytimeWake).mode == NightSleepMode::None);
   assert(!inAlarmWakeWindow(morning, daytimeWake));
 
   g_timer.alarms[0] = {5, 0, true, "Alarm 1", 126090};
@@ -210,7 +231,9 @@ int main() {
   assert(!nightSleepCanPauseNetwork(NightSleepMode::Manual, false, true, false));
   assert(!nightSleepCanPauseNetwork(NightSleepMode::Manual, false, false, true));
   assert(!nightSleepCanPauseNetwork(NightSleepMode::None, false, false, false));
-  assert(nightSleepCanPauseNetwork(NightSleepMode::Test, false, true, true));
+  assert(!nightSleepCanPauseNetwork(NightSleepMode::Test, false, true, false));
+  assert(!nightSleepCanPauseNetwork(NightSleepMode::Test, false, false, true));
+  assert(nightSleepCanPauseNetwork(NightSleepMode::Test, false, false, false));
   assert(!nightSleepCanPauseNetwork(NightSleepMode::Test, true, false, false));
 
 #ifdef _WIN32
@@ -319,6 +342,50 @@ int main() {
   assert(printerSampleFresh(printer, sampledAt + PrinterFreshMs - 1));
   assert(!printerSampleFresh(printer, sampledAt + PrinterFreshMs));
   assert(printer.totalDuration < 0 && printer.printDuration < 0);
+  DevicePolling baseline;
+  for (const uint32_t expected : {10000U, 30000U, 120000U, BackgroundPlugIntervalMs}) {
+    baseline.observedPlug(0, false, false);
+    assert(baseline.needsPlugBaseline() && baseline.baselineDelay() == expected);
+  }
+  assert(printMeterInterval(119999) == PrintPowerIntervalMs);
+  assert(printMeterInterval(120000) == 60000 && printMeterInterval(600000) == 300000);
+  assert(printMeterInterval(BackgroundPlugIntervalMs) == BackgroundPlugIntervalMs);
+
+  DevicePolling devicePolls;
+  assert(devicePolls.needsPlugBaseline() && !devicePolls.mayPollPrinter(true));
+  assert(devicePolls.mayPollPrinter(false));  // Installations without a paired i7.
+  assert(devicePolls.dueDevice(sampledAt, false) == PrinterPlugIndex);
+  assert(!devicePolls.observedPlug(sampledAt, true, true));  // Initial state is not a transition.
+  assert(devicePolls.dueDevice(sampledAt + BackgroundPlugIntervalMs - 1, false) == -1);
+  assert(devicePolls.dueDevice(sampledAt + BackgroundPlugIntervalMs, false) == PrinterPlugIndex);
+  devicePolls.refreshForeground();
+  for (int device = 0; device < 4; ++device) {
+    assert(devicePolls.dueDevice(10, true) == device);
+    devicePolls.finishForeground(10, device);
+  }
+  assert(devicePolls.dueDevice(3009, true) == -1);
+  assert(devicePolls.dueDevice(3010, true) == 0);
+  assert(!devicePolls.observedPlug(100, true, false));
+  assert(!devicePolls.needsPlugBaseline() && !devicePolls.mayPollPrinter(true));
+  assert(!devicePolls.observedPlug(200, false, false));
+  assert(!devicePolls.mayPollPrinter(true));  // A timeout cannot turn a confirmed OFF into ON.
+  assert(devicePolls.dueDevice(200 + BackgroundPlugIntervalMs - 1, false) == -1);
+  assert(devicePolls.observedPlug(300, true, true));  // Failed read between OFF and ON.
+  assert(!devicePolls.observedPlug(400, true, true));
+  assert(devicePolls.mayPollPrinter(true));
+  assert(!devicePolls.mayPollPrinter(true, 3, 1));  // Previous visit's ON cannot unlock this visit.
+  assert(!devicePolls.mayPollPrinter(true, 3, 0));  // The new read failed.
+  assert(devicePolls.mayPollPrinter(true, 3, 3) && devicePolls.mayPollPrinter(true, 4, 3));
+  assert(devicePolls.dueDevice(400 + PrintPowerIntervalMs - 1, false, PrintPowerIntervalMs) == -1);
+  assert(devicePolls.dueDevice(400 + PrintPowerIntervalMs, false, PrintPowerIntervalMs) == PrinterPlugIndex);
+  assert(devicePolls.dueDevice(400 + PrintPowerIntervalMs, false) == -1);
+  devicePolls.refreshForeground();
+  assert(devicePolls.dueDevice(401, true) == 0);
+  devicePolls.finishForeground(401, 0);
+  assert(devicePolls.dueDevice(402, false) == -1);  // Cancel catch-up as soon as the page hides.
+  devicePolls.refreshForeground();
+  assert(devicePolls.dueDevice(403, true) == 0);
+
   PlugState plug;
   plug.sampledMs = sampledAt;
   assert(!plugSampleFresh(plug, sampledAt, PlugDisplayFreshMs));
@@ -351,6 +418,11 @@ int main() {
   assert(observeIdlePower(printer, plug, sampledAt) == IdlePowerObservation::NotIdle);
   printer.issue = PrinterIssue::None;
   assert(observeIdlePower(printer, plug, sampledAt) == IdlePowerObservation::Idle);
+  const auto reminderAt = sampledAt + PrinterIdlePowerPrompt::IntervalMs;
+  printer.updatedMs = reminderAt;
+  assert(observeIdlePower(printer, plug, reminderAt) == IdlePowerObservation::Idle);
+  assert(!plugSampleFresh(plug, reminderAt, PlugDisplayFreshMs));
+  printer.updatedMs = sampledAt;
   printer.jobActive = true;
   plug.ok = false;
   assert(observeIdlePower(printer, plug, sampledAt) == IdlePowerObservation::NotIdle);
@@ -403,12 +475,14 @@ int main() {
   };
   observeUntilDue(idleStart);
   assert(idlePrompt.update(idleStart + interval, unavailable, true) == 0);
+  const auto firstCycle = idlePrompt.cycle();
   const uint32_t first = idlePrompt.update(idleStart + interval + 5000, idle, true);
   assert(first && idlePrompt.update(idleStart + interval + 5001, idle, true) == first);
   const uint32_t replyAt = idleStart + interval + 60000;
   assert(idlePrompt.update(replyAt, idle, true) == first);
   assert(idlePrompt.defer(first, replyAt));
   assert(!idlePrompt.defer(first, replyAt));
+  assert(idlePrompt.cycle() != firstCycle);
   observeUntilDue(replyAt);
   assert(idlePrompt.update(replyAt + interval, idle, false) == 0);
   const auto dueAt = replyAt + interval + 1;
@@ -416,8 +490,10 @@ int main() {
   assert(second && second != first && !idlePrompt.defer(first, dueAt));
   assert(idlePrompt.update(dueAt + 1, unavailable, true) == 0);
   assert(!idlePrompt.defer(second, dueAt + 1));
+  const auto interruptedCycle = idlePrompt.cycle();
   const uint32_t restored = idlePrompt.update(dueAt + 5000, idle, true);
   assert(restored && restored != second);
+  assert(idlePrompt.cycle() == interruptedCycle);
   assert(idlePrompt.update(dueAt + 5001, notIdle, true) == 0);
   assert(!idlePrompt.defer(restored, dueAt + 5001));
   const auto nextIdleAt = dueAt + 5002;
@@ -481,14 +557,52 @@ int main() {
   assert(workTick1s(false) == 4 && dose.hour == 9 && dose.nextMinute == -1);
   assert(workMedTaken(0, workLocalDay()));
 
+  dose.hour = 23;
+  dose.minute = 55;
+  now = Day + 2 * 86400 + 23 * 3600 + 55 * 60;
+  dose.firedYday = -1;
+  dose.taken = false;
+  assert(workTick1s(false) == 4);
+  const int unhandledDay = workLocalDay();
+  now += 5 * 60;
+  assert(workTick1s(false) == 4 && g_work.medEventDay == unhandledDay && !g_work.medEventMissed);
+  now += 25 * 60;
+  assert(workTick1s(false) == 4 && g_work.medEventMissed && dose.carried.size() == 1);
+  assert(workMedDismiss(0, unhandledDay) && dose.carried.empty());
+  assert(workTick1s(false) == 0);
+
   now = Day + 3 * 86400 + 23 * 3600 + 55 * 60;
   dose.hour = 23;
   dose.minute = 55;
   assert(workTick1s(false) == 4 && !g_work.medEventMissed);
+  const auto carriedSlotZero = [](int slot, int) { return slot == 0; };
   const int previousMedicineDay = workLocalDay();
   assert(workMedSnooze(0, previousMedicineDay));
+  assert(planNightSleep(now).wakeAt == now + 600 - nightAlarmLeadSeconds);
   now += 600;
-  assert(workTick1s(false) == 0 && dose.snoozeUntil == 0);
+  assert(workTick1s(false) == 4 && !g_work.medEventMissed && g_work.medEventDay == previousMedicineDay);
+  assert(workTick1s(false, {workLocalDay(), 0, carriedSlotZero}) == 0);
+  assert(workMedSnooze(0, previousMedicineDay));
+  Preferences::records.clear();
+  // Reboot with both the snoozed occurrence and the daily schedule intact.
+  auto snapshot = g_work;
+  loadUserState();
+  g_work = snapshot;
+  persistUserState(true);
+  g_work = {};
+  loadUserState();
+  assert(dose.carried.size() == 1 && dose.carried.front().until == now + 600 && dose.carried.front().day == previousMedicineDay);
+  dose.hour = 0;
+  dose.minute = 15;  // Both occurrences of slot 0 now fall at 00:15.
+  assert(planNightSleep(now).wakeAt == now + 600 - nightAlarmLeadSeconds);
+  now += 600;
+  assert(workTick1s(false) == 4 && !g_work.medEventMissed && g_work.medEventDay == previousMedicineDay);
+  assert(workTick1s(false, {workLocalDay(), 0, carriedSlotZero}) == 4 && g_work.medEventDay == workLocalDay());
+  assert(workTick1s(false, {workLocalDay(), 1, carriedSlotZero}) == 0);
+  assert(workMedTaken(0, previousMedicineDay) && !dose.taken);
+  dose.hour = 23;
+  dose.minute = 55;
+  dose.firedYday = -1;
   now = Day + 4 * 86400 + 23 * 3600 + 55 * 60;
   assert(workTick1s(false, {previousMedicineDay, 1}) == 4);
   assert(dose.firedYday == workLocalDay());
@@ -565,6 +679,39 @@ int main() {
     loadUserState();
     assert(displayBrightness == percent);
   }
+  g_work.meds[0].enabled = true;
+  now = Day + 8 * 3600;
+  for (int i = 0; i < 4; ++i) {
+    assert(workTick1s(false) == 4 && !g_work.medEventMissed);
+    assert(workMedSnooze(0, workLocalDay()));
+    now += 600;
+  }
+  now += 30 * 60;
+  assert(workTick1s(false) == 4 && g_work.medEventMissed);
+  assert(workMedDismiss(0, workLocalDay()));
+  g_work = {};
+  workStart();
+  ticks += 3599000;
+  workAddGlass();
+  ticks += 1000;
+  workTick1s(false);
+  assert(g_work.sinceWater == 1 && g_work.sitSec == 3600);
+  workBeginBreak(300);
+  ticks += 299000;
+  workTick1s(false);
+  assert(workBreakActive() && g_work.sitSec == 3600 && g_work.sinceWater == 1);
+  ticks += 2400;
+  workTick1s(false);
+  assert(!workBreakActive() && g_work.sitSec == 3601 && g_work.sinceWater == 2);
+  workBeginBreak(20);
+  ticks += 20600;
+  workTick1s(false);
+  assert(g_work.sitSec == 3602 && g_work.sinceWater == 3);
+  workPauseToggle();
+  workBeginBreak(20); ticks += 22000; workTick1s(false);
+  assert(g_work.paused && g_work.sitSec == 3602);
+  workStop();
+  g_work = {};
   g_work.medCount = 3;
   g_work.meds[0].enabled = true;
   workSetMedTime(0, 7 * 60 + 15);
@@ -682,4 +829,62 @@ int main() {
   assert(!nightSleepSettings.enabled && nightSleepSettings.startMinute == 22 * 60 &&
          nightSleepSettings.endMinute == 6 * 60 + 30);
 
+  // A third day can fire while both older occurrences remain actionable across reboot.
+  g_work = {};
+  g_work.medCount = 1;
+  auto& daily = g_work.meds[0];
+  daily.enabled = true;
+  daily.hour = 23;
+  daily.minute = 55;
+  now = Day + 23 * 3600 + 55 * 60;
+  int days[3];
+  for (int i = 0; i < 3; ++i, now += 86400) {
+    days[i] = workLocalDay();
+    assert(workTick1s(false, {days[i], 0, carriedSlotZero}) == 4 && g_work.medEventDay == days[i]);
+    assert(workMedSnooze(0, days[i]));
+  }
+  persistUserState(true);
+  g_work = {};
+  loadUserState();
+  assert(daily.carried.size() == 2 && daily.firedYday == days[2]);
+  assert(workMedTaken(0, days[1]) && workMedDismiss(0, days[0]));
+  assert(daily.carried.empty() && daily.snoozeUntil && !daily.taken);
+
+  PrinterIdlePowerPrompt retryPrompt;
+  uint32_t offered = 0;
+  for (uint32_t at = 0; at <= PrinterIdlePowerPrompt::IntervalMs; at += 60000)
+    offered = retryPrompt.update(at, IdlePowerObservation::Idle, true);
+  assert(offered);
+  const auto cycleBeforeRetry = retryPrompt.cycle();
+  retryPrompt.retry(offered);
+  const auto retryId = retryPrompt.update(PrinterIdlePowerPrompt::IntervalMs + 1, IdlePowerObservation::Idle, true);
+  assert(retryId && retryId != offered && retryPrompt.cycle() == cycleBeforeRetry);
+
+  DevicePolling disconnectedSwitch;
+  disconnectedSwitch.refreshForeground();
+  for (int i = 0; i < 4; ++i) {
+    assert(disconnectedSwitch.dueDevice(100, true) == i);
+    disconnectedSwitch.recordResult(i, 100, i != 1);
+    disconnectedSwitch.finishForeground(100, i);
+  }
+  assert(disconnectedSwitch.dueDevice(3100, true) == 0);
+  disconnectedSwitch.finishForeground(3100, 0);
+  assert(disconnectedSwitch.dueDevice(6100, true) == 2);
+  disconnectedSwitch.refreshForeground();
+  disconnectedSwitch.finishForeground(6100, 0);
+  assert(disconnectedSwitch.dueDevice(6100, true) == 1);
+
+  now = Day + 8 * 3600;
+  g_work = {};
+  auto& editedDose = g_work.meds[0];
+  editedDose.hour = 8; editedDose.enabled = true;
+  assert(workTick1s(false) == 4 && workMedSnooze(0, workLocalDay()));
+  workSetMedTime(0, 9 * 60);
+  assert(editedDose.snoozeUntil == now + 600 && editedDose.hour == 8 && editedDose.nextMinute == 540);
+  now += 600;
+  assert(workTick1s(false) == 4 && workMedTaken(0, workLocalDay()));
+  now = Day + 86400 + 8 * 3600;
+  assert(workTick1s(false) == 0 && editedDose.hour == 9);
+  now += 3600;
+  assert(workTick1s(false) == 4);
 }
