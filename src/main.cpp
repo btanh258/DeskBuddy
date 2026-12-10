@@ -1624,7 +1624,7 @@ class NetworkService {
       uint32_t interval = PrinterInterval;
       if (!fresh && !printerVisible) interval = printerRetry.next(PrinterInterval);
       else if (fresh && activity != DisplayActivity::Visible && network.printer.powerOffSafe)
-        interval = 2 * PrinterInterval;  // Keep idle readings inside the 15-second freshness window.
+        interval = idlePower.darkIdlePollInterval(network.printer, network.plug, millis());
       polls[2] = millis() + interval;
       return true;
     }

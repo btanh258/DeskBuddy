@@ -50,6 +50,15 @@ class PrinterIdlePowerPrompt {
 
   uint32_t cycle() const { return idleCycle; }
 
+  // Called only after a successful idle reading with the display off.
+  uint32_t darkIdlePollInterval(const PrinterData& printer, const PlugState& plug, uint32_t now) const {
+    constexpr uint32_t slow = 30000, normal = 10000;
+    const bool reminderNear = counting && now - idleSince >= IntervalMs - slow;
+    if (reminderNear || !plugSampleFresh(plug, now, PlugIdleFreshMs) || !plug.on ||
+        !printerCooledForPowerOff(printer)) return normal;
+    return slow;
+  }
+
   uint32_t update(uint32_t now, IdlePowerObservation observation, bool cooled) {
     if (observation == IdlePowerObservation::NotIdle ||
         (counting && now - lastConfirmedAt >= MaxObservationGapMs)) {

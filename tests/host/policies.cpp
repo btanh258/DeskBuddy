@@ -461,6 +461,34 @@ int main() {
   temperatures.nozzle = NAN;
   assert(!printerCooledForPowerOff(temperatures));
 
+  PrinterIdlePowerPrompt darkIdle;
+  PrinterData cool;
+  cool.ok = cool.powerOffSafe = true;
+  cool.nozzleTarget = cool.bedTarget = 0;
+  cool.nozzle = cool.bed = 30;
+  PlugState idlePlug;
+  idlePlug.on = idlePlug.ok = true;
+  for (uint32_t t = 0; t < PrinterIdlePowerPrompt::IntervalMs;) {
+    cool.updatedMs = t;
+    assert(!darkIdle.update(t, observeIdlePower(cool, idlePlug, t), true));
+    const auto step = darkIdle.darkIdlePollInterval(cool, idlePlug, t);
+    assert(step == (t < PrinterIdlePowerPrompt::IntervalMs - 30000 ? 30000 : 10000));
+    if (step == 30000) {
+      const auto staleAt = t + PrinterFreshMs;
+      assert(!printerSampleFresh(cool, staleAt));
+      assert(!darkIdle.update(staleAt, observeIdlePower(cool, idlePlug, staleAt), true));
+    }
+    t += step;
+  }
+  cool.updatedMs = PrinterIdlePowerPrompt::IntervalMs;
+  assert(darkIdle.update(cool.updatedMs, observeIdlePower(cool, idlePlug, cool.updatedMs), true));
+  assert(darkIdle.darkIdlePollInterval(cool, idlePlug, cool.updatedMs) == 10000);
+  PrinterIdlePowerPrompt earlyIdle;
+  cool.nozzle = 41;
+  assert(earlyIdle.darkIdlePollInterval(cool, idlePlug, 0) == 10000);
+  cool.nozzle = 30;
+  idlePlug.ok = false;
+  assert(earlyIdle.darkIdlePollInterval(cool, idlePlug, 0) == 10000);
   PrinterIdlePowerPrompt idlePrompt;
   const auto interval = PrinterIdlePowerPrompt::IntervalMs;
   const auto maxGap = PrinterIdlePowerPrompt::MaxObservationGapMs;

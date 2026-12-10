@@ -52,7 +52,7 @@ Page adjacentTab(Page page, int direction) {
   return mainTabs[(index + tabCount + direction) % tabCount];
 }
 
-enum class View { Main, Music, Weather, Purifier, Hourly, Daily, Bulb, BulbPresets, BulbTimer, Terrarium, FishTank, Plug, PrintDetails, PrintJob, PrintStatus,
+enum class View { Main, Music, Weather, Purifier, Hourly, Daily, Bulb, BulbPresets, BulbTimer, Terrarium, FishTank, Plug, PrintDetails,
                   WorkReminders, Medicine, Stopwatch, Alarms, Presets, Display, Wifi, Update, SleepSettings, Language, ForecastModelSettings };
 constexpr bool isTimerTab(View tab) {
   return tab == View::Main || tab == View::Stopwatch || tab == View::Alarms;
@@ -108,7 +108,7 @@ struct Fields {
   lv_obj_t *bulbTimerStatus, *bulbDelay[bulbOffDelayCount], *bulbCancelTimer;
   lv_obj_t *printerState, *file, *printProgress, *progressBar, *layer, *head, *bed;
   lv_obj_t *fan, *z, *printTime, *printLeft, *printPower, *printFinish, *printLeftIcon, *printFilament, *printMessage;
-  lv_obj_t *pauseButton, *resumeButton, *cancelButton, *printMetrics, *printUnavailable;
+  lv_obj_t *pauseButton, *resumeButton, *cancelButton;
   lv_obj_t *wifi, *ip, *wifiDetail, *wifiSetupButton, *status, *brightnessValue, *soundLevel, *otaUrl, *githubUpdateButton, *webUpdateButton;
   lv_obj_t *workTime, *workState, *workButton, *workPause;
   lv_obj_t *water, *move, *waterReminder, *medCount, *medRow[WORK_MED_MAX];
@@ -976,7 +976,7 @@ void viewIcon(lv_obj_t* parent, View icon, int x, int y) {
     case View::Bulb: case View::BulbPresets: case View::BulbTimer:
       illustrate(parent, x, y, Artwork::Lamp); break;
     case View::Plug: illustrate(parent, x, y, Artwork::Plug); break;
-    case View::PrintDetails: case View::PrintJob: case View::PrintStatus:
+    case View::PrintDetails:
       illustrate(parent, x, y, Artwork::PrintDetails); break;
     case View::WorkReminders: iconLabel(parent, x, y, bellIcon); break;
     case View::Medicine: illustrate(parent, x, y, Artwork::Medicine); break;
@@ -1465,30 +1465,25 @@ void buildLights() {
 }
 
 void buildPrinter() {
-  if (view == View::PrintDetails || view == View::PrintJob || view == View::PrintStatus) {
+  if (view == View::PrintDetails) {
     header("Print details");
-    viewTab("Metrics", margin, 96, View::PrintDetails);
-    viewTab("Job", 112, 96, View::PrintJob);
-    viewTab("Status", 216, 96, View::PrintStatus);
-
-    if (view == View::PrintDetails) {
-      auto* metrics = box(body, margin, 110, contentWidth, 66, surface, cardRadius);
-      fields.printMetrics = metrics;
-      fields.printUnavailable = label(body, "", 14, 114, 292);
-      fields.head = label(metrics, "", 10, 4, 144, &lv_font_montserrat_14);
-      fields.bed = label(metrics, "", 164, 4, 130, &lv_font_montserrat_14);
-      fields.fan = label(metrics, "", 10, 25, 144, &lv_font_montserrat_14);
-      fields.z = label(metrics, "", 164, 25, 130, &lv_font_montserrat_14);
-      fields.printFilament = label(metrics, "", 10, 46, 144, &lv_font_montserrat_14);
-      fields.printFinish = label(metrics, "", 164, 46, 130, &lv_font_montserrat_14);
-    } else if (view == View::PrintJob) {
-      fields.printTime = label(body, "", 14, 107, 143, &lv_font_montserrat_14);
-      fields.printPower = label(body, "", 164, 107, 142, &lv_font_montserrat_14, text, LV_TEXT_ALIGN_RIGHT);
-      fields.file = paragraph(body, 14, 124, 292, 60, muted);
-    } else {
-      fields.printerState = label(body, "", 14, 106, 292);
-      fields.printMessage = paragraph(body, 14, 124, 292, 60, muted);
-    }
+    constexpr int inset = 10;
+    constexpr int column = 158;
+    constexpr int textWidth = contentWidth - 2 * inset;
+    constexpr int detailsTop = bodyTop + margin;
+    auto* details = box(body, margin, detailsTop, contentWidth, footerY - detailsTop - 4, surface, cardRadius);
+    const auto* metricFont = &lv_font_montserrat_14;
+    fields.file = wrappedLabel(details, "", inset, 5, textWidth, &desk_font_vi_14);
+    lv_obj_set_height(fields.file, 36);
+    box(details, inset, 41, textWidth, 1, raised);
+    fields.printTime = label(details, "", inset, 46, 140, metricFont);
+    fields.printPower = label(details, "", column, 46, 136, metricFont);
+    fields.head = label(details, "", inset, 64, 140, metricFont);
+    fields.bed = label(details, "", column, 64, 136, metricFont);
+    fields.fan = label(details, "", inset, 82, 140, metricFont);
+    fields.z = label(details, "", column, 82, 136, metricFont);
+    fields.printFilament = label(details, "", inset, 100, 140, metricFont);
+    fields.printFinish = label(details, "", column, 100, 136, metricFont);
     fields.cancelButton = button(body, "Cancel print", margin, footerY, contentWidth, actionHeight,
                                  PrinterCancel, 0, danger);
     return;
@@ -2550,9 +2545,9 @@ uint32_t uiTick() {
   const uint32_t now = millis();
   lv_tick_inc(now - tickAt);
   tickAt = now;
-  if (active == Printer && printerLossStarted && !printerLossConfirmed && now - printerLossAt >= PrinterFreshMs)
+  if (!backlightSleeping && active == Printer && printerLossStarted && !printerLossConfirmed && now - printerLossAt >= PrinterFreshMs)
     uiUpdatePrinter(printerData, plugData);
-  if ((active == Printer || fields.power) &&
+  if (!backlightSleeping && (active == Printer || fields.power) &&
       (printerRenderedFresh != printerSampleFresh(printerData, now) ||
        ((fields.printPower || fields.power) &&
         plugPowerRenderedFresh != plugSampleFresh(plugData, now, PlugDisplayFreshMs))))
@@ -3445,6 +3440,9 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug, bool aut
   if (active != Printer || (!fields.printerState && !fields.cancelButton)) return;
   const uint32_t sampleCheckedAt = millis();
   const bool fresh = printerSampleFresh(printer, sampleCheckedAt);
+  // The idle polling interval while dark can outlive a valid sample.
+  // Evaluate its age when visible. Actual read failures still follow the normal path.
+  if (backlightSleeping && printer.ok && printer.powerOffSafe && !fresh) return;
   printerRenderedFresh = fresh;
   const bool plugFresh = plugSampleFresh(plug, sampleCheckedAt, PlugDisplayFreshMs);
   plugPowerRenderedFresh = plugFresh;
@@ -3484,20 +3482,10 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug, bool aut
     putParagraph(fields.printerState, shownState, true, uiFont(&lv_font_montserrat_20), resized);
   } else put(fields.printerState, shownState);
   if (fields.printerState) textColor(fields.printerState, fresh && printer.error ? danger : text);
-  const char* unavailableMetrics = fresh ? "Readings unavailable" : unavailable;
-  hidden(fields.printMetrics, !available);
-  hidden(fields.printUnavailable, available);
-  put(fields.printUnavailable, unavailableMetrics);
-  putParagraph(fields.file, hasJob ? printer.filename :
-               available ? "No active print job" : unavailableMetrics, !hasJob);
-  if (view == View::PrintStatus) {
-    const char* message = *printer.message || printer.error ? printer.message : latestStatus;
-    const bool hasMessage = fresh && *message;
-    putParagraph(fields.printMessage, hasMessage ? message :
-                 fresh ? "No printer message" : "", !hasMessage);
-  } else {
-    putRaw(fields.printMessage, fresh ? printer.message : "");
-  }
+  putRaw(fields.file, hasJob ? printer.filename :
+         tr(available ? "No active print job" : fresh ? "Readings unavailable" : unavailable));
+  const char* message = *printer.message || printer.error ? printer.message : latestStatus;
+  putRaw(fields.printMessage, fresh ? message : "");
   if (fields.printMessage) textColor(fields.printMessage, fresh && printer.error ? danger : muted);
   if (hasProgress) format(fields.printProgress, "%.0f%%", constrain(progress, 0.0f, 1.0f) * 100);
   else put(fields.printProgress, "--");
@@ -3565,7 +3553,8 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug, bool aut
       snprintf(finishLabel, sizeof(finishLabel), tr("ETA %s"), when);
     }
   }
-  putRaw(fields.printFinish, finishLabel);
+  if (*finishLabel) putRaw(fields.printFinish, finishLabel);
+  else format(fields.printFinish, "ETA %s", "--");
 
   if (available && printer.nozzle > -999 && printer.nozzleTarget > -999)
     format(fields.head, "Nozzle %.0f/%.0f%s", printer.nozzle, printer.nozzleTarget, Celsius);

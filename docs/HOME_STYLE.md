@@ -18,4 +18,4 @@ Hai tab Forecast dùng khung cùng kích thước và icon lịch thời tiết.
 
 Timer đặt đếm ngược, bấm giờ và báo thức trong ba tab. Devices xếp bốn thiết bị Tuya thành hai hàng và dành hàng cuối cho máy lọc. Chạm thẻ để bật/tắt thiết bị hoặc nhấn giữ để xem tùy chọn. 3D Printer đặt tiến độ và các thao tác in trên cùng màn hình. Work nhóm phiên làm việc, nước và các lối tắt nhắc nhở. Settings xếp sáu mục thành hai cột. Hộp thoại dùng chung bố cục, với viền cùng màu icon để nhận biết loại thông báo.
 
-**Bedroom options** chia thanh trượt và chế độ cài sẵn thành hai màn hình nối bằng nút **Presets** và **Adjust**. **Print details** có ba tab **Metrics**, **Job** và **Status**, với nút hủy lệnh in ở hàng cuối. Weather, Wi-Fi, Firmware update và hộp thoại dùng bố cục cố định.
+**Bedroom options** chia thanh trượt và chế độ cài sẵn thành hai màn hình nối bằng nút **Presets** và **Adjust**. **Print details** hiển thị tên file, thời gian, công suất và các thông số trên một màn hình. Nút hủy lệnh in nằm phía dưới. Weather, Wi-Fi, Firmware update và hộp thoại dùng bố cục cố định.
