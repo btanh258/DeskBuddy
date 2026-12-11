@@ -2141,7 +2141,7 @@ void updateNightSleep(time_t wallTime, bool periodic, bool timerActive) {
   const bool canSleep = settingsIdle ||
                         (uiDisplayActivity(now) != DisplayActivity::Visible && uiCanResumeAfterAlarm() &&
                          resumingSleepAfterAlarm(wallTime));
-  if (!nightSleepSettings.enabled || !canSleep || uiBlocksScheduledSleep(settingsIdle) || timerActive ||
+  if (!nightSleepSettings.enabled || !canSleep || g_work.running || uiBlocksScheduledSleep(settingsIdle) || timerActive ||
       (retryAt && !due(now, retryAt))) {
     sleepRequested.store(NightSleepMode::None);
     return;
@@ -2343,7 +2343,8 @@ void loop() {
   const bool queued = commands && uxQueueMessagesWaiting(commands);
   const auto requested = sleepRequested.load();
   const bool waitingForNetwork = commands && requested != NightSleepMode::None && requested != sleepGranted.load();
-  statusLedUpdate(uiStatusPopupOpen(), timerActive || bootPending || networkSleepReason.load() || queued || waitingForNetwork, now);
+  const bool sleepBlocked = g_work.running || timerActive || bootPending || networkSleepReason.load() || queued || waitingForNetwork;
+  statusLedUpdate(uiStatusPopupOpen(), sleepBlocked, now);
   if (!bootPending) updateNightSleep(wallTime, periodic, timerActive);
 #endif
 #ifdef DESKBUDDY_WOKWI

@@ -28,6 +28,12 @@ SPIClass touchSpi(VSPI);
 XPT2046_Touchscreen resistive(33, 36);
 bool capacitive = false;
 int backlightPin;
+#ifdef ST7789_2_DRIVER
+uint32_t sleepOutAt = 0;
+uint8_t pendingBacklight = 0;
+constexpr uint32_t sleepCommandSettleMs = 5;
+constexpr uint32_t minimumAwakeMs = 120;
+#endif
 #endif
 // The CYD sends pixels synchronously over SPI. Ten rows fit in RTC slow RAM
 // alongside deep-sleep state, leaving the regular DRAM free for TLS.
@@ -56,10 +62,23 @@ void flush(lv_disp_drv_t* driver, const lv_area_t* area, lv_color_t* colors) {
 #endif
   const int w = area->x2 - area->x1 + 1;
   const int h = area->y2 - area->y1 + 1;
+#if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
+  if (pendingBacklight) {
+    // Defer any remaining LCD setup time to rendering so a wake never holds up the alarm.
+    const uint32_t awakeMs = millis() - sleepOutAt;
+    if (awakeMs < sleepCommandSettleMs) delay(sleepCommandSettleMs - awakeMs);
+  }
+#endif
   tft.startWrite();
   tft.setAddrWindow(area->x1, area->y1, w, h);
   tft.pushColors(&colors->full, w * h, true);
   tft.endWrite();
+#if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
+  if (pendingBacklight && lv_disp_flush_is_last(driver)) {
+    ledcWrite(backlightPin, pendingBacklight);
+    pendingBacklight = 0;
+  }
+#endif
 #ifdef DESKBUDDY_PROFILE
   profileFlush();
 #endif
@@ -235,10 +254,20 @@ void panelBegin() {
 }
 
 void panelBacklight(int percent) {
-#ifndef DESKBUDDY_WOKWI
-  ledcWrite(backlightPin, map(constrain(percent, 0, 100), 0, 100, 0, 255));
-#endif
   const bool on = percent > 0;
+#ifndef DESKBUDDY_WOKWI
+  const uint8_t duty = map(constrain(percent, 0, 100), 0, 100, 0, 255);
+#ifdef ST7789_2_DRIVER
+  if (on && (!backlightOn || pendingBacklight)) {
+    pendingBacklight = duty;
+  } else {
+    pendingBacklight = 0;
+    ledcWrite(backlightPin, duty);
+  }
+#else
+  ledcWrite(backlightPin, duty);
+#endif
+#endif
   if (backlightOn == on) return;
   backlightOn = on;
   lv_timer_set_period(pointer.read_timer, on ? TouchReadScreenOnMs : TouchReadScreenOffMs);
@@ -246,6 +275,10 @@ void panelBacklight(int percent) {
   lv_disp_enable_invalidation(nullptr, on);
   auto* refresh = _lv_disp_get_refr_timer(nullptr);
   if (on) {
+#if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
+    tft.writecommand(TFT_SLPOUT);
+    sleepOutAt = millis();
+#endif
     uiForceRedraw();
     lv_timer_resume(refresh);
     lv_timer_ready(refresh);
@@ -254,6 +287,12 @@ void panelBacklight(int percent) {
 #ifdef DESKBUDDY_WOKWI
     // The simulated ILI9341 has no controllable backlight.
     tft.fillScreen(TFT_BLACK);
+#elif defined(ST7789_2_DRIVER)
+    // Also finish this sequence before the ESP32 itself enters deep sleep.
+    const uint32_t awakeMs = millis() - sleepOutAt;
+    if (awakeMs < minimumAwakeMs) delay(minimumAwakeMs - awakeMs);
+    tft.writecommand(TFT_SLPIN);
+    delay(sleepCommandSettleMs);
 #endif
   }
 }
