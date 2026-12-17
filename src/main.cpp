@@ -236,8 +236,8 @@ void paintNetwork(bool render, bool quietHours) {
     strlcpy(pendingCompletion, view.completedFilename, sizeof(pendingCompletion));
     completionQuiet = view.printCompletedQuiet;
   }
-  if ((changes & PrinterChanged) && view.printer.ok &&
-      (view.printer.jobActive || *view.printer.phase)) pendingCompletion[0] = 0;
+  if ((changes & PrinterChanged) && printerSupersedesCompletion(view.printer, millis()))
+    pendingCompletion[0] = 0;
   if (changes & PrinterNotice) strlcpy(pendingNotice, view.printerNotice, sizeof(pendingNotice));
 
   errorQuiet = errorQuiet || quietHours;

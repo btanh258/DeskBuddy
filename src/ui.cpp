@@ -3433,7 +3433,7 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug, bool aut
     strlcpy(latestStatus, printer.message, sizeof(latestStatus));
   printerData = printer;
   plugData = plug;
-  if (printerSampleFresh(printer, millis()) && (printer.jobActive || *printer.phase)) {
+  if (printerSupersedesCompletion(printer, millis())) {
     withdrawNotices(PrintCompleteReminder, automatic);
   }
   if (active == Lights && fields.power) uiUpdateLights(bulbData, switchData, plug);

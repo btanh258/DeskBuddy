@@ -100,6 +100,11 @@ struct PrinterData {
 inline bool printerSampleFresh(const PrinterData& printer, uint32_t now) {
   return printer.ok && now - printer.updatedMs < PrinterFreshMs;
 }
+// Post-print motion may report a phase (e.g. Busy) after the file has ended.
+// Only a fresh active job supersedes a queued or visible completion notice.
+inline bool printerSupersedesCompletion(const PrinterData& printer, uint32_t now) {
+  return printerSampleFresh(printer, now) && printer.jobActive;
+}
 struct PrinterFile {
   String path;
   uint32_t size = 0;

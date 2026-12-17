@@ -342,6 +342,29 @@ int main() {
   assert(printerSampleFresh(printer, sampledAt + PrinterFreshMs - 1));
   assert(!printerSampleFresh(printer, sampledAt + PrinterFreshMs));
   assert(printer.totalDuration < 0 && printer.printDuration < 0);
+  {
+    PrinterData sample = printer;
+    strcpy(sample.state, "complete");
+    assert(!printerSupersedesCompletion(sample, sampledAt));
+    for (bool motion : {false, true}) {
+      const char* phase = printerOperation("complete", 0, nullptr, motion, !motion);
+      assert(phase && !strcmp(phase, "Busy"));
+      strcpy(sample.phase, phase);
+      strcpy(sample.state, phase);
+      sample.completionPending = true;
+      assert(!printerSupersedesCompletion(sample, sampledAt));
+    }
+    sample.phase[0] = 0;
+    strcpy(sample.state, "complete");
+    sample.completionPending = false;
+    assert(!printerSupersedesCompletion(sample, sampledAt));
+    strcpy(sample.state, "printing");
+    sample.jobActive = true;
+    assert(printerSupersedesCompletion(sample, sampledAt));
+    assert(!printerSupersedesCompletion(sample, sampledAt + PrinterFreshMs));
+    sample.ok = false;
+    assert(!printerSupersedesCompletion(sample, sampledAt));
+  }
   DevicePolling baseline;
   for (const uint32_t expected : {10000U, 30000U, 120000U, BackgroundPlugIntervalMs}) {
     baseline.observedPlug(0, false, false);
