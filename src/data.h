@@ -130,6 +130,18 @@ int printerPost(const char* path);  // HTTP status, or zero if no request could 
 // switch (not DPS 1 like the switches/plug). Plug power DPS are scaled:
 //   18 cur_current = mA, 19 cur_power /10 = W,
 //   20 cur_voltage /10 = V  (snapshot: 965 -> 96.5 W, 2309 -> 230.9 V).
+// Each 5% interval spans seven LVGL positions. Around 15% these read
+// 15, 15, 16, 17, 18, 19, 20, 20. Center the knob on exact multiples of 5.
+constexpr int brightnessPosition(int percent) {
+  return (percent / 5) * 7 + (percent % 5 == 0 ? 0 : percent % 5 + 1);
+}
+constexpr int brightnessPercent(int position) {
+  return (position / 7) * 5 + (position % 7 == 0 ? 0 : position % 7 - 1);
+}
+inline int bulbBrightnessPercent(int dps) {
+  // Round the inverse of DPS 22 (10..1000) so e.g. 5% -> 59 -> 5%.
+  return ((constrain(dps, 10, 1000) - 10) * 100 + 495) / 990;
+}
 struct BulbState {
   bool on = false;
   int bright = 0, temp = 0;

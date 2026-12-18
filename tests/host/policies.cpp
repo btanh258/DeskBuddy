@@ -60,6 +60,30 @@ bool testLocalTime(const time_t* value, tm* out) {
 }
 
 int main() {
+  for (int percent = 0; percent <= 100; ++percent) {
+    assert(brightnessPercent(brightnessPosition(percent)) == percent);
+    assert(bulbBrightnessPercent(10 + percent * 990 / 100) == percent);
+  }
+  // Match LVGL's pointer rounding on the 270 px bulb and backlight tracks.
+  for (int low : {0, 10}) {
+    int hits[101] = {};
+    const int start = brightnessPosition(low);
+    const int range = brightnessPosition(100) - start;
+    int last = low;
+    for (int x = 0; x <= 270; ++x) {
+      const int percent = brightnessPercent(start + (x * range + 135) / 270);
+      assert(percent >= last && percent <= 100);
+      ++hits[percent];
+      last = percent;
+    }
+    for (int percent = low; percent <= 100; ++percent) {
+      assert(hits[percent] > 0);
+      if (percent > low && percent < 100 && percent % 5 == 0) {
+        assert(hits[percent] > hits[percent - 1] && hits[percent] > hits[percent + 1]);
+      }
+    }
+  }
+  assert(bulbBrightnessPercent(0) == 0 && bulbBrightnessPercent(1001) == 100);
   BoundedHttpClient<SplitResponse> response;
   response.startRequest(12);
   char body[5]{};

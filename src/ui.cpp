@@ -526,8 +526,13 @@ lv_obj_t* slider(lv_obj_t* parent, int x, int y, int w, int lo, int value,
   lv_obj_set_style_radius(object, LV_RADIUS_CIRCLE, LV_PART_KNOB);
   lv_obj_set_style_pad_all(object, 3, LV_PART_KNOB);
   lv_obj_set_ext_click_area(object, (touchHeight - 12) / 2);
-  lv_slider_set_range(object, lo, 100);
-  lv_slider_set_value(object, value, LV_ANIM_OFF);
+  if (control == Brightness || control == Backlight) {
+    lv_slider_set_range(object, brightnessPosition(lo), brightnessPosition(100));
+    lv_slider_set_value(object, brightnessPosition(value), LV_ANIM_OFF);
+  } else {
+    lv_slider_set_range(object, lo, 100);
+    lv_slider_set_value(object, value, LV_ANIM_OFF);
+  }
   bind(object, event, control, 0);
   if (event != LV_EVENT_RELEASED) {
     lv_obj_add_event_cb(object, [](lv_event_t*) { beepTouch(); }, LV_EVENT_RELEASED, nullptr);
@@ -1427,6 +1432,7 @@ void buildLights() {
     } else {
       fields.brightnessValue = label(body, "Brightness --", 12, 61, 296);
       fields.bright = slider(body, 25, 91, 270, 0, 50, Brightness);
+      bind(fields.bright, LV_EVENT_VALUE_CHANGED, Brightness, 0);
       label(body, "White tone", 12, 119, 296);
       fields.tempSlider = slider(body, 25, 149, 270, 0, 50, Temperature);
     }
@@ -1632,7 +1638,10 @@ void buildSettings() {
     fields.brightnessValue = label(body, "", 12, 63, 296);
     showBrightness(fields.brightnessValue);
     auto* brightness = slider(body, 25, 103, 270, 10, displayBrightness, Backlight, LV_EVENT_VALUE_CHANGED);
-    lv_obj_add_event_cb(brightness, [](lv_event_t*) { persistUserState(); }, LV_EVENT_RELEASED, nullptr);
+    lv_obj_add_event_cb(brightness, [](lv_event_t* event) {
+      lv_slider_set_value(lv_event_get_target(event), brightnessPosition(displayBrightness), LV_ANIM_OFF);
+      persistUserState();
+    }, LV_EVENT_RELEASED, nullptr);
     button(body, themeCaption(), margin, 130, 148, touchHeight, CycleTheme);
     button(body, "Rotate", 164, 130, 148, touchHeight, FlipDisplay, 0, surface, {LV_SYMBOL_REFRESH, green});
     fields.soundLevel = button(body, "", margin, footerY, contentWidth, actionHeight,
@@ -2264,7 +2273,16 @@ void interact(lv_event_t* event) {
       else request(NetworkAction::BulbColour, (argument - 2) * 120, 1000, 1000);
       break;
     case BulbOffDelay: request(NetworkAction::BulbOffTimer, argument); break;
-    case Brightness: request(NetworkAction::BulbBrightness, lv_slider_get_value(source)); break;
+    case Brightness: {
+      const int percent = brightnessPercent(lv_slider_get_value(source));
+      format(fields.brightnessValue, "Brightness %d%%", percent);
+      if (eventCode == LV_EVENT_RELEASED) {
+        lv_slider_set_value(source, brightnessPosition(percent), LV_ANIM_OFF);
+        request(NetworkAction::BulbBrightness, percent);
+        if (!(tuyaPending & 1)) uiUpdateLights(bulbData, switchData, plugData);
+      }
+      break;
+    }
     case Temperature: request(NetworkAction::BulbTemperature, lv_slider_get_value(source)); break;
     case PrinterToggle: {
       if (!printerFresh() || !printerData.klippyReady || !printerData.jobActive) break;
@@ -2329,7 +2347,11 @@ void interact(lv_event_t* event) {
           (eventCode == LV_EVENT_KEY && sleepActions && lv_obj_get_parent(lv_obj_get_parent(source)) == sleepActions))
         closeSleepActions();
       break;
-    case Backlight: uiBacklight(lv_slider_get_value(source)); break;
+    case Backlight: {
+      const int percent = brightnessPercent(lv_slider_get_value(source));
+      if (displayBrightness != percent) uiBacklight(percent);
+      break;
+    }
     case AwakeMode:
       awakeMode = (awakeMode + 1) % AwakeModeCount;
       updateAwakeCaption(source);
@@ -3373,13 +3395,15 @@ void uiUpdateLights(const BulbState& bulb, const SwitchState switches[2], const 
   updateBulbTimer();
 
   if (fields.bright) {
-    const int brightnessPct = (constrain(bulb.bright, 10, 1000) - 10) * 100 / 990;
     const int temperaturePct = constrain(bulb.temp, 0, 1000) / 10;
-    if (bulb.ok && bulb.bright >= 0) {
-      format(fields.brightnessValue, "Brightness %d%%", brightnessPct);
-      if (!lv_obj_has_state(fields.bright, LV_STATE_PRESSED))
-        lv_slider_set_value(fields.bright, brightnessPct, LV_ANIM_OFF);
-    } else put(fields.brightnessValue, "Brightness --");
+    // Avoid replacing the preview with an older device poll during a drag or write.
+    if (!lv_obj_has_state(fields.bright, LV_STATE_PRESSED) && !(tuyaPending & 1)) {
+      if (bulb.ok && bulb.bright >= 0) {
+        const int percent = bulbBrightnessPercent(bulb.bright);
+        format(fields.brightnessValue, "Brightness %d%%", percent);
+        lv_slider_set_value(fields.bright, brightnessPosition(percent), LV_ANIM_OFF);
+      } else put(fields.brightnessValue, "Brightness --");
+    }
     if (bulb.ok && bulb.temp >= 0 && !lv_obj_has_state(fields.tempSlider, LV_STATE_PRESSED))
       lv_slider_set_value(fields.tempSlider, temperaturePct, LV_ANIM_OFF);
     enabled(fields.bright, bulb.ok && !(tuyaPending & 1));
