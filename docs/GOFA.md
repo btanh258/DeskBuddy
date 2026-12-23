@@ -1,4 +1,4 @@
-# Thử GOFA trên DeskBuddy 2.6.8
+# Thử GOFA trên DeskBuddy 2.6.9
 
 Dùng **Settings → Update → Open web OTA** và tải lên tệp `firmware.bin` đã ký từ máy cùng mạng. Giữ nguồn ổn định đến lúc khởi động lại. Cần phiên bản cao hơn bản đã cài. Workflow GOFA preview ký riêng từ thẻ `gofa-vX.Y.Z`, không thay đổi bản Latest.
 
@@ -28,6 +28,8 @@ python tools/gofa_mac.py COM7
 
 ## Cảnh báo quá tốc độ
 
+Khi không có mẫu tốc độ mới trong 5 giây, HUD hiện **Chờ tốc độ**, ẩn các số cũ và dừng cảnh báo. Giữ nguyên kết nối BLE để nhận lại dữ liệu tự động. Nếu mất kết nối, HUD quảng bá lại ngay và kiểm tra mỗi 2 giây trong lúc chờ điện thoại. Ứng dụng trên điện thoại quyết định việc kết nối lại. Khi đã đỗ xe, có thể dùng **Kết nối lại** để ngắt phiên hiện tại rồi chọn HUD trong ứng dụng nếu cần.
+
 [Nghe mẫu B ở mức 100%](gofa-alert-B-rapid.wav). Hai tiếng bíp 1.047 Hz, mỗi tiếng dài 90 ms, cách nhau 85 ms. Sau 135 ms nghỉ, cụm tiếp theo bắt đầu. Mỗi chu kỳ dài 400 ms. Tệp mẫu có tám chu kỳ. Thiết bị tự tổng hợp âm bằng bộ phát sẵn có, không đọc WAV từ thẻ nhớ.
 
 - Khi đã biết giới hạn, HUD so sánh tốc độ mới nhất với giới hạn đó. Ví dụ, 61 km/h ở đoạn cho phép 60 sẽ phát ngay. Về 60 hoặc thấp hơn sẽ gửi lệnh ngắt ở vòng xử lý giao diện tiếp theo. Nếu chưa có giới hạn, HUD chỉ dựa vào cờ quá tốc độ mới nhận từ GOFA, kèm tốc độ hợp lệ.
@@ -36,9 +38,11 @@ python tools/gofa_mac.py COM7
 
 ## Build và kiểm tra
 
+Sau khi thử HUD và bấm Thoát, `rx` cho biết số bản tin tổng cộng và số bản tin tốc độ đọc được. `idle` là số giây từ bản tin cuối và từ tốc độ cuối đến lúc thoát. Chỉ lưu số đếm trong RAM.
+
 Trên CYD, LVGL dùng vùng riêng 26 KiB. Trang vượt mức này dùng thêm heap của ESP-IDF và trả lại khi giải phóng đối tượng. Mục đích là tăng RAM trống cho TLS khi ở Home. Để kiểm tra sau khi thoát HUD, đọc trường `ble` dạng hex trong header bên dưới. Bit 0, 1, 2, 3, 8, 9 ứng với gói đã giải mã trên 3030, 3031, 3032, 3033, 3038, 3039. Các bit tương ứng cộng thêm 16 biểu thị có gói bị từ chối. Cờ tự xóa khi khởi động lại.
 
-Trong 5 phút người dùng mở Web OTA, phản hồi GET / trên mạng nội bộ có header `X-DeskBuddy-Health`. Bộ số `w` và `a` lần lượt ghi HTTP, lỗi TLS, lỗi JSON, heap trống và khối lớn nhất trước yêu cầu. `ok` cho biết dự báo và AQI còn hạn, `gh` ghi HTTP và lỗi TLS của Check update. `fail` là số byte của lần cấp phát thất bại gần nhất. `hud` bằng 1 nếu BLE đã chạy, -4 khi tác vụ mạng từ chối và -5 nếu BLE không khởi động được. Không ghi thông tin Wi-Fi, địa chỉ thiết bị, vị trí hoặc nội dung dẫn đường vào header.
+Trong 5 phút người dùng mở Web OTA, phản hồi GET / trên mạng nội bộ có header `X-DeskBuddy-Health`. Bộ số `w` và `a` lần lượt ghi HTTP, lỗi TLS, lỗi JSON, heap trống và khối lớn nhất trước yêu cầu. `ok` cho biết dự báo và AQI còn hạn, `gh` ghi HTTP, lỗi TLS và lỗi JSON của Check update. `fail` là số byte của lần cấp phát thất bại gần nhất. `hud` bằng 1 nếu BLE đã chạy, -4 khi tác vụ mạng từ chối và -5 nếu BLE không khởi động được. Không ghi thông tin Wi-Fi, địa chỉ thiết bị, vị trí hoặc nội dung dẫn đường vào header.
 
 Dùng môi trường desk-buddy-gofa-test trong platformio.gofa.ini cho CYD JC2432W328C. Không cần thẻ nhớ. Môi trường desk-buddy-gofa-panel chỉ dùng để thử riêng màn hình và BLE. Không dùng nó để thay firmware DeskBuddy.
 

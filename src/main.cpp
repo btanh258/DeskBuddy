@@ -18,6 +18,7 @@
 #include <atomic>
 #include <utility>
 #include "device_config.h"
+#include "bounded_http_client.h"
 #include "local_preferences.h"
 #include "firmware_verify.h"
 #include "integration_portal.h"
@@ -184,7 +185,7 @@ ClimateReport climateStatus[2];
 std::atomic<unsigned> lastAllocationFailure{0};
 std::atomic<int> hudStatus{0};
 #endif
-int githubHttp = 0, githubTls = 0;
+int githubHttp = 0, githubTls = 0, githubJson = 0;
 struct InternetRequest {
   InternetPoll kind;
   MusicRequest music{};
@@ -358,15 +359,16 @@ class WebUpdate {
       if (unlocked() && localClient()) {
         const auto& w = climateStatus[0];
         const auto& a = climateStatus[1];
-        char health[240];
+        const auto ble = gofa::packetStatus();
+        char health[280];
         snprintf(health, sizeof(health),
-                 "clock=%d worker=%d w=%d,%d,%d,%d,%d a=%d,%d,%d,%d,%d gh=%d,%d heap=%u,%u,%u fail=%u ok=%d,%d hud=%d ble=%x",
+                 "clock=%d worker=%d w=%d,%d,%d,%d,%d a=%d,%d,%d,%d,%d gh=%d,%d,%d heap=%u,%u,%u fail=%u ok=%d,%d hud=%d ble=%x rx=%u,%u idle=%u,%u",
                  int(clockReady()), int(internetRequests != nullptr),
                  w.http, w.tls, w.json, w.heap, w.block, a.http, a.tls, a.json, a.heap, a.block,
-                 githubHttp, githubTls, unsigned(ESP.getFreeHeap()), unsigned(ESP.getMaxAllocHeap()),
+                 githubHttp, githubTls, githubJson, unsigned(ESP.getFreeHeap()), unsigned(ESP.getMaxAllocHeap()),
                  unsigned(ESP.getMinFreeHeap()), lastAllocationFailure.load(),
                  int(weatherFresh(network.weather, millis())), int(airQualityFresh(network.weather, millis())),
-                 hudStatus.load(), gofa::packetStatus());
+                 hudStatus.load(), ble.flags, ble.packets, ble.speeds, ble.idleSeconds, ble.speedIdleSeconds);
         server.sendHeader("X-DeskBuddy-Health", health);
         server.sendHeader("Cache-Control", "no-store");
       }
@@ -550,9 +552,12 @@ bool beginGithubGet(WiFiClientSecure& client, HTTPClient& http, const String& ur
   return http.begin(client, url);
 }
 
-ReleaseAsset githubAsset(String& version) try {
-  githubHttp = githubTls = 0;
-  WiFiClientSecure client;
+ReleaseAsset githubAsset(String& version, bool* retry = nullptr) try {
+  githubHttp = githubTls = githubJson = 0;
+  // NetworkClient::readBytes treats a temporary -1 between TLS records as
+  // end of input. Use the same time-bounded reader as the forecast worker.
+  BoundedHttpClient<WiFiClientSecure> client;
+  client.startRequest(35000);
   HTTPClient http;
   const auto& config = deviceConfig();
   String api = String("https://api.github.com/repos/") + config.githubOwner + "/" + config.githubRepo;
@@ -564,7 +569,8 @@ ReleaseAsset githubAsset(String& version) try {
     const int tls = githubTls = client.lastError(detail, sizeof(detail));
     Serial.printf("GitHub HTTP=%d TLS=%d %s heap=%u largest=%u\n", responseCode, tls, detail,
                   static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
-    updateStatus(responseCode == HTTP_CODE_NOT_FOUND ? "No public GitHub release" : "GitHub release unavailable");
+    if (retry && responseCode < 0 && WiFi.status() == WL_CONNECTED) *retry = true;
+    else updateStatus(responseCode == HTTP_CODE_NOT_FOUND ? "No public GitHub release" : "GitHub release unavailable");
     return {};
   }
   JsonDocument filter;
@@ -573,8 +579,13 @@ ReleaseAsset githubAsset(String& version) try {
   filter["assets"][0]["browser_download_url"] = true;
   filter["assets"][0]["size"] = true;
   JsonDocument response;
-  if (deserializeJson(response, http.getStream(), DeserializationOption::Filter(filter))) {
-    updateStatus("GitHub release unreadable");
+  const auto error = deserializeJson(response, http.getStream(), DeserializationOption::Filter(filter));
+  githubJson = static_cast<int>(error.code());
+  if (error) {
+    if (retry && WiFi.status() == WL_CONNECTED &&
+        (error == DeserializationError::EmptyInput || error == DeserializationError::IncompleteInput))
+      *retry = true;
+    else updateStatus("GitHub release unreadable");
     return {};
   }
   firmware::Version latest, current;
@@ -626,8 +637,9 @@ ReleaseAsset checkGithubUpdate() {
   }
   updateStatus("Checking GitHub releases...");
   String version;
-  auto asset = githubAsset(version);
-  if (githubHttp < 0 && WiFi.status() == WL_CONNECTED) {
+  bool retry = false;
+  auto asset = githubAsset(version, &retry);
+  if (retry) {
     // Fresh client after a transient transport failure. Never retry an installation.
     delay(350);
     asset = githubAsset(version);
@@ -775,7 +787,10 @@ class NetworkService {
       const bool started = gofa::session.active() && gofa::start();
       hudStatus.store(started ? 1 : -5);
       if (started) {
-        while (gofa::session.active()) delay(20);
+        while (gofa::session.active()) {
+          gofa::pollReconnect();
+          delay(20);
+        }
         gofa::stop();
       }
       if (!btMemRelease(BT_MODE_BLE)) Serial.println("BLE release failed");

@@ -21,6 +21,7 @@ struct Widgets {
   bool vi;
   lv_obj_t *dot, *clock, *wait, *message, *hint, *mac, *live, *speed, *limit, *street, *arrow, *turn, *next;
   lv_obj_t *sign[2], *range[2];
+  lv_obj_t *retry, *alerts;
   uint32_t direction;
 } w;
 
@@ -113,7 +114,7 @@ const char* signTitle(uint32_t id) {
 }
 } // namespace
 
-lv_obj_t* build(lv_obj_t* page, bool vi) {
+lv_obj_t* build(lv_obj_t* page, bool vi, lv_event_cb_t reconnect) {
   w = {};
   w.vi = vi;
   auto* root = panel(page, 0, 0, 320, 240, bg);
@@ -147,12 +148,18 @@ lv_obj_t* build(lv_obj_t* page, bool vi) {
   w.turn = text(w.live, 171, 6, 143, number, mint, "", LV_TEXT_ALIGN_LEFT);
   w.next = text(w.live, 126, 48, 187, big, white, "", LV_TEXT_ALIGN_LEFT);
   w.street = text(w.live, 126, 77, 187, small, grey, "", LV_TEXT_ALIGN_LEFT);
-  auto* alerts = panel(w.live, 123, 107, 190, 78, card, 10);
+  auto* alerts = w.alerts = panel(w.live, 123, 107, 190, 78, card, 10);
   panel(alerts, 9, 38, 172, 1, 0x2B414F);
   for (int i = 0; i < 2; ++i) {
     w.sign[i] = text(alerts, 8, 9 + i*38, 110, small, amber, "", LV_TEXT_ALIGN_LEFT);
     w.range[i] = text(alerts, 117, 9 + i*38, 65, small, white, "", LV_TEXT_ALIGN_RIGHT);
   }
+  w.retry = panel(w.live, 123, 116, 190, 56, card, 10);
+  lv_obj_add_flag(w.retry, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_style_bg_color(w.retry, lv_color_hex(0x30566A), LV_STATE_PRESSED);
+  if (reconnect) lv_obj_add_event_cb(w.retry, reconnect, LV_EVENT_SHORT_CLICKED, nullptr);
+  text(w.retry, 0, 16, 190, big, mint, vi ? "Kết nối lại" : "Reconnect");
+  visible(w.retry, false);
   visible(w.live, false);
   return exit;
 }
@@ -161,22 +168,24 @@ void render(const Data& data, uint32_t now) {
   const bool vi = w.vi;
   char buf[32]{};
   const bool linked = data.link == Link::Connected;
-  const bool live = linked && !data.stale(now);
-  visible(w.wait, !live);
-  visible(w.live, live);
-  const auto tint = lv_color_hex(live ? mint : amber);
+  const bool paused = linked && data.stale(now);
+  visible(w.wait, !linked);
+  visible(w.live, linked);
+  visible(w.alerts, !paused);
+  visible(w.retry, paused);
+  const auto tint = lv_color_hex(linked && !paused ? mint : amber);
   if (lv_obj_get_style_bg_color(w.dot, 0).full != tint.full) lv_obj_set_style_bg_color(w.dot, tint, 0);
   if (linked && data.seconds >= 0) {
     const unsigned mins = (data.seconds + uint32_t(now - data.syncAt) / 1000) / 60;
     snprintf(buf, sizeof(buf), "%02u:%02u", mins / 60 % 24, mins % 60);
   }
   put(w.clock, buf);
-  if (!live) {
+  if (!linked) {
     const bool setup = data.link == Link::Setup, error = data.link == Link::Error;
     put(w.message, setup ? (vi ? "Chưa cấu hình GOFA" : "GOFA setup required") :
         error ? (vi ? "Lỗi Bluetooth" : "Bluetooth error") :
         data.link == Link::Waiting ? (vi ? "Chờ kết nối" : "Waiting for phone") :
-        linked ? (vi ? "Dữ liệu gián đoạn" : "Data paused") : (vi ? "Mất kết nối" : "Disconnected"));
+        (vi ? "Mất kết nối" : "Disconnected"));
     put(w.hint, setup ? (vi ? "Đăng ký MAC và lấy cấu hình từ GOFA" : "Register MAC and request GOFA settings") :
         error ? (vi ? "Thoát và mở lại GOFA" : "Exit and reopen GOFA") :
         (vi ? "Mở GOFA trên điện thoại và kết nối HUD" : "Open GOFA on your phone and connect HUD"));
@@ -184,15 +193,27 @@ void render(const Data& data, uint32_t now) {
     return;
   }
   snprintf(buf, sizeof(buf), "%d", data.speed);
-  put(w.speed, data.speed < 0 ? "--" : buf);
+  const bool unknownSpeed = paused || data.speed < 0;
+  // The compact 48 px face contains digits only.
+  const auto* speedFont = unknownSpeed ? number : &lv_font_montserrat_48;
+  if (lv_obj_get_style_text_font(w.speed, 0) != speedFont) {
+    lv_obj_set_style_text_font(w.speed, speedFont, 0);
+    lv_obj_set_y(w.speed, unknownSpeed ? 10 : 0);
+  }
+  put(w.speed, unknownSpeed ? "--" : buf);
   const auto speedColor = lv_color_hex(data.speeding(now) ? red : white);
   if (lv_obj_get_style_text_color(w.speed, 0).full != speedColor.full) lv_obj_set_style_text_color(w.speed, speedColor, 0);
   snprintf(buf, sizeof(buf), "%d", data.limit());
-  put(w.limit, data.limit() < 0 ? "--" : buf);
-  const auto d = data.state == 2 ? data.maneuver : 0;
+  put(w.limit, paused || data.limit() < 0 ? "--" : buf);
+  const auto d = !paused && data.state == 2 ? data.maneuver : 0;
   if (d != w.direction) { w.direction = d; lv_obj_invalidate(w.arrow); }
   distance(buf, sizeof(buf), data.meters);
   put(w.turn, d ? buf : "");
+  if (paused) {
+    put(w.next, vi ? "Chờ tốc độ" : "Waiting for speed");
+    put(w.street, vi ? "Bluetooth đã kết nối" : "Bluetooth connected");
+    return;
+  }
   put(w.next, data.state == 2 ? data.next : data.state == 3 ? (vi ? "Đã đến nơi" : "Arrived") :
       data.state == 4 ? (vi ? "Tính lại tuyến" : "Rerouting") : (vi ? "Chưa dẫn đường" : "No route"));
   put(w.street, data.road);

@@ -38,6 +38,12 @@ int main() {
   Data d;
   Overspeed scheduler;
   d.reset(Link::Connected);
+  d.speedAt = UINT32_MAX - 1000;
+  assert(!d.stale(3998) && d.stale(3999));
+  assert(scheduler.update(d, 3999) == Action::Stop);
+  assert(decode(d, 0x3031, nullptr, 0, 4100));
+  assert(d.speed == 0 && !d.stale(4100) && !d.speeding(4100));
+  d.reset(Link::Connected);
   d.limitId = 6;
   const uint8_t over[] = {8, 1, 16, 2}, mute[] = {8, 1, 16, 3}, speed[] = {8, 61};
   assert(decode(d, 0x3033, over, sizeof over, 0));

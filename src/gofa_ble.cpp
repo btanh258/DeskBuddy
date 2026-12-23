@@ -22,7 +22,10 @@ namespace gofa {
 namespace {
 Data current;
 // One bit per characteristic. No speed, address or route data retained.
-unsigned packetFlags = 0;
+PacketStatus packets;
+uint32_t lastPacket = 0, lastSpeed = 0;
+uint16_t peer = BLE_HS_CONN_HANDLE_NONE;
+bool retryRequested = false, reconnecting = false;
 std::mutex guard;
 bool running = false;
 char uuid[37]{};
@@ -30,21 +33,32 @@ constexpr char name[] = "HUD_DeskBuddy";
 constexpr uint16_t inputs[] = {0x3030, 0x3031, 0x3032, 0x3033, 0x3038, 0x3039};
 
 class Callbacks final : public NimBLEServerCallbacks, public NimBLECharacteristicCallbacks {
-  void onConnect(NimBLEServer*, NimBLEConnInfo&) override {
+  void onConnect(NimBLEServer*, NimBLEConnInfo& info) override {
     std::lock_guard<std::mutex> lock(guard);
+    peer = info.getConnHandle();
+    retryRequested = reconnecting = false;
     current.reset(Link::Connected);
+    current.speedAt = millis();  // Also bound the wait for the very first sample.
   }
   void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int) override {
     std::lock_guard<std::mutex> lock(guard);
-    current.reset(Link::Lost);
+    current.reset(reconnecting ? Link::Waiting : Link::Lost);
+    retryRequested = reconnecting = false;
+    peer = BLE_HS_CONN_HANDLE_NONE;
   }
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo&) override {
     auto v = c->getValue();
     std::lock_guard<std::mutex> lock(guard);
     if (current.link != Link::Connected) return;
     for (auto id : inputs) if (c->getUUID() == NimBLEUUID(id)) {
-      const bool accepted = decode(current, id, v.data(), v.size(), millis());
-      packetFlags |= 1u << ((id - 0x3030) + (accepted ? 0 : 16));
+      lastPacket = millis();
+      ++packets.packets;
+      const bool accepted = decode(current, id, v.data(), v.size(), lastPacket);
+      if (accepted && id == 0x3031) {
+        ++packets.speeds;
+        lastSpeed = lastPacket;
+      }
+      packets.flags |= 1u << ((id - 0x3030) + (accepted ? 0 : 16));
       if (!accepted) {
         // Diagnostic only. Never print route text, coordinates or full packets.
         static uint32_t previous = 0;
@@ -93,6 +107,12 @@ bool serve(const char* uuid) {
 } // namespace
 
 void stop() {
+  {
+    std::lock_guard<std::mutex> lock(guard);
+    const auto now = millis();
+    if (packets.packets) packets.idleSeconds = uint32_t(now - lastPacket) / 1000;
+    if (packets.speeds) packets.speedIdleSeconds = uint32_t(now - lastSpeed) / 1000;
+  }
   if (running) {
     if (auto* server = NimBLEDevice::getServer()) server->advertiseOnDisconnect(false);
     NimBLEDevice::stopAdvertising();
@@ -131,9 +151,49 @@ Data snapshot() {
   std::lock_guard<std::mutex> lock(guard);
   return current;
 }
-unsigned packetStatus() {
+PacketStatus packetStatus() {
   std::lock_guard<std::mutex> lock(guard);
-  return packetFlags;
+  return packets;
+}
+void requestReconnect() {
+  std::lock_guard<std::mutex> lock(guard);
+  retryRequested = !reconnecting && current.stale(millis());
+}
+void pollReconnect() {
+  // Only the worker that owns the server may disconnect or stop it.
+  if (!running) return;
+  static uint32_t lastCheck = 0;
+  uint16_t handle = BLE_HS_CONN_HANDLE_NONE;
+  {
+    std::lock_guard<std::mutex> lock(guard);
+    const auto now = millis();
+    if (peer == BLE_HS_CONN_HANDLE_NONE) {
+      if (uint32_t(now - lastCheck) < 2000) return;
+      lastCheck = now;
+    } else {
+      // Missing GPS updates alone must never tear down a connected phone.
+      if (!retryRequested) return;
+      retryRequested = false;
+      if (!current.stale(now)) return;
+      handle = peer;
+      reconnecting = true;
+    }
+  }
+  // The normal disconnect callback restarts advertising. Never call NimBLE
+  // while holding guard, since a host callback may need the same mutex.
+  auto* server = NimBLEDevice::getServer();
+  if (handle == BLE_HS_CONN_HANDLE_NONE) {
+    // Back up advertiseOnDisconnect if the controller was briefly busy.
+    if (server && !server->getConnectedCount()) {
+      auto* adv = NimBLEDevice::getAdvertising();
+      if (adv && !adv->isAdvertising()) adv->start();
+    }
+    return;
+  }
+  if (!server || !server->disconnect(handle)) {
+    std::lock_guard<std::mutex> lock(guard);
+    reconnecting = false;
+  }
 }
 } // namespace gofa
 #endif

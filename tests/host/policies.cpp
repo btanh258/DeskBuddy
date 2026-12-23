@@ -93,6 +93,15 @@ int main() {
   idleResponse.nextByte = ticks + 30;
   idleResponse.startRequest(100);
   assert(idleResponse.readBytes(body, 2) == 0 && ticks == 32);
+  // ArduinoJson requests one byte at a time through the Stream interface.
+  // A gap between TLS records must not be mistaken for EOF.
+  BoundedHttpClient<SplitResponse> release;
+  release.startRequest(100);
+  SplitResponse& stream = release;
+  for (int i = 0; i < 4; ++i) assert(stream.readBytes(body + i, 1) == 1);
+  assert(!strcmp(body, "ABCD") && ticks == 47);
+  release.stop();
+  assert(stream.readBytes(body, 1) == 0 && ticks == 47);
   ticks = 0;
   PollBackoff retries;
   for (const uint32_t expected : {2000, 4000, 8000, 16000, 32000, 60000, 60000})

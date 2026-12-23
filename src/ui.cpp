@@ -1807,7 +1807,7 @@ void rebuildPage() {
     hidden(headerPanel, true);
     lv_obj_set_y(body, 0);
     lv_obj_set_height(body, height);
-    auto* exitButton = gofa::build(body, vietnamese());
+    auto* exitButton = gofa::build(body, vietnamese(), [](lv_event_t*) { gofa::requestReconnect(); });
     bind(exitButton, LV_EVENT_SHORT_CLICKED, OpenPage, Home);
     hudActive = true;
     gofa::render(gofa::snapshot(), millis());

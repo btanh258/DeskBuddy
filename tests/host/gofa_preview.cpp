@@ -33,7 +33,8 @@ int main() {
   lv_disp_drv_register(&dr);
   auto* page = lv_scr_act();
   lv_obj_remove_style_all(page);
-  auto* exit = build(page, true);
+  static unsigned retries = 0;
+  auto* exit = build(page, true, [](lv_event_t*) { ++retries; });
   Data d;
   strcpy(d.mac, "AA:BB:CC:DD:EE:FF");
   frame(d, "setup.ppm");
@@ -69,7 +70,18 @@ int main() {
   d.meters = 1250;
   frame(d, "over.ppm");
   frame(d, "stale.ppm", 5000);
+  lv_point_t retryPoint = {220, 190};
+  auto* retryButton = lv_indev_search_obj(page, &retryPoint);
+  assert(retryButton && retryButton != exit);
+  lv_event_send(retryButton, LV_EVENT_SHORT_CLICKED, nullptr);
+  assert(retries == 1);
   assert(d.stale(5000) && !d.stale(4999));
+  const uint8_t resumed[] = {8, 60};
+  assert(decode(d, 0x3031, resumed, sizeof resumed, 65000));
+  assert(!d.stale(65000) && !d.speeding(65000));
+  render(d, 65000);
+  lv_refr_now(nullptr);
+  assert(lv_indev_search_obj(page, &retryPoint) != retryButton);
   assert(receive(0x3038, {8, 4}));
   assert(!d.next[0] && !d.road[0] && !d.maneuver && !d.meters);
   d.speedAt = UINT32_MAX - 999;

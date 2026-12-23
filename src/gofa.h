@@ -29,7 +29,7 @@ struct Data {
     return limitId == 11 ? 120 : limitId >= 3 && limitId <= 10 ? int(limitId * 10) : -1;
   }
   bool stale(uint32_t now) const {
-    return speed >= 0 && uint32_t(now - speedAt) >= 5000;
+    return link == Link::Connected && uint32_t(now - speedAt) >= 5000;
   }
   bool speeding(uint32_t now) const {
     if (link != Link::Connected || speed <= 0 || stale(now)) return false;
@@ -42,5 +42,10 @@ bool prepare();
 bool start();
 void stop();
 Data snapshot();
-unsigned packetStatus();
+struct PacketStatus {
+  unsigned flags = 0, packets = 0, speeds = 0, idleSeconds = 0, speedIdleSeconds = 0;
+};
+PacketStatus packetStatus();
+void requestReconnect();
+void pollReconnect();
 } // namespace gofa
