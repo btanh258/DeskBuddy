@@ -1,0 +1,130 @@
+#ifdef DESKBUDDY_GOFA
+#include "gofa.h"
+#include "gofa_wire.h"
+#include <Arduino.h>
+#include <NimBLEDevice.h>
+#include <esp_mac.h>
+#include <mutex>
+#include "version.h"
+#if __has_include("gofa.local.h")
+#include "gofa.local.h"
+#endif
+#ifndef GOFA_UUID_PREFIX
+#define GOFA_UUID_PREFIX ""
+#endif
+#ifndef GOFA_WIRE_CONFIRMED
+#define GOFA_WIRE_CONFIRMED 0
+#endif
+
+// Arduino-ESP32 may otherwise release the controller's memory at boot.
+extern "C" bool bleInUse(void) { return true; }
+
+namespace gofa {
+namespace {
+Data current;
+std::mutex guard;
+bool running = false;
+char uuid[37]{};
+constexpr char name[] = "HUD_DeskBuddy";
+constexpr uint16_t inputs[] = {0x3030, 0x3031, 0x3032, 0x3033, 0x3038, 0x3039};
+
+class Callbacks final : public NimBLEServerCallbacks, public NimBLECharacteristicCallbacks {
+  void onConnect(NimBLEServer*, NimBLEConnInfo&) override {
+    std::lock_guard<std::mutex> lock(guard);
+    current.reset(Link::Connected);
+  }
+  void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int) override {
+    std::lock_guard<std::mutex> lock(guard);
+    current.reset(Link::Lost);
+  }
+  void onWrite(NimBLECharacteristic* c, NimBLEConnInfo&) override {
+    auto v = c->getValue();
+    std::lock_guard<std::mutex> lock(guard);
+    if (current.link != Link::Connected) return;
+    for (auto id : inputs) if (c->getUUID() == NimBLEUUID(id)) {
+      decode(current, id, v.data(), v.size(), millis());
+      break;
+    }
+  }
+} callbacks;
+
+bool serve(const char* uuid) {
+  if (!NimBLEDevice::init(name)) return false;
+  running = true;
+  if (!NimBLEDevice::setMTU(185) ||
+      strcasecmp(NimBLEDevice::getAddress().toString().c_str(), current.mac) != 0) return false;
+  auto* server = NimBLEDevice::createServer();
+  if (!server) return false;
+  server->setCallbacks(&callbacks, false);
+  server->advertiseOnDisconnect(true);
+  auto* info = server->createService("180A");
+  auto* hud = server->createService("2A60");
+  if (!info || !hud) return false;
+  const struct { const char *uuid, *value; } details[] = {
+      {"2A26", DESKBUDDY_VERSION}, {"2A27", "JC2432W328C"}, {"2A24", "DeskBuddy"}, {"2A3F", "0x00"}};
+  for (auto& field : details) {
+    auto* ch = info->createCharacteristic(field.uuid, NIMBLE_PROPERTY::READ);
+    if (!ch) return false;
+    ch->setValue(field.value);
+  }
+  for (auto id : inputs) {
+    auto* ch = hud->createCharacteristic(NimBLEUUID(id), NIMBLE_PROPERTY::WRITE, 182);
+    if (!ch) return false;
+    ch->setCallbacks(&callbacks);
+  }
+  if (!info->start() || !hud->start()) return false;
+  auto* adv = NimBLEDevice::getAdvertising();
+  NimBLEAdvertisementData ad, scan;
+  adv->enableScanResponse(true);
+  return ad.setFlags(0x06) && ad.addServiceUUID(uuid) && scan.setName(name) &&
+         adv->setAdvertisementData(ad) && adv->setScanResponseData(scan) && adv->start();
+}
+} // namespace
+
+void stop() {
+  if (running) {
+    NimBLEDevice::stopAdvertising();
+    // Only destroy callbacks and GATT objects after the host task stops.
+    if (NimBLEDevice::deinit(false)) {
+      NimBLEDevice::deinit(true);
+      running = false;
+    }
+  }
+  std::lock_guard<std::mutex> lock(guard);
+  current = {};
+}
+bool prepare() {
+  std::lock_guard<std::mutex> lock(guard);
+  current = {};
+  uint8_t addr[6]{};
+  if (esp_read_mac(addr, ESP_MAC_BT) != ESP_OK) { current.link = Link::Error; return false; }
+  snprintf(current.mac, sizeof(current.mac), "%02X:%02X:%02X:%02X:%02X:%02X",
+           addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]);
+  // No advertising or live interpretation until GOFA supplies both pieces.
+  // Keep the BLE path linked for measurement. Missing configuration never
+  // interrupts Wi-Fi, advertises a dummy identifier or enables the test schema.
+  static const char* volatile prefixSetting = GOFA_UUID_PREFIX;
+  static const volatile bool confirmed = GOFA_WIRE_CONFIRMED;
+  const char* prefix = prefixSetting;
+  if (!confirmed || strlen(prefix) != 23) return false;
+  for (int i = 0; i < 23; ++i) {
+    if ((i == 8 || i == 13 || i == 18) ? prefix[i] != '-' : !isxdigit((unsigned char)prefix[i])) return false;
+  }
+  snprintf(uuid, sizeof(uuid), "%s-%02X%02X%02X%02X%02X%02X", prefix,
+           addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]);
+  current.link = Link::Waiting;
+  return true;
+}
+bool start() {
+  if (!running && serve(uuid)) return true;
+  stop();
+  std::lock_guard<std::mutex> lock(guard);
+  current.link = Link::Error;
+  return false;
+}
+Data snapshot() {
+  std::lock_guard<std::mutex> lock(guard);
+  return current;
+}
+} // namespace gofa
+#endif

@@ -36,6 +36,10 @@
 #include "ui.h"
 #include "ui_language.h"
 #include "version.h"
+#ifdef DESKBUDDY_GOFA
+#include "gofa.h"
+#include "gofa_session.h"
+#endif
 
 PrinterData g_printerCache;
 
@@ -768,6 +772,17 @@ class NetworkService {
         profileCommand(waited, profileClock() - started);
 #endif
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
+#ifdef DESKBUDDY_GOFA
+      } else if (gofa::session.pending()) {
+        // The network worker owns both radios. Never suspend OTA, the portal,
+        // a pending device confirmation or an active HTTP/TLS transaction.
+        if (firmwareBusy || portal || fallbackPending || sleep != NightSleepMode::None ||
+            lightReadbacks || purifierConfirmLeft || verifyPrinterCommand || pendingIdleOff.idlePowerPrompt) {
+          gofa::session.refuse();
+        } else if (!internetBusy && gofa::session.claim()) {
+          runHud();
+        }
+#endif
       } else if (nightSleepCanPauseNetwork(sleep, firmwareBusy, portal, internetBusy)) {
         // Hand off between network operations so sleep cannot interrupt an update.
         if (!online && (lightReadbacks || purifierConfirmLeft || verifyPrinterCommand)) {
@@ -1080,7 +1095,50 @@ class NetworkService {
   }
 #endif
 
+#ifdef DESKBUDDY_GOFA
+  bool resumePending = false;
+  uint32_t nextResume = 0;
+
+  void runHud() {
+    disconnect();
+    releaseMusicStream();
+    WiFi.setAutoReconnect(false);
+    const bool off = WiFi.mode(WIFI_OFF);
+    const bool started = off && gofa::session.active() && gofa::start();
+    if (started) {
+      while (gofa::session.active()) delay(25);
+      gofa::stop();
+    }
+    resumeWifi();
+    gofa::session.restored(!started);
+  }
+
+  void resumeWifi() {
+    // WiFi.mode(OFF) destroys the driver. Restore the selected profile without
+    // copying fallback credentials into the user's persistent Wi-Fi storage.
+    if (WiFi.mode(WIFI_STA)) {
+      resumePending = false;
+      if (brownoutRecovery) WiFi.setTxPower(WIFI_POWER_8_5dBm);
+      WiFi.setAutoReconnect(true);
+      if (fallbackInRam && esp_wifi_set_storage(WIFI_STORAGE_RAM) == ESP_OK) {
+        const auto& config = deviceConfig();
+        WiFi.begin(config.wifiSsid, config.wifiPassword);
+      } else {
+        fallbackInRam = false;
+        WiFi.begin();
+      }
+    } else {
+      resumePending = true;
+      nextResume = millis() + 3000;
+      wifiStatus("Wi-Fi disconnected");
+    }
+  }
+#endif
+
   void maintainConnection() {
+#ifdef DESKBUDDY_GOFA
+    if (resumePending && !portalActive() && due(millis(), nextResume)) resumeWifi();
+#endif
 #ifndef DESKBUDDY_WOKWI
     if (portalActive()) {
       const bool connectedWithNewCredentials = manager.process();
@@ -2047,11 +2105,25 @@ void networkLoop(void*) {
   services.run();
 }
 bool queueCommand(const Command& command) {
+#ifdef DESKBUDDY_GOFA
+  if (!gofa::session.idle()) return false;
+#endif
   if (!commands || xQueueSend(commands, &command, 0) != pdTRUE) return false;
   wakeNetworkTask();
   return true;
 }
 }  // namespace
+
+#ifdef DESKBUDDY_GOFA
+bool gofa::requestHud() {
+  if (!session.idle()) return false;
+  if (!prepare()) return true;  // MAC/setup screen works even without a network.
+  if (!networkStarted.load() || firmwareBootPending() || sleepRequested.load() != NightSleepMode::None ||
+      !session.request()) return false;
+  wakeNetworkTask();
+  return true;
+}
+#endif
 
 bool networkRequest(NetworkAction action, int a, int b, int c) {
   if (action == NetworkAction::PrinterPause || action == NetworkAction::PrinterCancel ||

@@ -1,4 +1,9 @@
 #include "ui.h"
+#ifdef DESKBUDDY_GOFA
+#include "gofa_view.h"
+#include "gofa_alert.h"
+#include "gofa_session.h"
+#endif
 #include "lunar_calendar.h"
 #include "ui_icons.h"
 #include "ui_language.h"
@@ -53,6 +58,9 @@ Page adjacentTab(Page page, int direction) {
 }
 
 enum class View { Main, Music, Weather, Purifier, Hourly, Daily, Bulb, BulbPresets, BulbTimer, Terrarium, FishTank, Plug, PrintDetails,
+#ifdef DESKBUDDY_GOFA
+                  Gofa,
+#endif
                   WorkReminders, Medicine, Stopwatch, Alarms, Presets, Display, Wifi, Update, SleepSettings, Language, ForecastModelSettings };
 constexpr bool isTimerTab(View tab) {
   return tab == View::Main || tab == View::Stopwatch || tab == View::Alarms;
@@ -965,6 +973,12 @@ void buildTabBar() {
                                  (symbolFont.line_height - symbolFont.base_line);
       pageIcon(tab, page, iconX, iconY - baselineOffset, selected);
     } else pageIcon(tab, page, iconX, iconY, selected);
+#ifdef DESKBUDDY_GOFA
+    if (page == Home) {
+      bind(tab, LV_EVENT_SHORT_CLICKED, OpenPage, page);
+      bind(tab, LV_EVENT_LONG_PRESSED, OpenView, static_cast<int>(View::Gofa));
+    } else
+#endif
     bind(tab, LV_EVENT_CLICKED, OpenPage, page);
     box(tab, 0, 0, tabWidth, 1, raised);
   }
@@ -1787,6 +1801,25 @@ void rebuildPage() {
   stopwatchRenderedHundredths = -1;
   lv_obj_clean(body);
   fields = Fields{};
+#ifdef DESKBUDDY_GOFA
+  static bool hudActive = false;
+  if (view == View::Gofa) {
+    hidden(headerPanel, true);
+    lv_obj_set_y(body, 0);
+    lv_obj_set_height(body, height);
+    auto* exitButton = gofa::build(body, vietnamese());
+    bind(exitButton, LV_EVENT_SHORT_CLICKED, OpenPage, Home);
+    hudActive = true;
+    gofa::render(gofa::snapshot(), millis());
+    return;
+  }
+  if (hudActive) {
+    gofa::updateAudio({}, millis());
+    gofa::session.leave();
+    hudActive = false;
+    lastTouchAt = lastNightActivityAt = millis();
+  }
+#endif
   const bool showTabs = active != Timer && view == View::Main;
   hidden(headerPanel, showTabs);
   const int top = showTabs ? bodyTop - tabBarHeight : bodyTop;
@@ -2185,6 +2218,15 @@ void interact(lv_event_t* event) {
           lv_indev_wait_release(lv_indev_get_act());
         }
         if (target == View::BulbTimer) bulbTimerReturn = view;
+#ifdef DESKBUDDY_GOFA
+        if (target == View::Gofa) {
+          if (!gofa::requestHud()) {
+            uiShowToast("Network busy. Try again.", ToastSound::Silent);
+            break;
+          }
+          active = Home;
+        }
+#endif
         if (active == Timer && isTimerTab(target)) timerTab = target;
         view = target;
         rebuild = true;
@@ -2577,6 +2619,20 @@ uint32_t uiTick() {
   if (!backlightSleeping && fields.stopwatch && g_timer.swRunning && now - stopwatchPaintAt >= LV_DISP_DEF_REFR_PERIOD)
     updateStopwatch(now);
   const uint32_t nextLvgl = lv_timer_handler();
+#ifdef DESKBUDDY_GOFA
+  static uint32_t hudRefreshAt = 0;
+  const bool hudRefused = view == View::Gofa && gofa::session.refused();
+  if (hudRefused) pendingPage = Home;
+  if (view == View::Gofa && !rebuild) {
+    const auto data = gofa::snapshot();
+    const auto sampledAt = millis();
+    gofa::updateAudio(data, sampledAt);
+    if (now - hudRefreshAt >= 100) {
+      gofa::render(data, sampledAt);
+      hudRefreshAt = now;
+    }
+  }
+#endif
   refreshPreviewHighlight();
   if (pendingPage >= 0) {
     const auto page = static_cast<Page>(pendingPage);
@@ -2591,6 +2647,9 @@ uint32_t uiTick() {
   if (rebuild) {
     rebuild = false;
     rebuildPage();
+#ifdef DESKBUDDY_GOFA
+    if (hudRefused) uiShowToast("Network busy. Try again.", ToastSound::Silent);
+#endif
   }
   if (printConfirm != PrintConfirm::None && millis() - printConfirmAt >= PrintConfirmMs)
     clearPrinterConfirmation();
@@ -2666,6 +2725,9 @@ uint32_t uiTick() {
   if (ringing || wasRinging) lastTouchAt = audioNow;
   wasRinging = ringing;
   const uint32_t timeout = static_cast<uint32_t>(uiAwakeSeconds()) * 1000;
+#ifdef DESKBUDDY_GOFA
+  if (view != View::Gofa)
+#endif
   if (timeout && !backlightSleeping && !touchDown && notificationWake.canDim(millis(), lastTouchAt, timeout)) {
     backlightSleeping = true;
     backlightOffAt = millis();
@@ -2685,6 +2747,9 @@ bool uiViewingDevices() { return active == Lights; }
 bool uiViewingPrinterDetails() { return active == Printer && view != View::Main; }
 bool uiViewingPrinter() { return active == Printer; }
 HomeView uiHomeView() {
+#ifdef DESKBUDDY_GOFA
+  if (view == View::Gofa) return HomeView::Hidden;
+#endif
   if (active != Home) return HomeView::Hidden;
   return view == View::Music ? HomeView::Music : HomeView::Forecast;
 }
@@ -2706,6 +2771,9 @@ bool uiInactiveForNightSleep(uint32_t now) {
 }
 
 bool uiBlocksScheduledSleep(bool settingsIdle) {
+#ifdef DESKBUDDY_GOFA
+  if (view == View::Gofa) return true;
+#endif
   // The UI and any unsaved draft disappear only on successful deep sleep.
   if ((!settingsIdle && (timeEditor || sleepActions || soundMenu)) || workBreakActive()) return true;
   // A printer notice may be on top of a reminder that must keep the device awake.

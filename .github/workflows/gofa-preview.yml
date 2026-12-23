@@ -1,0 +1,65 @@
+name: GOFA preview
+on:
+  push:
+    tags: ["gofa-v*"]
+permissions:
+  contents: read
+jobs:
+  cyd:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check version and configuration
+        run: |
+          version=$(awk '/^#define DESKBUDDY_VERSION / {gsub(/"/, "", $3); print $3}' include/version.h)
+          test "gofa-v$version" = "$GITHUB_REF_NAME"
+          test ! -e include/config.h
+          test ! -e include/gofa.local.h
+          test ! -e include/ota_public_key.local.h
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Test policies, audio and OTA
+        run: |
+          python -m unittest discover -s tests
+          g++ -std=c++17 -I tests/host -I src -I include tests/host/policies.cpp src/reminders.cpp src/device_config.cpp src/local_preferences.cpp src/lunar_calendar.cpp -o "$RUNNER_TEMP/policies"
+          "$RUNNER_TEMP/policies"
+          mkdir -p .pio/host
+          g++ -std=c++17 -Isrc tests/host/gofa_tones.cpp -o "$RUNNER_TEMP/gofa-tones"
+          "$RUNNER_TEMP/gofa-tones"
+      - name: Prepare public key
+        env:
+          OTA_SIGNING_KEY: ${{ secrets.DESKBUDDY_OTA_SIGNING_KEY }}
+        run: |
+          test -n "$OTA_SIGNING_KEY"
+          printf '%s\n' "$OTA_SIGNING_KEY" | openssl pkey -pubout -out "$RUNNER_TEMP/public.pem"
+          {
+            printf '#pragma once\nconstexpr char OtaPublicKeyPem[] = R"PEM('
+            cat "$RUNNER_TEMP/public.pem"
+            printf ')PEM";\n'
+          } > include/ota_public_key.local.h
+      - name: Build CYD with GOFA
+        run: |
+          pip install platformio
+          pio run -c platformio.gofa.ini -e desk-buddy-gofa-test
+          python tools/gofa_check.py .pio/build/desk-buddy-gofa-test/firmware.bin
+      - name: Sign and verify
+        env:
+          OTA_SIGNING_KEY: ${{ secrets.DESKBUDDY_OTA_SIGNING_KEY }}
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/deskbuddy-preview.pem"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$OTA_SIGNING_KEY" > "$key"
+          python tools/firmware_package.py sign .pio/build/desk-buddy-gofa-test/firmware.bin "$key" firmware.bin --universal
+          python tools/firmware_package.py verify firmware.bin "$RUNNER_TEMP/public.pem" --version "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gofa-cyd
+          path: firmware.bin
+          if-no-files-found: error
+          retention-days: 7

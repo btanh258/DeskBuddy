@@ -6,18 +6,44 @@
 #define LV_COLOR_DEPTH 16
 #define LV_MEM_SIZE (44U * 1024U)
 #define LV_MEM_ADR 0
+#if defined(DESKBUDDY_GOFA) && defined(ESP_PLATFORM)
+// Allocate the same TLSF pool at lv_init(), before the network tasks start.
+// The ESP32 heap can use DRAM outside the statically addressable BSS area.
+#define LV_MEM_POOL_INCLUDE "gofa_lv_pool.h"
+#define LV_MEM_POOL_ALLOC gofaLvPool
+#endif
 #define LV_USE_PERF_MONITOR 0
 #define LV_USE_LOG 0
+#ifdef DESKBUDDY_GOFA
+// DeskBuddy positions widgets explicitly, including the HUD.
+#define LV_USE_GRID 0
+#define LV_USE_FLEX 0
+#define LV_USE_WIN 0
+#define LV_USE_LIST 0
+#define LV_USE_MENU 0
+#define LV_USE_MSGBOX 0
+#define LV_USE_TABVIEW 0
+#define LV_USE_CALENDAR 0
+#define LV_FONT_MONTSERRAT_12 0
+#define LV_FONT_MONTSERRAT_14 0
+#define LV_FONT_MONTSERRAT_16 0
+#define LV_FONT_MONTSERRAT_20 0
+#define LV_FONT_MONTSERRAT_28_COMPRESSED 0
+#define LV_FONT_CUSTOM_DECLARE LV_FONT_DECLARE(lv_font_montserrat_12) LV_FONT_DECLARE(lv_font_montserrat_14) \
+    LV_FONT_DECLARE(lv_font_montserrat_16) LV_FONT_DECLARE(lv_font_montserrat_20) \
+    LV_FONT_DECLARE(lv_font_montserrat_28_compressed) LV_FONT_DECLARE(lv_font_montserrat_48)
+#else
 #define LV_FONT_MONTSERRAT_12 1
 #define LV_FONT_MONTSERRAT_14 1
 #define LV_FONT_MONTSERRAT_16 1
 #define LV_FONT_MONTSERRAT_20 1
+#define LV_FONT_MONTSERRAT_28_COMPRESSED 1
+#define LV_FONT_CUSTOM_DECLARE LV_FONT_DECLARE(lv_font_montserrat_48)
+#endif
 #define LV_FONT_MONTSERRAT_24 0
 #define LV_FONT_MONTSERRAT_28 0
-#define LV_FONT_MONTSERRAT_28_COMPRESSED 1
 #define LV_FONT_MONTSERRAT_32 0
 #define LV_FONT_MONTSERRAT_48 0
-#define LV_FONT_CUSTOM_DECLARE LV_FONT_DECLARE(lv_font_montserrat_48)
 #define LV_FONT_DEFAULT &lv_font_montserrat_14
 #define LV_USE_FONT_COMPRESSED 1
 #define LV_USE_ARC 1

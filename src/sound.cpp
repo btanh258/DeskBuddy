@@ -1,6 +1,10 @@
 #include "data.h"
 #include "device_config.h"
 #include "sound_wave.h"
+#ifdef DESKBUDDY_GOFA
+#include "gofa_alert.h"
+#include "gofa_tones.h"
+#endif
 #include <Preferences.h>
 #include <driver/rmt_tx.h>
 #include <algorithm>
@@ -238,9 +242,16 @@ void audioTask(void*) {
   for (;;) {
     if (xQueueReceive(commands, &command, portMAX_DELAY) != pdTRUE) continue;
     if (command.pattern) {
-      const int gain = volumeGain[volumeStep.load()];
+      auto step = volumeStep.load();
+#ifdef DESKBUDDY_GOFA
+      if (command.pattern == &gofa::overspeedCue) step = gofa::alertVolume(step);
+#endif
+      const int gain = volumeGain[step];
       bool ready = true;
       if (command.pattern->notes && !command.preview &&
+#ifdef DESKBUDDY_GOFA
+          command.pattern != &gofa::overspeedCue &&
+#endif
           (!warm || millis() - lastOutputMs >= coldAfterMs)) {
         Note wake = command.pattern->notes[0];
         wake.samples = 300 * (SampleRate / 1000);
@@ -287,6 +298,18 @@ void startLoop(const Pattern& pattern) {
 }
 
 }  // namespace
+
+#ifdef DESKBUDDY_GOFA
+void gofa::updateAudio(const Data& data, uint32_t now) {
+  static Overspeed alert;
+  const auto action = alert.update(data, now);
+  const auto* cue = &overspeedCue;
+  if (action == Action::Stop && active == cue) play(nullptr);
+  // Never enqueue a stale warning behind a reminder or interrupt an alarm.
+  if (action == Action::Play && commands && soundEnabled() && !repeating && !pending &&
+      (!active || active == &tapCue || active == &menuOpenCue)) play(cue);
+}
+#endif
 
 bool soundBegin() {
   Preferences settings;

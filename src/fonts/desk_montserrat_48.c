@@ -15,7 +15,9 @@
     #define LV_FONT_MONTSERRAT_48 1
 #endif
 
-#if !LV_FONT_MONTSERRAT_48
+#ifdef DESKBUDDY_GOFA
+#include "gofa_fonts.inc"
+#elif !LV_FONT_MONTSERRAT_48
 
 /*-----------------
  *    BITMAPS
