@@ -1,10 +1,10 @@
-# Thử GOFA trên DeskBuddy 2.6.9
+# GOFA HUD trên DeskBuddy 2.7.0
 
-Dùng **Settings → Update → Open web OTA** và tải lên tệp `firmware.bin` đã ký từ máy cùng mạng. Giữ nguồn ổn định đến lúc khởi động lại. Cần phiên bản cao hơn bản đã cài. Workflow GOFA preview ký riêng từ thẻ `gofa-vX.Y.Z`, không thay đổi bản Latest.
+Vào **Settings → Update → Check update** để tìm bản mới. Nếu máy dùng 2.6.5 và không truy cập được GitHub, tải `firmware.bin` từ [bản 2.7.0](https://github.com/btanh258/DeskBuddy/releases/tag/v2.7.0), mở **Open web OTA** rồi gửi tệp từ máy cùng mạng. Giữ nguồn ổn định đến lúc khởi động lại. OTA chỉ nhận phiên bản cao hơn bản đã cài. Đóng Web OTA và quay về Home để tiếp tục điều khiển Nest Mini.
 
 [Mở demo ngoại tuyến](gofa-demo.html) để xem các trạng thái HUD và nghe mẫu B. MAC và dữ liệu trong demo đều là ví dụ.
 
-## Kết nối thử
+## Kết nối điện thoại
 
 1. Đăng ký MAC Bluetooth của bo theo [hướng dẫn GOFA](https://hud.platform.gofa.vn/docs#2-ket-noi-hud-voi-ung-dung-gofa). Chờ duyệt.
 2. Giữ Home để vào HUD. Máy chờ tác vụ mạng kết thúc rồi khởi động lại một lần để dành bộ nhớ cho BLE. Máy tự đóng cửa sổ Web OTA đang chờ. Đợi cập nhật hoàn tất và đóng trang cấu hình trước khi thử.

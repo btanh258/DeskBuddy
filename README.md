@@ -1,10 +1,10 @@
 # DeskBuddy
 
-DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết, lịch âm và thông tin nhạc từ Nest Mini, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL hiển thị ngang ở độ phân giải 320 × 240. Chọn **English** hoặc **Tiếng Việt** trong **Settings → System → Language**. Bản phát hành chính thức là **2.6.4**.
+DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết, lịch âm và thông tin nhạc từ Nest Mini, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL hiển thị ngang ở độ phân giải 320 × 240. Chọn **English** hoặc **Tiếng Việt** trong **Settings → System → Language**. Bản phát hành chính thức là **2.7.0**.
 
 ![Giao diện sáng của năm tab và màn hình Hẹn giờ với dữ liệu mẫu](docs/navigation-pages.png)
 
-[Thanh điều hướng ở giao diện sáng và tối](docs/navigation-day-night.png) · [Bản phát hành 2.6.4](https://github.com/btanh258/DeskBuddy/releases/tag/v2.6.4)
+[Thanh điều hướng ở giao diện sáng và tối](docs/navigation-day-night.png) · [Bản phát hành 2.7.0](https://github.com/btanh258/DeskBuddy/releases/tag/v2.7.0)
 
 ## Sáu màn hình
 
@@ -21,17 +21,23 @@ Chạm tab hoặc vuốt ngang theo thứ tự **Thiết bị → Máy in 3D →
 
 Trong **Settings → Sleep mode**, nút **Awake** chuyển giữa **5s**, **10s**, **15s**, **30s** và **Always**. Khi hết thời gian chờ, đèn nền tắt còn bộ đếm và lời nhắc tiếp tục chạy. Chạm một lần để bật lại đèn nền. Máy mới dùng 30 giây. Máy nâng cấp giữ lựa chọn trước đó, kể cả **Always**.
 
+## GOFA HUD
+
+Giữ biểu tượng **Home** để chuyển sang HUD. Máy khởi động lại một lần, tạm dừng Wi-Fi và quảng bá **HUD_DeskBuddy** qua Bluetooth. Đăng ký MAC Bluetooth của bo rồi kết nối từ ứng dụng GOFA khi xe đang đỗ. Bấm **Thoát** để trở về DeskBuddy và nối lại Wi-Fi. Không cần thẻ nhớ.
+
+[Hướng dẫn kết nối và xử lý khi thiếu dữ liệu](docs/GOFA.md) · [Tải demo ngoại tuyến](https://github.com/btanh258/DeskBuddy/releases/download/v2.7.0/gofa-demo.html)
+
 ## Build và nạp lên CYD
 
 Cấu hình mặc định dùng **JC2432W328C**, flash **4 MB**, màn hình **ST7789** và cảm ứng **CST816/CST820**. Dùng VS Code với PlatformIO hoặc PlatformIO Core từ thư mục chứa `platformio.ini`. Các biến thể dùng ILI9341 có hướng dẫn riêng. [Thiết lập phần cứng và sơ đồ chân](docs/SETUP.md)
 
 ```powershell
-pio run -e desk-buddy-cyd
-pio run -e desk-buddy-cyd -t upload
+pio run -c platformio.gofa.ini -e desk-buddy-gofa-test
+pio run -c platformio.gofa.ini -e desk-buddy-gofa-test -t upload
 pio device monitor -b 115200
 ```
 
-Nạp lần đầu qua USB để PlatformIO ghi bootloader và bảng phân vùng. Khi **DeskBuddy-Setup** xuất hiện, dùng khóa đang hiện trên màn hình CYD để vào mạng. Web OTA và GitHub OTA cần bản firmware có khóa công khai và gói cập nhật cùng chữ ký. [Thiết lập Wi-Fi và cập nhật firmware](docs/SETUP.md)
+Môi trường `desk-buddy-gofa-test` là cấu hình CYD có GOFA dùng cho bản 2.7.0. Cấu hình `desk-buddy-cyd` trong `platformio.ini` vẫn dành cho bản không có HUD. Nạp lần đầu qua USB để PlatformIO ghi bootloader và bảng phân vùng. Khi **DeskBuddy-Setup** xuất hiện, dùng khóa đang hiện trên màn hình CYD để vào mạng. Web OTA và GitHub OTA cần bản firmware có khóa công khai và gói cập nhật cùng chữ ký. [Thiết lập Wi-Fi và cập nhật firmware](docs/SETUP.md)
 
 ## Cấu hình thiết bị và dịch vụ
 
@@ -59,7 +65,7 @@ Trong VS Code, chạy **Wokwi: Start Simulator**. Có thể bấm chạm hoặc 
 
 - Đưa lên mã nguồn, `include/config.h.example`, `.gitignore`, tài liệu, ảnh xem trước, sơ đồ Wokwi và workflow trong `.github/workflows/`. Kiểm tra danh sách file đã stage trước khi commit. Giữ `include/config.h`, `.pio/`, binary build cục bộ và dữ liệu thiết bị riêng ngoài Git.
 - Workflow **Build** biên dịch cả CYD và Wokwi khi push hoặc mở pull request. Workflow **Sim test** tự chạy khi push lên `main` hoặc mở pull request và cần `WOKWI_CLI_TOKEN` trong **GitHub Actions Secrets**.
-- Để phát hành bản mới, dùng tag `vX.Y.Z` khớp với `include/version.h`. Workflow **Release** build từ cấu hình mẫu, ký gói OTA và đính kèm cả gói ký lẫn binary CYD. [Cấu hình khóa phát hành](docs/RUNNER.md)
+- Để phát hành bản mới, dùng tag `vX.Y.Z` khớp với `include/version.h`. Workflow **Release** build CYD có GOFA từ cấu hình mẫu, ký gói OTA và đính kèm cả gói ký lẫn binary CYD. [Cấu hình khóa phát hành](docs/RUNNER.md)
 
 [Chi tiết GitHub Actions](docs/RUNNER.md)
 
