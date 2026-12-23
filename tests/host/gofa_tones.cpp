@@ -3,12 +3,26 @@
 #include "gofa_alert.h"
 #include "gofa_wire.h"
 #include "gofa_session.h"
+#include "gofa_profile.h"
 #include <cassert>
 #include <cstdio>
 
 int main() {
   using namespace gofa;
+  char mac[18], uuid[37];
+  const uint8_t address[] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
+  assert(identity(address, "00002a60-0000-1000-8000", mac, uuid));
+  assert(!strcmp(mac, "AA:BB:CC:DD:EE:FF") && !strcmp(uuid, "00002a60-0000-1000-8000-AABBCCDDEEFF"));
+  assert(!identity(address, "XXXXXXXX-XXXX-XXXX-XXXX", mac, uuid));
   Session s;
+  assert(!s.allowRestart());
+  assert(s.request() && s.allowRestart() && s.switching());
+  s.leave();
+  assert(!s.switching() && s.idle());
+  assert(s.request() && s.allowRestart());
+  s.refuse();
+  assert(s.refused());
+  s.leave();
   assert(s.request() && !s.request());
   s.leave();
   assert(!s.claim() && s.request());

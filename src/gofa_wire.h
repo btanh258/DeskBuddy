@@ -3,8 +3,8 @@
 #include <cstring>
 
 namespace gofa {
-// Prototype schema for the host fixtures ONLY. The public field table omits
-// field numbers and the speed encoding. Verify against GOFA's .proto first.
+// Experimental mapping in the published field order. The vendor has not
+// specified all field numbers or the speed encoding. Reject unknown layouts.
 struct Fields {
   uint32_t number[6]{};
   const uint8_t* bytes[6]{};
@@ -68,7 +68,11 @@ inline bool decode(Data& data, uint16_t id, const uint8_t* p, size_t size, uint3
       data.signs[1] = {v[4], v[5]};
       break;
     case 0x3031:
-      if (!f.read(p, size, 1) || v[1] > 399) return false;
+      if (!f.read(p, size, 1) || v[1] > 399) {
+        // Stop any prior warning rather than holding a rejected speed.
+        data.speed = -1;
+        return false;
+      }
       data.speed = int(v[1]);
       data.speedAt = now;
       break;

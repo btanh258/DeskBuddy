@@ -66,8 +66,9 @@ bool isNumber(JsonVariantConst value) { return value.is<float>() || value.is<int
 
 bool getWeatherJson(const String& url, JsonDocument& doc,
                     const JsonDocument& filter) try {
-  const std::unique_lock<std::mutex> lock(backgroundTlsMutex, std::try_to_lock);
-  if (!lock) return false;
+  // This is the HTTP worker, independent of the UI. An in-flight printer
+  // request should not count as a failed weather/AQI sample.
+  const std::lock_guard<std::mutex> lock(backgroundTlsMutex);
   BoundedHttpClient<WiFiClientSecure> client;
 #ifdef DESKBUDDY_WOKWI
   // Allow the simulated weather connection to obtain a date even while its clock is unset.
@@ -75,27 +76,35 @@ bool getWeatherJson(const String& url, JsonDocument& doc,
 #else
   client.useBuiltinCACertBundle();
 #endif
-  client.setHandshakeTimeout(4);
+  client.setHandshakeTimeout(8);
   HTTPClient http;
   http.useHTTP10(true);
   if (!http.begin(client, url)) return false;
-  http.setConnectTimeout(3500);
-  http.setTimeout(3500);
+  http.setConnectTimeout(6000);
+  http.setTimeout(6000);
 #ifdef DESKBUDDY_WOKWI
   if (!clockReady()) {
     const char* headers[] = {"Date"};
     http.collectHeaders(headers, 1);
   }
 #endif
-  client.startRequest(12000);
+  client.startRequest(18000);
   const int code = http.GET();
 #ifdef DESKBUDDY_WOKWI
   if (code > 0) seedSimulatorClock(http.header("Date").c_str());
 #endif
-  return code == HTTP_CODE_OK &&
-         !deserializeJson(doc, http.getStream(),
-                          DeserializationOption::Filter(filter));
+  if (code != HTTP_CODE_OK) {
+    char detail[72]{};
+    const int tls = client.lastError(detail, sizeof(detail));
+    Serial.printf("Climate HTTP=%d TLS=%d %s heap=%u largest=%u\n", code, tls, detail,
+                  static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
+    return false;
+  }
+  const auto err = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter));
+  if (err) Serial.printf("Climate JSON=%s heap=%u\n", err.c_str(), static_cast<unsigned>(ESP.getFreeHeap()));
+  return !err;
 } catch (const std::bad_alloc&) {
+  Serial.println("Climate low heap");
   return false;
 }
 

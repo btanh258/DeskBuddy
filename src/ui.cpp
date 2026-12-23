@@ -2502,6 +2502,9 @@ void uiSimReminderSnooze() {
 #endif
 
 void uiBegin(bool startDark) {
+#ifdef DESKBUDDY_GOFA
+  if (gofa::session.active()) view = View::Gofa;
+#endif
   night = useNightTheme(time(nullptr));
   panelBegin();
   backlightSleeping = startDark;

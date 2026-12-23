@@ -55,6 +55,8 @@ int main() {
   assert(!receive(0x3038, {8, 2, 18, 2, 0xE1, 0xBB}));
   assert(!receive(0x3038, {26, 49, 1}));
   assert(!receive(0x3031, {8, 255, 255, 255, 255, 31}));
+  assert(d.speed == -1 && !d.speeding(0));
+  assert(receive(0x3031, {8, 58}));
   assert(!receive(0x3039, {10, 2, 8, 24}));
   assert(!receive(0x3030, {8, 2, 16, 128}));
   assert(d.speed == 58 && d.limit() == 60 && d.state == 2 && !strcmp(d.next, "Lê Lợi"));

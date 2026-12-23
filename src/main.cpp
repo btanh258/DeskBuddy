@@ -37,6 +37,8 @@
 #include "ui_language.h"
 #include "version.h"
 #ifdef DESKBUDDY_GOFA
+#include <esp32-hal-bt.h>
+#include <sys/time.h>
 #include "gofa.h"
 #include "gofa_session.h"
 #endif
@@ -44,6 +46,49 @@
 PrinterData g_printerCache;
 
 namespace {
+#ifdef DESKBUDDY_GOFA
+// The ESP32 controller pool cannot be reclaimed by BLE once released to
+// the heap. Request exactly one HUD boot, using the existing OTA image.
+struct HudBoot {
+  uint32_t magic, inverse, elapsed, fraction;
+  int64_t wall;
+  long total, left;
+  bool counting, paused, stopwatch;
+};
+constexpr uint32_t HudMagic = 0x48445536;
+RTC_NOINIT_ATTR HudBoot hudBoot;
+
+int64_t wallMillis() {
+  timeval tv{};
+  gettimeofday(&tv, nullptr);
+  return int64_t(tv.tv_sec) * 1000 + tv.tv_usec / 1000;
+}
+
+void restartForHud() {
+  persistUserState(true);
+  const auto now = millis();
+  hudBoot = {0, ~HudMagic, uint32_t(g_timer.swElapsedMs(now)), uint32_t(now - g_timer.cdLastTickMs),
+             wallMillis(), g_timer.cdTotalSec, g_timer.cdLeftSec, g_timer.cdRunning,
+             g_timer.cdPaused, g_timer.swRunning};
+  hudBoot.magic = HudMagic;
+  ESP.restart();
+}
+
+void restoreHudTimers() {
+  const auto now = millis();
+  const auto delta = wallMillis() - hudBoot.wall;
+  const uint32_t gap = delta >= 0 && delta < 60000 ? uint32_t(delta) : now;
+  g_timer.swAccumMs = hudBoot.elapsed;
+  g_timer.swRunning = hudBoot.stopwatch;
+  g_timer.swStartMs = now - gap;
+  g_timer.cdLeftSec = hudBoot.left;
+  g_timer.cdTotalSec = hudBoot.total;
+  g_timer.cdRunning = hudBoot.counting;
+  g_timer.cdPaused = hudBoot.paused;
+  g_timer.cdLastTickMs = now - gap - hudBoot.fraction;
+  g_timer.tick(now);
+}
+#endif
 constexpr uint32_t Second = 1000;
 constexpr uint32_t WeatherInterval = 15 * 60 * Second;
 constexpr uint32_t AirInterval = 30 * 60 * Second;
@@ -162,6 +207,7 @@ void internetLoop(void*) {
     profileInternetReport();
 #endif
     if (kind == InternetPoll::Weather) Serial.println(result.success ? "Forecast received" : "Forecast failed");
+    if (kind == InternetPoll::AirQuality) Serial.println(result.success ? "AQI received" : "AQI failed");
     xQueueSend(internetResults, &result, portMAX_DELAY);
     wakeNetworkTask();
   }
@@ -486,6 +532,10 @@ ReleaseAsset githubAsset(String& version) try {
   http.setRedirectLimit(4);
   const int responseCode = beginGithubGet(client, http, api + "/releases/latest") ? http.GET() : 0;
   if (responseCode != HTTP_CODE_OK) {
+    char detail[72]{};
+    const int tls = client.lastError(detail, sizeof(detail));
+    Serial.printf("GitHub HTTP=%d TLS=%d %s heap=%u largest=%u\n", responseCode, tls, detail,
+                  static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
     updateStatus(responseCode == HTTP_CODE_NOT_FOUND ? "No public GitHub release" : "GitHub release unavailable");
     return {};
   }
@@ -685,6 +735,19 @@ void installGithubUpdate(const ReleaseAsset& asset) {
 class NetworkService {
  public:
   void run() {
+#ifdef DESKBUDDY_GOFA
+    // Keep the existing UI, alarms and audio worker alive during the HUD
+    // session. Start Wi-Fi only after the controller has stopped.
+    if (!gofa::session.idle()) {
+      const bool started = gofa::session.active() && gofa::start();
+      if (started) {
+        while (gofa::session.active()) delay(20);
+        gofa::stop();
+      }
+      if (!btMemRelease(BT_MODE_BLE)) Serial.println("BLE release failed");
+      gofa::session.restored(!started);
+    }
+#endif
     web.begin();
     const bool wifiStarted = WiFi.mode(WIFI_STA);
     if (brownoutRecovery) WiFi.setTxPower(WIFI_POWER_8_5dBm);
@@ -779,8 +842,10 @@ class NetworkService {
         if (firmwareBusy || portal || fallbackPending || sleep != NightSleepMode::None ||
             lightReadbacks || purifierConfirmLeft || verifyPrinterCommand || pendingIdleOff.idlePowerPrompt) {
           gofa::session.refuse();
-        } else if (!internetBusy && gofa::session.claim()) {
-          runHud();
+        } else if (!internetBusy && gofa::session.allowRestart()) {
+          // The UI owns the timers and preferences. It can cancel until
+          // it has checkpointed them for the one-shot software restart.
+          while (gofa::session.switching()) delay(10);
         }
 #endif
       } else if (nightSleepCanPauseNetwork(sleep, firmwareBusy, portal, internetBusy)) {
@@ -1021,6 +1086,7 @@ class NetworkService {
     online = true;
     ++connectionGeneration;
     refreshDiscovery = true;
+    for (auto& read : climateReads) read.resume();
     printerRetry.reset();
     musicRetry.reset();
     const uint32_t now = millis();
@@ -1095,50 +1161,7 @@ class NetworkService {
   }
 #endif
 
-#ifdef DESKBUDDY_GOFA
-  bool resumePending = false;
-  uint32_t nextResume = 0;
-
-  void runHud() {
-    disconnect();
-    releaseMusicStream();
-    WiFi.setAutoReconnect(false);
-    const bool off = WiFi.mode(WIFI_OFF);
-    const bool started = off && gofa::session.active() && gofa::start();
-    if (started) {
-      while (gofa::session.active()) delay(25);
-      gofa::stop();
-    }
-    resumeWifi();
-    gofa::session.restored(!started);
-  }
-
-  void resumeWifi() {
-    // WiFi.mode(OFF) destroys the driver. Restore the selected profile without
-    // copying fallback credentials into the user's persistent Wi-Fi storage.
-    if (WiFi.mode(WIFI_STA)) {
-      resumePending = false;
-      if (brownoutRecovery) WiFi.setTxPower(WIFI_POWER_8_5dBm);
-      WiFi.setAutoReconnect(true);
-      if (fallbackInRam && esp_wifi_set_storage(WIFI_STORAGE_RAM) == ESP_OK) {
-        const auto& config = deviceConfig();
-        WiFi.begin(config.wifiSsid, config.wifiPassword);
-      } else {
-        fallbackInRam = false;
-        WiFi.begin();
-      }
-    } else {
-      resumePending = true;
-      nextResume = millis() + 3000;
-      wifiStatus("Wi-Fi disconnected");
-    }
-  }
-#endif
-
   void maintainConnection() {
-#ifdef DESKBUDDY_GOFA
-    if (resumePending && !portalActive() && due(millis(), nextResume)) resumeWifi();
-#endif
 #ifndef DESKBUDDY_WOKWI
     if (portalActive()) {
       const bool connectedWithNewCredentials = manager.process();
@@ -1606,6 +1629,9 @@ class NetworkService {
         musicConnectionLost();
       }
       seenHomeView = homeVisit;
+      if (home == HomeView::Forecast) {
+        for (auto& read : climateReads) read.resume();
+      }
       if (home != HomeView::Hidden) {
         refreshDiscovery = !musicStream;
         musicRetry.reset();
@@ -2117,7 +2143,7 @@ bool queueCommand(const Command& command) {
 #ifdef DESKBUDDY_GOFA
 bool gofa::requestHud() {
   if (!session.idle()) return false;
-  if (!prepare()) return true;  // MAC/setup screen works even without a network.
+  if (uiModalBusy() || workBreakActive() || g_timer.cdDone || !prepare()) return false;
   if (!networkStarted.load() || firmwareBootPending() || sleepRequested.load() != NightSleepMode::None ||
       !session.request()) return false;
   wakeNetworkTask();
@@ -2270,6 +2296,15 @@ void setup() {
                 static_cast<int>(resetReason), watchdogReset ? "yes" : "no");
   Serial.println(firmwareBoardMarker());
   const bool trialBoot = firmwareBootPending();
+#ifdef DESKBUDDY_GOFA
+  const bool openingHud = resetReason == ESP_RST_SW && !trialBoot &&
+                          hudBoot.magic == HudMagic && hudBoot.inverse == ~HudMagic;
+  hudBoot.magic = hudBoot.inverse = 0;
+  if (openingHud && gofa::prepare()) {
+    gofa::session.request();
+    gofa::session.claim();
+  } else if (!btMemRelease(BT_MODE_BLE)) Serial.println("BLE release failed");
+#endif
   deviceConfigBegin(trialBoot);
   setWeatherLocation(network.weather);
   if (!printerConfigured()) network.printer.issue = PrinterIssue::NotConfigured;
@@ -2279,6 +2314,9 @@ void setup() {
   setenv("TZ", deviceConfig().timeZone, 1);
   tzset();
   loadUserState();
+#ifdef DESKBUDDY_GOFA
+  if (openingHud) restoreHudTimers();
+#endif
   bool sleepTestWake = false, startDark = false;
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
   const bool nightWake = restoreNightSleep(sleepTestWake);
@@ -2346,6 +2384,12 @@ void loop() {
     uiWakeForUser();
 #endif
   const uint32_t nextUi = uiTick();
+#ifdef DESKBUDDY_GOFA
+  if (gofa::session.switching()) {
+    if (!uiModalBusy() && !workBreakActive() && !g_timer.cdDone) restartForHud();
+    gofa::session.refuse();
+  }
+#endif
 #ifdef DESKBUDDY_PROFILE
   profileUiTick(profileClock() - uiStarted);
   profileUiReport();

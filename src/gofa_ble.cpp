@@ -1,22 +1,21 @@
 #ifdef DESKBUDDY_GOFA
 #include "gofa.h"
 #include "gofa_wire.h"
+#include "gofa_profile.h"
 #include <Arduino.h>
 #include <NimBLEDevice.h>
 #include <esp_mac.h>
 #include <mutex>
+#include <new>
 #include "version.h"
 #if __has_include("gofa.local.h")
 #include "gofa.local.h"
 #endif
 #ifndef GOFA_UUID_PREFIX
-#define GOFA_UUID_PREFIX ""
-#endif
-#ifndef GOFA_WIRE_CONFIRMED
-#define GOFA_WIRE_CONFIRMED 0
+#define GOFA_UUID_PREFIX "00002a60-0000-1000-8000"
 #endif
 
-// Arduino-ESP32 may otherwise release the controller's memory at boot.
+// setup() releases the controller pool on a normal DeskBuddy boot.
 extern "C" bool bleInUse(void) { return true; }
 
 namespace gofa {
@@ -42,7 +41,15 @@ class Callbacks final : public NimBLEServerCallbacks, public NimBLECharacteristi
     std::lock_guard<std::mutex> lock(guard);
     if (current.link != Link::Connected) return;
     for (auto id : inputs) if (c->getUUID() == NimBLEUUID(id)) {
-      decode(current, id, v.data(), v.size(), millis());
+      if (!decode(current, id, v.data(), v.size(), millis())) {
+        // Diagnostic only. Never print route text, coordinates or full packets.
+        static uint32_t previous = 0;
+        if (!previous || millis() - previous >= 5000) {
+          previous = millis();
+          Serial.printf("GOFA unsupported id=%04x size=%u key=%02x\n", id,
+                        unsigned(v.size()), v.size() ? unsigned(v.data()[0]) : 0);
+        }
+      }
       break;
     }
   }
@@ -68,7 +75,7 @@ bool serve(const char* uuid) {
     ch->setValue(field.value);
   }
   for (auto id : inputs) {
-    auto* ch = hud->createCharacteristic(NimBLEUUID(id), NIMBLE_PROPERTY::WRITE, 182);
+    auto* ch = hud->createCharacteristic(NimBLEUUID(id), NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR, 182);
     if (!ch) return false;
     ch->setCallbacks(&callbacks);
   }
@@ -83,6 +90,7 @@ bool serve(const char* uuid) {
 
 void stop() {
   if (running) {
+    if (auto* server = NimBLEDevice::getServer()) server->advertiseOnDisconnect(false);
     NimBLEDevice::stopAdvertising();
     // Only destroy callbacks and GATT objects after the host task stops.
     if (NimBLEDevice::deinit(false)) {
@@ -97,26 +105,19 @@ bool prepare() {
   std::lock_guard<std::mutex> lock(guard);
   current = {};
   uint8_t addr[6]{};
-  if (esp_read_mac(addr, ESP_MAC_BT) != ESP_OK) { current.link = Link::Error; return false; }
-  snprintf(current.mac, sizeof(current.mac), "%02X:%02X:%02X:%02X:%02X:%02X",
-           addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]);
-  // No advertising or live interpretation until GOFA supplies both pieces.
-  // Keep the BLE path linked for measurement. Missing configuration never
-  // interrupts Wi-Fi, advertises a dummy identifier or enables the test schema.
-  static const char* volatile prefixSetting = GOFA_UUID_PREFIX;
-  static const volatile bool confirmed = GOFA_WIRE_CONFIRMED;
-  const char* prefix = prefixSetting;
-  if (!confirmed || strlen(prefix) != 23) return false;
-  for (int i = 0; i < 23; ++i) {
-    if ((i == 8 || i == 13 || i == 18) ? prefix[i] != '-' : !isxdigit((unsigned char)prefix[i])) return false;
+  if (esp_read_mac(addr, ESP_MAC_BT) != ESP_OK || !identity(addr, GOFA_UUID_PREFIX, current.mac, uuid)) {
+    current.link = Link::Error;
+    return false;
   }
-  snprintf(uuid, sizeof(uuid), "%s-%02X%02X%02X%02X%02X%02X", prefix,
-           addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]);
   current.link = Link::Waiting;
   return true;
 }
 bool start() {
-  if (!running && serve(uuid)) return true;
+  try {
+    if (!running && serve(uuid)) return true;
+  } catch (const std::bad_alloc&) {
+    Serial.println("GOFA low heap");
+  }
   stop();
   std::lock_guard<std::mutex> lock(guard);
   current.link = Link::Error;

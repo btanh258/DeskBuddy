@@ -114,6 +114,10 @@ int main() {
   assert(!forecastSchedule.due(start + 899999));
   forecastSchedule.complete(start, false, 900000);
   assert(forecastSchedule.due(start + 30000));
+  forecastSchedule.resume();
+  assert(!forecastSchedule.due(start + 9999) && forecastSchedule.due(start + 10000));
+  airSchedule.resume();
+  assert(!airSchedule.due(start + 1799999));
   TimerMgr timer;
   timer.cdLeftSec = 60;
   assert(!timer.blocksDeepSleep());

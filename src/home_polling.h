@@ -10,6 +10,12 @@ struct HomeReadSchedule {
 
   bool due(uint32_t now) const { return now - completedAt >= interval; }
 
+  // Retry a failed request on return to Home or Wi-Fi recovery. Never
+  // discard a successful sample or poll more than once per ten seconds.
+  void resume() {
+    if (failures && interval > 10000) interval = 10000;
+  }
+
   void complete(uint32_t now, bool success, uint32_t normalInterval) {
     constexpr uint32_t retry[] = {30000, 60000, 120000, 300000};
     completedAt = now;
