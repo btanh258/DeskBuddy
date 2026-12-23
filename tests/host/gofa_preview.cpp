@@ -1,4 +1,5 @@
 #include "gofa_view.h"
+#include "ui_theme.h"
 #include "gofa_wire.h"
 #include <initializer_list>
 #include <cstdio>
@@ -10,10 +11,15 @@ static void flush(lv_disp_drv_t* drv, const lv_area_t* a, lv_color_t* p) {
   for (int y = a->y1; y <= a->y2; y++) for (int x = a->x1; x <= a->x2; x++) pixels[y][x] = *p++;
   lv_disp_flush_ready(drv);
 }
+static bool night;
 static void frame(const Data& d, const char* path, uint32_t now = 1000) {
   render(d, now);
   lv_refr_now(nullptr);
-  auto* file = fopen(path, "wb");
+  assert(pixels[0][0].full == desk_ui::paint(desk_ui::canvas, night).full);
+  assert(pixels[12][245].full == desk_ui::paint(desk_ui::surface, night).full);
+  char name[64];
+  snprintf(name, sizeof name, "%s%s", night ? "" : "day-", path);
+  auto* file = fopen(name, "wb");
   assert(file);
   fprintf(file, "P6\n320 240\n255\n");
   for (const auto& row : pixels) for (auto c : row) {
@@ -23,18 +29,12 @@ static void frame(const Data& d, const char* path, uint32_t now = 1000) {
   }
   fclose(file);
 }
-int main() {
-  lv_init();
-  lv_disp_draw_buf_t buf;
-  lv_disp_draw_buf_init(&buf, stripe, nullptr, 320 * 12);
-  lv_disp_drv_t dr;
-  lv_disp_drv_init(&dr);
-  dr.draw_buf = &buf; dr.flush_cb = flush; dr.hor_res = 320; dr.ver_res = 240;
-  lv_disp_drv_register(&dr);
+static void checkHud() {
   auto* page = lv_scr_act();
   lv_obj_remove_style_all(page);
-  static unsigned retries = 0;
-  auto* exit = build(page, true, [](lv_event_t*) { ++retries; });
+  static unsigned retries;
+  retries = 0;
+  auto* exit = build(page, true, night, [](lv_event_t*) { ++retries; });
   Data d;
   strcpy(d.mac, "AA:BB:CC:DD:EE:FF");
   frame(d, "setup.ppm");
@@ -93,9 +93,24 @@ int main() {
   assert(lv_indev_search_obj(page, &at) == exit);
   for (int i = 0; i < 100; i++) {
     lv_obj_clean(page);
-    build(page, i % 2);
+    build(page, i % 2, (i / 2) % 2);
     render(d, 1000);
     lv_refr_now(nullptr);
     assert(lv_mem_test() == LV_RES_OK);
   }
+}
+
+int main() {
+  lv_init();
+  lv_disp_draw_buf_t buf;
+  lv_disp_draw_buf_init(&buf, stripe, nullptr, 320 * 12);
+  lv_disp_drv_t dr;
+  lv_disp_drv_init(&dr);
+  dr.draw_buf = &buf; dr.flush_cb = flush; dr.hor_res = 320; dr.ver_res = 240;
+  lv_disp_drv_register(&dr);
+  night = true;
+  checkHud();
+  lv_obj_clean(lv_scr_act());
+  night = false;
+  checkHud();
 }

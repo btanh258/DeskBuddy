@@ -1,5 +1,6 @@
 #ifdef DESKBUDDY_GOFA
 #include "gofa_view.h"
+#include "ui_theme.h"
 #include <cstdio>
 #include <cstring>
 
@@ -11,14 +12,27 @@ LV_FONT_DECLARE(desk_font_vi_20)
 
 namespace gofa {
 namespace {
-constexpr uint32_t bg = 0x0B141E, card = 0x162532, white = 0xF3F8FC,
-                   grey = 0xACC1CF, mint = 0x60E8BF, red = 0xFF574F, amber = 0xFFCE79;
+struct Palette {
+  uint32_t bg, card, ink, secondary, accent, speeding, notice, divider, pressed;
+};
+constexpr Palette hudPalette(bool night) {
+  constexpr auto tone = [](desk_ui::Ink ink, bool dark) {
+    return dark ? desk_ui::tones[ink].night : desk_ui::tones[ink].day;
+  };
+  return {tone(desk_ui::canvas, night), tone(desk_ui::surface, night),
+          tone(desk_ui::text, night), tone(desk_ui::muted, night),
+          night ? 0x60E8BFu : 0x922365u, night ? 0xFF574Fu : 0xB11120u,
+          night ? 0xFFCE79u : 0x214887u, night ? 0x574A59u : 0xB89E7Fu,
+          tone(desk_ui::raised, night)};
+}
+constexpr Palette dark = hudPalette(true), light = hudPalette(false);
 const auto* small = &desk_font_vi_14;
 const auto* normal = &desk_font_vi_16;
 const auto* big = &desk_font_vi_20;
 const auto* number = &lv_font_montserrat_28_compressed;
 struct Widgets {
   bool vi;
+  const Palette* colors;
   lv_obj_t *dot, *clock, *wait, *message, *hint, *mac, *live, *speed, *limit, *street, *arrow, *turn, *next;
   lv_obj_t *sign[2], *range[2];
   lv_obj_t *retry, *alerts;
@@ -63,7 +77,7 @@ void drawTurn(lv_event_t* ev) {
   lv_draw_line_dsc_t stroke;
   lv_draw_line_dsc_init(&stroke);
   stroke.width = 5;
-  stroke.color = lv_color_hex(mint);
+  stroke.color = lv_color_hex(w.colors->accent);
   stroke.round_start = stroke.round_end = true;
   const auto d = w.direction;
   auto point = [&](int x, int y) -> lv_point_t {
@@ -114,57 +128,60 @@ const char* signTitle(uint32_t id) {
 }
 } // namespace
 
-lv_obj_t* build(lv_obj_t* page, bool vi, lv_event_cb_t reconnect) {
+lv_obj_t* build(lv_obj_t* page, bool vi, bool night, lv_event_cb_t reconnect) {
   w = {};
   w.vi = vi;
-  auto* root = panel(page, 0, 0, 320, 240, bg);
-  w.dot = panel(root, 12, 19, 8, 8, amber, 4);
-  text(root, 27, 10, 73, big, white, "GOFA", LV_TEXT_ALIGN_LEFT);
-  w.clock = text(root, 105, 10, 110, big, grey);
-  auto* exit = panel(root, 232, 2, 82, 44, card, 10);
+  const auto& c = night ? dark : light;
+  w.colors = &c;
+  auto* root = panel(page, 0, 0, 320, 240, c.bg);
+  w.dot = panel(root, 12, 19, 8, 8, c.notice, 4);
+  text(root, 27, 10, 73, big, c.ink, "GOFA", LV_TEXT_ALIGN_LEFT);
+  w.clock = text(root, 105, 10, 110, big, c.secondary);
+  auto* exit = panel(root, 232, 2, 82, 44, c.card, 10);
   lv_obj_add_flag(exit, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_set_style_bg_color(exit, lv_color_hex(0x30566A), LV_STATE_PRESSED);
-  text(exit, 7, 13, 18, &lv_font_montserrat_16, white, LV_SYMBOL_LEFT);
-  text(exit, 22, 10, 55, normal, white, vi ? "Thoát" : "Exit");
-  w.wait = panel(root, 0, 48, 320, 192, bg);
-  text(w.wait, 0, 6, 320, number, mint, LV_SYMBOL_BLUETOOTH);
-  w.message = text(w.wait, 4, 46, 312, big, white);
-  w.hint = text(w.wait, 4, 80, 312, small, grey);
-  auto* box = panel(w.wait, 12, 116, 296, 64, card, 10);
-  text(box, 0, 4, 296, small, grey, "Bluetooth MAC");
-  w.mac = text(box, 0, 26, 296, big, mint);
-  w.live = panel(root, 0, 48, 320, 192, bg);
-  w.speed = text(w.live, 2, 0, 110, &lv_font_montserrat_48, white);
-  text(w.live, 0, 54, 113, small, grey, "km/h");
+  lv_obj_set_style_bg_color(exit, lv_color_hex(c.pressed), LV_STATE_PRESSED);
+  text(exit, 7, 13, 18, &lv_font_montserrat_16, c.ink, LV_SYMBOL_LEFT);
+  text(exit, 22, 10, 55, normal, c.ink, vi ? "Thoát" : "Exit");
+  w.wait = panel(root, 0, 48, 320, 192, c.bg);
+  text(w.wait, 0, 6, 320, number, c.accent, LV_SYMBOL_BLUETOOTH);
+  w.message = text(w.wait, 4, 46, 312, big, c.ink);
+  w.hint = text(w.wait, 4, 80, 312, small, c.secondary);
+  auto* box = panel(w.wait, 12, 116, 296, 64, c.card, 10);
+  text(box, 0, 4, 296, small, c.secondary, "Bluetooth MAC");
+  w.mac = text(box, 0, 26, 296, big, c.accent);
+  w.live = panel(root, 0, 48, 320, 192, c.bg);
+  w.speed = text(w.live, 2, 0, 110, &lv_font_montserrat_48, c.ink);
+  text(w.live, 0, 54, 113, small, c.secondary, "km/h");
   auto* ring = panel(w.live, 22, 84, 70, 70, 0xFFFFFF, 35);
   lv_obj_set_style_border_width(ring, 6, 0);
   lv_obj_set_style_border_color(ring, lv_color_hex(0xEC403A), 0);
   w.limit = text(ring, 0, 0, 58, number, 0x101722);
   lv_obj_center(w.limit);
-  text(w.live, 0, 161, 114, small, grey, vi ? "Giới hạn" : "Limit");
-  panel(w.live, 114, 3, 1, 178, 0x2B414F);
-  w.arrow = panel(w.live, 126, 3, 40, 40, bg);
+  text(w.live, 0, 161, 114, small, c.secondary, vi ? "Giới hạn" : "Limit");
+  panel(w.live, 114, 3, 1, 178, c.divider);
+  w.arrow = panel(w.live, 126, 3, 40, 40, c.bg);
   lv_obj_add_event_cb(w.arrow, drawTurn, LV_EVENT_DRAW_MAIN, nullptr);
-  w.turn = text(w.live, 171, 6, 143, number, mint, "", LV_TEXT_ALIGN_LEFT);
-  w.next = text(w.live, 126, 48, 187, big, white, "", LV_TEXT_ALIGN_LEFT);
-  w.street = text(w.live, 126, 77, 187, small, grey, "", LV_TEXT_ALIGN_LEFT);
-  auto* alerts = w.alerts = panel(w.live, 123, 107, 190, 78, card, 10);
-  panel(alerts, 9, 38, 172, 1, 0x2B414F);
+  w.turn = text(w.live, 171, 6, 143, number, c.accent, "", LV_TEXT_ALIGN_LEFT);
+  w.next = text(w.live, 126, 48, 187, big, c.ink, "", LV_TEXT_ALIGN_LEFT);
+  w.street = text(w.live, 126, 77, 187, small, c.secondary, "", LV_TEXT_ALIGN_LEFT);
+  auto* alerts = w.alerts = panel(w.live, 123, 107, 190, 78, c.card, 10);
+  panel(alerts, 9, 38, 172, 1, c.divider);
   for (int i = 0; i < 2; ++i) {
-    w.sign[i] = text(alerts, 8, 9 + i*38, 110, small, amber, "", LV_TEXT_ALIGN_LEFT);
-    w.range[i] = text(alerts, 117, 9 + i*38, 65, small, white, "", LV_TEXT_ALIGN_RIGHT);
+    w.sign[i] = text(alerts, 8, 9 + i*38, 110, small, c.notice, "", LV_TEXT_ALIGN_LEFT);
+    w.range[i] = text(alerts, 117, 9 + i*38, 65, small, c.ink, "", LV_TEXT_ALIGN_RIGHT);
   }
-  w.retry = panel(w.live, 123, 116, 190, 56, card, 10);
+  w.retry = panel(w.live, 123, 116, 190, 56, c.card, 10);
   lv_obj_add_flag(w.retry, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_set_style_bg_color(w.retry, lv_color_hex(0x30566A), LV_STATE_PRESSED);
+  lv_obj_set_style_bg_color(w.retry, lv_color_hex(c.pressed), LV_STATE_PRESSED);
   if (reconnect) lv_obj_add_event_cb(w.retry, reconnect, LV_EVENT_SHORT_CLICKED, nullptr);
-  text(w.retry, 0, 16, 190, big, mint, vi ? "Kết nối lại" : "Reconnect");
+  text(w.retry, 0, 16, 190, big, c.accent, vi ? "Kết nối lại" : "Reconnect");
   visible(w.retry, false);
   visible(w.live, false);
   return exit;
 }
 
 void render(const Data& data, uint32_t now) {
+  const auto& c = *w.colors;
   const bool vi = w.vi;
   char buf[32]{};
   const bool linked = data.link == Link::Connected;
@@ -173,7 +190,7 @@ void render(const Data& data, uint32_t now) {
   visible(w.live, linked);
   visible(w.alerts, !paused);
   visible(w.retry, paused);
-  const auto tint = lv_color_hex(linked && !paused ? mint : amber);
+  const auto tint = lv_color_hex(linked && !paused ? c.accent : c.notice);
   if (lv_obj_get_style_bg_color(w.dot, 0).full != tint.full) lv_obj_set_style_bg_color(w.dot, tint, 0);
   if (linked && data.seconds >= 0) {
     const unsigned mins = (data.seconds + uint32_t(now - data.syncAt) / 1000) / 60;
@@ -201,7 +218,7 @@ void render(const Data& data, uint32_t now) {
     lv_obj_set_y(w.speed, unknownSpeed ? 10 : 0);
   }
   put(w.speed, unknownSpeed ? "--" : buf);
-  const auto speedColor = lv_color_hex(data.speeding(now) ? red : white);
+  const auto speedColor = lv_color_hex(data.speeding(now) ? c.speeding : c.ink);
   if (lv_obj_get_style_text_color(w.speed, 0).full != speedColor.full) lv_obj_set_style_text_color(w.speed, speedColor, 0);
   snprintf(buf, sizeof(buf), "%d", data.limit());
   put(w.limit, paused || data.limit() < 0 ? "--" : buf);

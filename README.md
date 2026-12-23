@@ -2,7 +2,7 @@
 
 **Màn hình thông minh cho bàn làm việc, kiêm HUD Bluetooth cho ứng dụng GOFA.** DeskBuddy chạy trên ESP32 CYD JC2432W328C, dùng màn hình cảm ứng 320 × 240 và giao diện LVGL bằng tiếng Việt hoặc tiếng Anh. Không cần thẻ nhớ.
 
-[**Tải DeskBuddy 2.7.0**](https://github.com/btanh258/DeskBuddy/releases/latest) · [Cài đặt lần đầu](docs/SETUP.md#nạp-lần-đầu-qua-usb) · [Cập nhật OTA](docs/SETUP.md#cập-nhật) · [Kết nối GOFA](docs/GOFA.md) · [Giấy phép MIT](LICENSE)
+[**Tải DeskBuddy 2.7.1**](https://github.com/btanh258/DeskBuddy/releases/latest) · [Cài đặt lần đầu](docs/SETUP.md#nạp-lần-đầu-qua-usb) · [Cập nhật OTA](docs/SETUP.md#cập-nhật) · [Kết nối GOFA](docs/GOFA.md) · [Giấy phép MIT](LICENSE)
 
 ![Năm tab của DeskBuddy và màn hình Hẹn giờ với dữ liệu minh họa](docs/navigation-pages.png)
 
@@ -32,9 +32,11 @@ Vuốt ngang hoặc chạm một trong năm biểu tượng ở cạnh dưới. 
 
 [Trang chủ sáng và tối](docs/navigation-day-night.png) · [Điều khiển nhạc](docs/nest-mini-preview.png) · [Chi tiết máy in](docs/printer-details-preview.png) · [Cách giao diện hoạt động](docs/HOME_STYLE.md)
 
-## GOFA HUD trên 2.7.0
+## GOFA HUD trên 2.7.1
 
-![HUD chờ điện thoại, địa chỉ Bluetooth minh họa](docs/gofa-wait.png) ![HUD đang dẫn đường với tốc độ và biển báo minh họa](docs/gofa-drive.png)
+![GOFA chờ kết nối và dẫn đường với hai giao diện sáng và tối, dữ liệu minh họa](docs/gofa-themes.png)
+
+GOFA dùng chung giao diện với Trang chủ. Tại **Cài đặt → Cá nhân hóa**, chọn **Giao diện sáng**, **Giao diện tối** hoặc **Giao diện tự động**. Khi chuyển sang HUD, đèn nền tạm tắt cho đến khi máy vẽ xong khung hình đầu tiên.
 
 1. Khi xe đang đỗ, giữ **Trang chủ**. Máy khởi động lại một lần, tạm dừng Wi-Fi và bật Bluetooth LE.
 2. Đăng ký **Bluetooth MAC** hiện trên HUD với GOFA. Sau khi được duyệt, chọn **HUD_DeskBuddy** trong ứng dụng trên điện thoại.
@@ -43,7 +45,7 @@ Vuốt ngang hoặc chạm một trong năm biểu tượng ở cạnh dưới. 
 
 **Chờ tốc độ** nghĩa là Bluetooth vẫn kết nối nhưng chưa có tốc độ mới. HUD tự hiện lại khi dữ liệu trở về. Khi mất Bluetooth, HUD tự phát tín hiệu để điện thoại tìm lại. Việc nối lại do ứng dụng quyết định. HUD còn thử nghiệm, hãy đối chiếu với đồng hồ xe và biển báo thực tế.
 
-[Ghép nối và xử lý sự cố](docs/GOFA.md) · [Tải demo HTML ngoại tuyến](https://github.com/btanh258/DeskBuddy/releases/download/v2.7.0/gofa-demo.html) · [Nghe mẫu cảnh báo](docs/gofa-alert-B-rapid.wav)
+[Ghép nối và xử lý sự cố](docs/GOFA.md) · [Tải demo HTML ngoại tuyến](https://github.com/btanh258/DeskBuddy/releases/download/v2.7.1/gofa-demo.html) · [Nghe mẫu cảnh báo](docs/gofa-alert-B-rapid.wav)
 
 ## Phát triển và kiểm thử
 
@@ -51,7 +53,7 @@ Dùng PlatformIO Core hoặc VS Code với PlatformIO. Chạy lệnh từ thư m
 
 | Mục tiêu | Lệnh build |
 | --- | --- |
-| CYD với GOFA, cấu hình dùng cho bản 2.7.0 | `pio run -c platformio.gofa.ini -e desk-buddy-gofa-test` |
+| CYD với GOFA, cấu hình dùng cho bản 2.7.1 | `pio run -c platformio.gofa.ini -e desk-buddy-gofa-test` |
 | CYD cơ bản, không kèm HUD | `pio run -e desk-buddy-cyd` |
 | Mô phỏng giao diện trong Wokwi | `pio run -e desk-buddy-wokwi` |
 

@@ -25,7 +25,7 @@ void show() {
     lv_obj_center(text);
     lv_obj_add_event_cb(open, change, LV_EVENT_SHORT_CLICKED, nullptr);
   } else {
-    auto* exitButton = gofa::build(screen, true, [](lv_event_t*) { gofa::requestReconnect(); });
+    auto* exitButton = gofa::build(screen, true, true, [](lv_event_t*) { gofa::requestReconnect(); });
     lv_obj_add_event_cb(exitButton, change, LV_EVENT_SHORT_CLICKED, nullptr);
     if (gofa::prepare()) gofa::start();
     gofa::render(gofa::snapshot(), millis());
