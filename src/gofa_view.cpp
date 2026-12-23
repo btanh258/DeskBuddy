@@ -21,8 +21,8 @@ constexpr Palette hudPalette(bool night) {
   };
   return {tone(desk_ui::canvas, night), tone(desk_ui::surface, night),
           tone(desk_ui::text, night), tone(desk_ui::muted, night),
-          night ? 0x60E8BFu : 0x922365u, night ? 0xFF574Fu : 0xB11120u,
-          night ? 0xFFCE79u : 0x214887u, night ? 0x574A59u : 0xB89E7Fu,
+          night ? 0x60E8BFu : 0x7A175Bu, night ? 0xFF574Fu : 0xB11120u,
+          night ? 0xFFCE79u : 0x183A71u, night ? 0x574A59u : 0xB89E7Fu,
           tone(desk_ui::raised, night)};
 }
 constexpr Palette dark = hudPalette(true), light = hudPalette(false);
@@ -36,6 +36,7 @@ struct Widgets {
   lv_obj_t *dot, *clock, *wait, *message, *hint, *mac, *live, *speed, *limit, *street, *arrow, *turn, *next;
   lv_obj_t *sign[2], *range[2];
   lv_obj_t *retry, *alerts;
+  Sign shown[2];
   uint32_t direction;
 } w;
 
@@ -151,24 +152,24 @@ lv_obj_t* build(lv_obj_t* page, bool vi, bool night, lv_event_cb_t reconnect) {
   w.mac = text(box, 0, 26, 296, big, c.accent);
   w.live = panel(root, 0, 48, 320, 192, c.bg);
   w.speed = text(w.live, 2, 0, 110, &lv_font_montserrat_48, c.ink);
-  text(w.live, 0, 54, 113, small, c.secondary, "km/h");
+  text(w.live, 0, 54, 113, normal, c.ink, "km/h");
   auto* ring = panel(w.live, 22, 84, 70, 70, 0xFFFFFF, 35);
   lv_obj_set_style_border_width(ring, 6, 0);
   lv_obj_set_style_border_color(ring, lv_color_hex(0xEC403A), 0);
   w.limit = text(ring, 0, 0, 58, number, 0x101722);
   lv_obj_center(w.limit);
-  text(w.live, 0, 161, 114, small, c.secondary, vi ? "Giới hạn" : "Limit");
+  text(w.live, 0, 158, 114, normal, c.ink, vi ? "Giới hạn" : "Limit");
   panel(w.live, 114, 3, 1, 178, c.divider);
   w.arrow = panel(w.live, 126, 3, 40, 40, c.bg);
   lv_obj_add_event_cb(w.arrow, drawTurn, LV_EVENT_DRAW_MAIN, nullptr);
   w.turn = text(w.live, 171, 6, 143, number, c.accent, "", LV_TEXT_ALIGN_LEFT);
   w.next = text(w.live, 126, 48, 187, big, c.ink, "", LV_TEXT_ALIGN_LEFT);
-  w.street = text(w.live, 126, 77, 187, small, c.secondary, "", LV_TEXT_ALIGN_LEFT);
+  w.street = text(w.live, 126, 76, 187, normal, c.ink, "", LV_TEXT_ALIGN_LEFT);
   auto* alerts = w.alerts = panel(w.live, 123, 107, 190, 78, c.card, 10);
   panel(alerts, 9, 38, 172, 1, c.divider);
   for (int i = 0; i < 2; ++i) {
-    w.sign[i] = text(alerts, 8, 9 + i*38, 110, small, c.notice, "", LV_TEXT_ALIGN_LEFT);
-    w.range[i] = text(alerts, 117, 9 + i*38, 65, small, c.ink, "", LV_TEXT_ALIGN_RIGHT);
+    w.sign[i] = text(alerts, 7, 8 + i*38, 108, normal, c.notice, "", LV_TEXT_ALIGN_LEFT);
+    w.range[i] = text(alerts, 117, 8 + i*38, 67, normal, c.ink, "", LV_TEXT_ALIGN_RIGHT);
   }
   w.retry = panel(w.live, 123, 116, 190, 56, c.card, 10);
   lv_obj_add_flag(w.retry, LV_OBJ_FLAG_CLICKABLE);
@@ -236,15 +237,44 @@ void render(const Data& data, uint32_t now) {
   put(w.street, data.road);
   for (int i = 0; i < 2; ++i) {
     const auto& sign = data.signs[i];
+    // Avoid remeasuring and invalidating unchanged rows on every HUD tick.
+    if (w.shown[i].id == sign.id && w.shown[i].meters == sign.meters) continue;
+    w.shown[i] = sign;
     const char* title = signTitle(sign.id);
     if (sign.id >= 3 && sign.id <= 11) {
       snprintf(buf, sizeof(buf), "%u km/h", sign.id == 11 ? 120u : unsigned(sign.id * 10));
       title = buf;
     }
-    const bool known = *title;
+    if (!*title) {
+      put(w.sign[i], "");
+      put(w.range[i], "");
+      continue;
+    }
+    char meters[24];
+    distance(meters, sizeof(meters), sign.meters);
+    auto widthOf = [](const char* value, const lv_font_t* font) {
+      return lv_txt_get_width(value, strlen(value), font, 0, LV_TEXT_FLAG_NONE);
+    };
+    // Reserve 7 px left, 7 px between columns and 6 px right in the 190 px card.
+    constexpr int available = 170;
+    const int titleWidth = widthOf(title, normal);
+    const auto* rangeFace = normal;
+    int space = widthOf(meters, normal);
+    if (titleWidth + space > available) {
+      rangeFace = small;
+      space = widthOf(meters, small);
+    }
+    const auto* signFace = titleWidth + space > available ? small : normal;
+    const int middle = 19 + i * 38;
+    lv_obj_set_width(w.sign[i], available - space);
+    lv_obj_set_width(w.range[i], space);
+    lv_obj_set_x(w.range[i], 184 - space);
+    lv_obj_set_style_text_font(w.sign[i], signFace, 0);
+    lv_obj_set_style_text_font(w.range[i], rangeFace, 0);
+    lv_obj_set_y(w.sign[i], middle - signFace->line_height / 2);
+    lv_obj_set_y(w.range[i], middle - rangeFace->line_height / 2);
     put(w.sign[i], title);
-    distance(buf, sizeof(buf), sign.meters);
-    put(w.range[i], known ? buf : "");
+    put(w.range[i], meters);
   }
 }
 } // namespace gofa

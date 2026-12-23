@@ -29,6 +29,13 @@ static void frame(const Data& d, const char* path, uint32_t now = 1000) {
   }
   fclose(file);
 }
+static lv_obj_t* findLabel(lv_obj_t* root, const char* value) {
+  if (lv_obj_check_type(root, &lv_label_class) && !strcmp(lv_label_get_text(root), value)) return root;
+  for (uint32_t i = 0; i < lv_obj_get_child_cnt(root); ++i)
+    if (auto* found = findLabel(lv_obj_get_child(root, i), value)) return found;
+  return nullptr;
+}
+
 static void checkHud() {
   auto* page = lv_scr_act();
   lv_obj_remove_style_all(page);
@@ -62,6 +69,21 @@ static void checkHud() {
   assert(!receive(0x3030, {8, 2, 16, 128}));
   assert(d.speed == 58 && d.limit() == 60 && d.state == 2 && !strcmp(d.next, "Lê Lợi"));
   frame(d, "drive.ppm");
+  const auto saved = d;
+  d.signs[0] = {13, 350};
+  d.signs[1] = {27, 600};
+  frame(d, "long.ppm");
+  auto* urban = findLabel(page, "Hết khu dân cư");
+  auto* meters = findLabel(page, "350 m");
+  assert(urban && meters && findLabel(page, "Cấm đi thẳng"));
+  assert(lv_obj_get_x(urban) + lv_obj_get_width(urban) + 7 <= lv_obj_get_x(meters));
+  d.signs[0] = {11, 1250};
+  d.signs[1] = {};
+  render(d, 1000);
+  lv_refr_now(nullptr);
+  assert(findLabel(page, "120 km/h") && findLabel(page, "1.2 km"));
+  assert(!findLabel(page, "Cấm đi thẳng") && !findLabel(page, "600 m"));
+  d = saved;
   d.speed = 108;
   d.limitId = 10;
   assert(receive(0x3033, {8, 1}));

@@ -71,7 +71,6 @@ void restartForHud() {
   hudBoot = {0, ~HudMagic, uint32_t(g_timer.swElapsedMs(now)), uint32_t(now - g_timer.cdLastTickMs),
              wallMillis(), g_timer.cdTotalSec, g_timer.cdLeftSec, g_timer.cdRunning,
              g_timer.cdPaused, g_timer.swRunning};
-  panelPrepareHudRestart();
   hudBoot.magic = HudMagic;
   ESP.restart();
 }

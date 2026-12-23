@@ -7,9 +7,6 @@
 #include <SPI.h>
 #include <TFT_eSPI.h>
 #include <Wire.h>
-#ifdef DESKBUDDY_GOFA
-#include <driver/gpio.h>
-#endif
 #include <XPT2046_Touchscreen.h>
 
 namespace {
@@ -212,29 +209,7 @@ bool saveRotation() {
   return saved;
 }
 }
-#ifdef DESKBUDDY_GOFA
-void panelPrepareHudRestart() {
-  // Hold the backlight low even while the CPU reboots to reclaim BLE memory.
-  panelBacklight(0);
-  gpio_hold_en(static_cast<gpio_num_t>(backlightPin));
-}
-#endif
-
 void panelBegin() {
-#ifndef DESKBUDDY_WOKWI
-  // ST7789 init briefly enables inversion and DISPON before TFT_INVERSION_OFF.
-  // Hide retained LCD pixels until LVGL has flushed the first complete frame.
-#ifdef ILI9341_2_DRIVER
-  backlightPin = 21;
-#else
-  backlightPin = deviceConfig().backlightPin;
-#endif
-  ledcAttach(backlightPin, 5000, 8);
-  ledcWrite(backlightPin, 0);
-#ifdef DESKBUDDY_GOFA
-  gpio_hold_dis(static_cast<gpio_num_t>(backlightPin));
-#endif
-#endif
   delay(150);
   tft.init();
   tft.setRotation(0);
@@ -252,6 +227,12 @@ void panelBegin() {
     resistive.begin(touchSpi);
     resistive.setRotation(1);
   }
+#ifdef ILI9341_2_DRIVER
+  backlightPin = 21;
+#else
+  backlightPin = deviceConfig().backlightPin;
+#endif
+  ledcAttach(backlightPin, 5000, 8);
 #endif
   lv_init();
   lv_disp_draw_buf_init(&drawBuffer, pixels, nullptr, sizeof(pixels) / sizeof(pixels[0]));
@@ -277,7 +258,7 @@ void panelBacklight(int percent) {
 #ifndef DESKBUDDY_WOKWI
   const uint8_t duty = map(constrain(percent, 0, 100), 0, 100, 0, 255);
 #ifdef ST7789_2_DRIVER
-  if (on && (!flushes || !backlightOn || pendingBacklight)) {
+  if (on && (!backlightOn || pendingBacklight)) {
     pendingBacklight = duty;
   } else {
     pendingBacklight = 0;

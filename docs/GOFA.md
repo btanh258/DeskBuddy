@@ -1,6 +1,6 @@
 # GOFA HUD trên DeskBuddy
 
-[DeskBuddy](../README.md) · [Cài đặt và cập nhật](SETUP.md#cập-nhật) · [Demo bản 2.7.1](https://github.com/btanh258/DeskBuddy/releases/download/v2.7.1/gofa-demo.html) · [Nghe cảnh báo](gofa-alert-B-rapid.wav)
+[DeskBuddy](../README.md) · [Cài đặt và cập nhật](SETUP.md#cập-nhật) · [Demo bản 2.7.2](https://github.com/btanh258/DeskBuddy/releases/download/v2.7.2/gofa-demo.html) · [Nghe cảnh báo](gofa-alert-B-rapid.wav)
 
 GOFA trên điện thoại gửi dữ liệu qua Bluetooth LE. DeskBuddy chuyển giữa chế độ để bàn dùng Wi-Fi và chế độ HUD. Không cần thẻ nhớ. Dữ liệu và MAC trong ảnh, demo đều là ví dụ. Tải tệp HTML và mở bằng trình duyệt để thử các trạng thái ngoại tuyến.
 
@@ -10,7 +10,7 @@ Từ 2.7.1, GOFA dùng chung màu nền, màu thẻ và lựa chọn giao diện
 
 ![Hàng trên là giao diện sáng, hàng dưới là giao diện tối. Địa chỉ Bluetooth và dữ liệu dẫn đường đều là ví dụ.](gofa-themes.png)
 
-Trong [demo tương tác](gofa-demo.html), bấm **Sáng** hoặc **Tối** để so sánh cùng một tình huống. Trên CYD, đèn nền tạm tắt trong lúc khởi động lại để tránh hiện khung hình đảo màu khi màn hình khởi tạo.
+Trong [demo tương tác](gofa-demo.html), bấm **Sáng** hoặc **Tối** để so sánh cùng một tình huống. Từ bản 2.7.2, HUD tăng cỡ chữ đơn vị, giới hạn và tên đường. Hai hàng cảnh báo tự chia chỗ cho tên biển báo và khoảng cách, ưu tiên cỡ chữ 16 px và thu về 14 px khi cần. Khi khởi động lại để vào HUD, màn hình có thể đảo màu trong chốc lát. Các tùy chọn độ sáng và chế độ ngủ vẫn áp dụng như trước.
 
 ## Kết nối điện thoại
 
