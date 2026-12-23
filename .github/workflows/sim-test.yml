@@ -19,48 +19,20 @@ jobs:
       - run: pip install platformio
       - run: pio run -e desk-buddy-wokwi
       - run: curl -fsSL https://wokwi.com/ci/install.sh | sh
+      - name: Test Wokwi result handling
+        run: bash tests/wokwi_ci.sh
       - name: Render first frame
+        id: render
         env:
           WOKWI_CLI_TOKEN: ${{ secrets.WOKWI_CLI_TOKEN }}
-        run: |
-          set -o pipefail
-          result=0
-          wokwi-cli . \
-            --diagram-file diagram-ci.json \
-            --timeout 180000 \
-            --serial-log-file sim-serial.log \
-            --screenshot-part lcd \
-            --screenshot-time 90000 \
-            --screenshot-file screenshot.png 2>&1 | tee wokwi-render.log || result=$?
-          if grep -qi 'Free plan monthly CI minute' wokwi-render.log; then
-            echo "::error::Wokwi CI quota exhausted. Rerun when minutes are available."
-            exit 1
-          fi
-          [ "$result" -eq 0 ] || [ "$result" -eq 42 ] ||
-            { [ "$result" -eq 1 ] && grep -qi 'Connection timed out' wokwi-render.log; } || exit "$result"
-          grep -Eq 'loop ms=[0-9]+ flush=[0-9]+ maxY=239' sim-serial.log ||
-            { echo "::error::No full-height render recorded in the serial log."; exit 1; }
-          [ "$(grep -c 'flush #' sim-serial.log)" -ge 20 ] ||
-            { echo "::error::Expected at least 20 display flushes."; exit 1; }
-          test -s screenshot.png ||
-            { echo "::error::Wokwi did not produce the LCD screenshot."; exit 1; }
+        run: bash tools/wokwi_ci.sh render
       - name: Exercise reminder dialogs
+        if: steps.render.outputs.quota_exhausted != 'true'
         env:
           WOKWI_CLI_TOKEN: ${{ secrets.WOKWI_CLI_TOKEN }}
-        run: |
-          set -o pipefail
-          result=0
-          wokwi-cli . --diagram-file diagram-ci.json --scenario tools/buttons.test.yaml --timeout 180000 --serial-log-file sim-dialog.log 2>&1 | tee wokwi-dialog.log || result=$?
-          if grep -qi 'Free plan monthly CI minute' wokwi-dialog.log; then
-            echo "::error::Wokwi CI quota exhausted. Rerun when minutes are available."
-            exit 1
-          fi
-          [ "$result" -eq 0 ] || [ "$result" -eq 42 ] ||
-            { [ "$result" -eq 1 ] && grep -qi 'Connection timed out' wokwi-dialog.log; } || exit "$result"
-          grep -Eq '^Dialog closed 7[[:space:]]*$' sim-dialog.log ||
-            { echo "::error::The dialog scenario did not reach its final assertion."; exit 1; }
+        run: bash tools/wokwi_ci.sh dialog
       - name: Check for unexpected resets
-        if: always()
+        if: always() && steps.render.outputs.quota_exhausted != 'true'
         run: |
           checked=0
           for log in sim-serial.log sim-dialog.log; do
@@ -77,7 +49,7 @@ jobs:
           done
           if [ "$checked" -eq 0 ]; then
             echo "::warning::No serial logs to check for resets (simulation did not run)."
-              fi
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

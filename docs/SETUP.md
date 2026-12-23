@@ -1,5 +1,7 @@
 # Thiết lập DeskBuddy
 
+[DeskBuddy](../README.md) · [Cập nhật bản đang dùng](#cập-nhật) · [Kết nối GOFA](GOFA.md) · [Điều khiển Nest Mini](#google-nest-mini)
+
 ## Phần cứng
 
 Cấu hình mặc định là **JC2432W328C**, ESP32-WROOM-32, flash 4 MB, TFT ST7789, cảm ứng điện dung CST816/CST820 và loa trên GPIO 26.
@@ -16,7 +18,23 @@ Cấu hình mặc định là **JC2432W328C**, ESP32-WROOM-32, flash 4 MB, TFT S
 
 Nếu board thực tế dùng ILI9341, thay `-DST7789_2_DRIVER=1` bằng `-DILI9341_2_DRIVER=1` trong env `desk-buddy-cyd` và bỏ hai dòng `TFT_WIDTH` / `TFT_HEIGHT`. Firmware chọn đèn nền GPIO 21 cho driver này. Nạp qua USB lần đầu để PlatformIO ghi cả bootloader và bảng phân vùng.
 
+## Nạp lần đầu qua USB
+
+Dùng cáp dữ liệu và PlatformIO. Mở thư mục gốc của dự án, kiểm tra đúng loại màn hình rồi chạy các lệnh sau cho CYD có GOFA.
+
+```powershell
+pio run -c platformio.gofa.ini -e desk-buddy-gofa-test
+pio run -c platformio.gofa.ini -e desk-buddy-gofa-test -t upload
+pio device monitor -b 115200
+```
+
+PlatformIO nạp bootloader, bảng phân vùng và ứng dụng. `firmware.bin` trong Release chỉ là ứng dụng đã ký. Bản tự biên dịch cần [khóa công khai](RUNNER.md#khóa-ký-ota) tương ứng để nhận OTA. Nếu dùng khóa riêng, các bản cập nhật tiếp theo cần được ký bằng khóa đó.
+
+Kết nối [Wi-Fi](#mạng-và-dữ-liệu), chọn **Settings → Language → Tiếng Việt** và đợi Trang chủ đồng bộ giờ. Bản có GOFA cho phép giữ biểu tượng Trang chủ để vào [HUD](GOFA.md).
+
 ## Thông báo và thời gian sáng màn hình
+
+**Cài đặt → Cá nhân hóa** điều chỉnh độ sáng, âm lượng và xoay 180°. Trong **Chế độ ngủ**, chọn 5, 10, 15, 30 giây hoặc luôn sáng. Máy mới dùng 30 giây. Máy nâng cấp giữ lựa chọn đã lưu.
 
 Khi màn sáng, DeskBuddy đọc cảm ứng mỗi 15 ms. Khi đèn nền tắt nhưng máy còn thức, chu kỳ thử nghiệm là 20 ms. Lần chạm đầu chỉ bật sáng màn hình và khôi phục chu kỳ 15 ms. Trong giấc ngủ sâu, máy dừng đọc cảm ứng.
 
@@ -49,7 +67,7 @@ Dừng bộ đếm hoặc stopwatch đang chạy trước khi chọn. Cả **Dee
 
 ## Ngôn ngữ
 
-Trong **Settings → System → Language**, chọn **English** hoặc **Tiếng Việt** cho màn hình DeskBuddy. Thiết bị lưu lựa chọn để dùng lại sau khi khởi động.
+Trong **Settings → Language**, chọn **English** hoặc **Tiếng Việt** cho màn hình DeskBuddy. Thiết bị lưu lựa chọn để dùng lại sau khi khởi động.
 
 ## Mạng và dữ liệu
 
@@ -59,11 +77,19 @@ Trong **Settings → System → Language**, chọn **English** hoặc **Tiếng 
 
 Nếu muốn cài sẵn lúc build, sao chép `include/config.h.example` thành `include/config.h`. Khi nội dung cấu hình build không đổi, cài đặt qua portal được giữ sau reboot. Bản tải công khai đọc NVS, gồm dữ liệu chuyển từ bản ghi v1 cũ. Giữ file cấu hình và binary riêng trên máy của bạn. **Home** và **Settings → Wi-Fi** hiện trạng thái khi đang chờ giờ NTP.
 
+## Thời tiết và AQI
+
+Trang chủ dùng Open-Meteo cho dự báo và AQI ngoài trời. Chạm thẻ để xem 24 giờ hoặc 7 ngày. Chọn mô hình dự báo tại **Cài đặt → Thời tiết**. Cấu hình mẫu dùng Tân Phú, Đồng Nai. Để đặt vị trí khi build, sao chép [config.h.example](../include/config.h.example) thành `include/config.h` và chỉnh `WEATHER_LAT`, `WEATHER_LON` và `WEATHER_LOCATION`. Múi giờ dự báo trong **DeskBuddy devices** nhận tên IANA hoặc `auto` theo tọa độ.
+
+Nếu chưa có dữ liệu, thoát HUD, đóng Web OTA và để Trang chủ sáng trong lúc máy tải. Kiểm tra Wi-Fi và giờ hệ thống. Giờ đã đúng chưa đủ để xác nhận tải HTTPS thành công. [Cách đọc kết quả từng kết nối](GOFA.md#chẩn-đoán-qua-wi-fi)
+
 ## Cập nhật
+
+Trên bản chính thức, ưu tiên **Cài đặt → Cập nhật → Tìm bản mới → Cài bản mới**. Nếu máy cũ báo không đọc được thông tin phát hành, dùng [firmware.bin từ Latest](https://github.com/btanh258/DeskBuddy/releases/latest/download/firmware.bin) và **Mở Web OTA**. Duy trì nguồn đến khi máy khởi động lại. Phiên bản 2.7.0 xử lý phản hồi GitHub đến thành nhiều đợt.
 
 Từ 2.1.3, Release có `firmware.bin` dùng chung cho USB và Web OTA. Bản cục bộ cũng tạo file này khi đã cấu hình khóa ký. Nạp firmware qua USB một lần nếu mạch đang dùng định dạng cũ hoặc khóa công khai khác. Dùng PlatformIO qua USB để nạp lần đầu, thay bootloader hoặc bảng phân vùng. Bản Wokwi dành cho mô phỏng.
 
-- **Web OTA**. Mở **Settings → Update → Open web OTA**. Trong 5 phút, vào `http://<IP>/update` từ cùng subnet. Đăng nhập Digest bằng tên `deskbuddy` và mã hiện trên CYD, rồi tải `firmware.bin` đã ký bằng khóa mà mạch đang tin cậy và có phiên bản mới hơn. Có thể bấm **Đóng Web OTA** trước khi gửi tệp. Lượt gửi đã được xác thực trong 5 phút được phép hoàn tất sau mốc đó. Trong lúc nhận tệp, nút đóng tạm khóa và thời gian chờ byte kế tiếp là 15 giây. Dùng Web OTA trong mạng quản trị tin cậy vì trình duyệt kết nối qua HTTP.
+- **Web OTA**. Mở **Settings → Update → Open web OTA**. Trong 5 phút, vào `http://<IP>/update` từ cùng subnet. Đăng nhập Digest bằng tên `deskbuddy` và mã 5 ký tự hiện trên CYD, rồi tải `firmware.bin` đã ký bằng khóa mà mạch đang tin cậy và có phiên bản mới hơn. Có thể bấm **Đóng Web OTA** trước khi gửi tệp. Lượt gửi đã được xác thực trong 5 phút được phép hoàn tất sau mốc đó. Trong lúc nhận tệp, nút đóng tạm khóa và thời gian chờ byte kế tiếp là 15 giây. Dùng Web OTA trong mạng quản trị tin cậy vì trình duyệt kết nối qua HTTP.
 - **GitHub OTA**. Chọn **Settings → Update → Check update** rồi **Install update**. Firmware kiểm tra chữ ký ECDSA P-256, board, phiên bản, độ dài và SHA-256 trước khi kích hoạt slot mới. Bootloader giữ bản cũ trong lúc bản mới kiểm tra NVS, giao diện và tác vụ nền. [GitHub Releases](https://github.com/btanh258/DeskBuddy/releases)
 - Từ **2.2.7**, nếu mất kết nối khi tải, máy thử lại tối đa hai lần. Khi GitHub hỗ trợ tải tiếp, máy yêu cầu phần còn thiếu. Nếu máy chủ gửi lại toàn bộ file, máy ghi lại từ đầu. Trên bản cũ gặp lỗi “Không tải được firmware”, có thể dùng **Mở Web OTA** ở cùng màn hình để cài `firmware.bin` từ bản phát hành.
 - Từ **2.2.8**, DeskBuddy ưu tiên tải file đã ký trực tiếp qua `api.github.com`. Đường này dùng cùng máy chủ với bước kiểm tra phiên bản và tránh lỗi xác minh chứng chỉ trên máy chủ chứa release asset. Liên kết tải trên trang Release vẫn dùng được cho Web OTA.
@@ -81,4 +107,6 @@ Trong **DeskBuddy devices**, chọn **Enable**, nhập IP và token gồm 32 ch�
 
 Đặt DeskBuddy và loa trên cùng mạng LAN có hỗ trợ mDNS. DeskBuddy tự tìm thiết bị có model **Google Nest Mini** qua dịch vụ Google Cast và đọc trạng thái phát trên mạng nội bộ. Nếu tìm thấy nhiều loa cùng model, DeskBuddy chờ đến khi xác định được một loa duy nhất. Ứng dụng phát cần cung cấp trạng thái media qua Cast. Tên bài, nghệ sĩ và lệnh chuyển bài phụ thuộc vào dữ liệu ứng dụng gửi.
 
-Khi màn hình sáng và có phiên nhạc, DeskBuddy nhận sự kiện phát và tạm dừng trực tiếp từ loa. Thiết bị cũng đọc lại trạng thái định kỳ và kết nối lại nếu kênh Cast bị ngắt.
+Khi Trang chủ sáng và có phiên nhạc, DeskBuddy nhận sự kiện phát và tạm dừng trực tiếp từ loa. Thiết bị cũng đọc lại trạng thái định kỳ và kết nối lại nếu kênh Cast bị ngắt.
+
+Chạm tên bài phía trên giờ để phát, tạm dừng, chuyển bài hoặc chỉnh âm lượng. Khi Web OTA mở, DeskBuddy tạm dừng kết nối loa. Chọn **Đóng Web OTA**, trở lại Trang chủ và giữ màn hình sáng để máy tìm lại loa. Nếu tiêu đề vẫn trống, kiểm tra loa đang phát hoặc tạm dừng một phiên Cast và điện thoại không chỉ truyền nhạc qua Bluetooth. [Xem giao diện Nest Mini](nest-mini-preview.png)

@@ -1,6 +1,6 @@
 # Đo hiệu năng trên CYD
 
-Build cấu hình có đo đạc bằng `pio run -e desk-buddy-cyd-profile`. Khi board CYD kết nối USB, nạp cấu hình này bằng `pio run -e desk-buddy-cyd-profile -t upload` và mở serial ở 115200 baud. Hai bản build mặc định dùng bản phát hành.
+Build cấu hình có đo đạc bằng `pio run -e desk-buddy-cyd-profile`. Khi board CYD kết nối USB, nạp cấu hình này bằng `pio run -e desk-buddy-cyd-profile -t upload` và mở serial ở 115200 baud. Cấu hình đo này dựa trên bản CYD cơ bản. Khi cần đo BLE, dùng đúng cấu hình có GOFA và thử trên bo thật.
 
 | Log | Ý nghĩa |
 | --- | --- |
@@ -23,3 +23,7 @@ Khi đo trên máy in thật, ưu tiên kiểm tra trạng thái và tương tá
 Điều khiển LAN được ưu tiên trước thăm dò nền khi hàng đợi có lệnh. Yêu cầu LAN đã gửi tiếp tục chạy đến phản hồi hoặc timeout. HTTPS thời tiết và AQI chạy trong một tác vụ độc lập. Các lượt đọc lịch sử, metadata và đuôi G-code của máy in được lên lịch riêng.
 
 CI Build ghi dung lượng binary CYD và số byte còn lại trong slot OTA nhỏ nhất vào phần tổng kết. Khi có phiên bản cơ sở, CI build phiên bản đó với cùng khóa thử nghiệm để báo chênh lệch dung lượng.
+
+**Dung lượng bản có GOFA** được đo riêng trong [Release](RUNNER.md#phát-hành). Gói đã ký của 2.7.0 chiếm 1.964.662 trong 1.966.080 byte mỗi phân vùng OTA, còn 1.418 byte. Kiểm tra lại từng bản build vì tùy chọn biên dịch và cấu hình riêng có thể thay đổi kích thước.
+
+Khi kiểm tra bộ nhớ, thử lại thời tiết, AQI và GitHub OTA trước và sau một phiên HUD. Đọc [chẩn đoán qua Wi-Fi](GOFA.md#chẩn-đoán-qua-wi-fi) sau khi chạy thử. Đóng Web OTA trước khi đo lại kết nối Nest Mini.

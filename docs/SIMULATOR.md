@@ -30,4 +30,10 @@ Trong Wokwi, **Settings → Wi-Fi → Connect Wi-Fi** kết nối lại `Wokwi-G
 
 ## Kiểm tra tự động
 
-Với Wokwi CLI đã thiết lập `WOKWI_CLI_TOKEN`, chạy `wokwi-cli . --scenario tools/buttons.test.yaml --timeout 180000`. Kịch bản kiểm tra đổi trang, trạng thái mở và đóng của từng hộp thoại, thời điểm bắt đầu và hoàn tất nhắc nghỉ mắt, cùng hành vi Snooze khi đang đếm giờ vận động. Tín hiệu đọc từ log do UI phát sau khi thực hiện thao tác. [Tài liệu kịch bản Wokwi](https://docs.wokwi.com/wokwi-ci/automation-scenarios)
+[Sim test trên GitHub](https://github.com/btanh258/DeskBuddy/actions/workflows/sim-test.yml) dùng `diagram-ci.json`. Bước đầu yêu cầu vẽ đến hàng 239, ít nhất 20 lần gửi dữ liệu màn hình và một ảnh LCD. Bước sau kiểm tra kịch bản hộp thoại đến dòng `Dialog closed 7`. Mỗi log serial phải có đúng một lần khởi động và không có watchdog.
+
+Khi API báo hết phút CI miễn phí, xem **Summary** để biết phần đã bỏ qua và **Artifacts** để tải log. Lần chạy sau sẽ thử lại bình thường. [Cách xử lý hạn mức và chạy lại](RUNNER.md#khi-wokwi-hết-phút-miễn-phí)
+
+Mô phỏng dùng giao diện cơ bản. Kiểm tra BLE, kết nối với điện thoại, loa và OTA của bản GOFA trên [CYD thật](CHECKLIST.md).
+
+Với Wokwi CLI đã thiết lập `WOKWI_CLI_TOKEN`, chạy `wokwi-cli . --diagram-file diagram-ci.json --scenario tools/buttons.test.yaml --timeout 180000`. Kịch bản kiểm tra đổi trang, trạng thái mở và đóng của từng hộp thoại, thời điểm bắt đầu và hoàn tất nhắc nghỉ mắt, cùng hành vi Snooze khi đang đếm giờ vận động. Tín hiệu đọc từ log do UI phát sau khi thực hiện thao tác. [Tài liệu kịch bản Wokwi](https://docs.wokwi.com/wokwi-ci/automation-scenarios)

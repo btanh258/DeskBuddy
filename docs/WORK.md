@@ -1,4 +1,6 @@
-# Work
+# Phiên làm việc, nhắc nghỉ và lịch uống thuốc
+
+[DeskBuddy](../README.md) · [Cấu hình thiết bị](SETUP.md#mạng-và-dữ-liệu) · [Kiểm tra trên CYD](CHECKLIST.md)
 
 Chạm nút trong thẻ **Work session** để bắt đầu hoặc kết thúc phiên. Nút **+1 cup** ghi thêm một cốc nước. Ghi nước trong phiên sẽ bắt đầu lại chu kỳ nhắc sau 60 phút làm việc. Ghi nước ngoài phiên chỉ cập nhật nhật ký trong ngày. Bảng nhắc nước và vận động cho phép hoãn 10 phút. DeskBuddy lưu phiên khi bắt đầu, tạm dừng, tiếp tục hoặc kết thúc. Khi đang chạy, các bộ đếm dùng chung một bản ghi cập nhật mỗi 30 giây. Mất nguồn giữa hai lần lưu có thể làm mất phần thời gian kể từ lần lưu gần nhất.
 

@@ -1,4 +1,6 @@
-# Tuya LAN — lấy local key, DPS map
+# Tuya LAN trên DeskBuddy
+
+[DeskBuddy](../README.md) · [Cấu hình thiết bị](SETUP.md#mạng-và-dữ-liệu) · [Kiểm tra trên CYD](CHECKLIST.md)
 
 Desk Buddy điều khiển đèn **trực tiếp qua LAN**, không qua cloud Tuya, bằng
 thư viện [LynkTuyaLocal](https://github.com/F1chter/LynkTuyaLocal) (hỗ trợ

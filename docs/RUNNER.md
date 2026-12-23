@@ -1,21 +1,41 @@
-﻿# GitHub Actions
+# GitHub Actions và phát hành OTA
 
-- **Build** chạy bài kiểm thử chính sách ổ cắm, lịch nhắc, chuyển cấu hình NVS và gói OTA, rồi biên dịch CYD và Wokwi với khóa công khai thử nghiệm.
-- **Sim test** dùng `WOKWI_CLI_TOKEN` trong GitHub Actions Secrets để chạy Wokwi CLI, lưu log và chụp màn hình. Kiểm tra log để xác nhận đủ các khối hiển thị phủ 240 hàng.
-- **Release** kiểm tra tag khớp với `include/version.h`, nhúng khóa công khai, build CYD và ký gói OTA. Bản phát hành có `firmware.bin` dùng chung cho USB và Web OTA từ 2.1.3. Asset `firmware-config-v1-cyd.signed.bin` duy trì tương thích với trình cập nhật GitHub.
-- Gói Wokwi miễn phí giới hạn số phút CI mỗi tháng; khi hết, Sim test rớt ở bước Render first frame với lỗi `Wokwi CI quota exhausted`. Chạy lại khi phút được hồi (cửa sổ 30 ngày) hoặc nâng cấp gói Wokwi.
+[DeskBuddy](../README.md) · [Theo dõi các lần chạy](https://github.com/btanh258/DeskBuddy/actions) · [Bản phát hành mới nhất](https://github.com/btanh258/DeskBuddy/releases/latest)
 
-CI dùng cấu hình mẫu. Cấu hình riêng và firmware chứa khóa hoặc mật khẩu được build cục bộ.
+| Workflow | Khi chạy | Kết quả |
+| --- | --- | --- |
+| [Build](../.github/workflows/build.yml) | Push hoặc pull request | Kiểm thử Python và C++ trên máy chủ, build CYD cơ bản và Wokwi với khóa thử nghiệm. Báo dung lượng OTA của CYD cơ bản và mức thay đổi khi có bản để so sánh. |
+| [Sim test](../.github/workflows/sim-test.yml) | Push lên `main`, pull request hoặc chạy thủ công | Build Wokwi, kiểm tra logic xử lý kết quả, chạy mô phỏng LCD và hộp thoại, lưu log và ảnh nếu có. |
+| [GOFA preview](../.github/workflows/gofa-preview.yml) | Tag `gofa-vX.Y.Z` | Kiểm thử, build và ký bản dùng thử. Gói `gofa-cyd` được lưu trong Actions 7 ngày. Kênh Latest giữ nguyên. |
+| [Release](../.github/workflows/release.yml) | Tag `vX.Y.Z` | Xác nhận phiên bản, kiểm tra âm báo HUD và OTA, build CYD với GOFA, ký, xác minh và công bố bản Latest. |
+
+## Khi Wokwi hết phút miễn phí
+
+Đặt `WOKWI_CLI_TOKEN` trong **Settings → Secrets and variables → Actions**. Mỗi lần chạy mới đều thử Wokwi. Khi API từ chối vì hết phút CI miễn phí trong tháng trước khi có dữ liệu serial, [script chạy mô phỏng](../tools/wokwi_ci.sh) ghi **Skipped** vào **Summary** và giữ log CLI trong **Artifacts**.
+
+- Nếu bị từ chối ngay từ đầu, workflow bỏ qua mô phỏng hộp thoại và bước kiểm tra reset.
+- Nếu hết phút ở bước hộp thoại, workflow vẫn kiểm tra reset trong log hiển thị đã thu được.
+- Trạng thái xanh khi hết phút chỉ xác nhận các bước thực sự đã chạy. Lỗi build, token không hợp lệ, thiếu ảnh, thiếu xác nhận cuối của kịch bản hoặc watchdog vẫn làm workflow thất bại.
+
+Khi có phút trở lại, chờ lần push tiếp theo hoặc mở [Sim test → Run workflow](https://github.com/btanh258/DeskBuddy/actions/workflows/sim-test.yml) và chọn `main`. Chạy `bash tests/wokwi_ci.sh` để thử cách xử lý kết quả bằng dữ liệu giả lập, không cần token. [Kiểm thử trên Wokwi](SIMULATOR.md)
 
 ## Khóa ký OTA
 
-Tạo khóa ECDSA P-256 bằng OpenSSL, giữ ngoài kho và sao lưu ở nơi hạn chế truy cập. Trước khi đẩy tag phát hành, đặt secret **DESKBUDDY_OTA_SIGNING_KEY** bằng nội dung PEM của khóa riêng. Dùng cùng khóa cho các bản phát hành liên tiếp để firmware đang chạy xác thực được gói mới. Khi đổi khóa, nạp firmware chứa khóa công khai mới qua USB.
+Dùng khóa ECDSA P-256 riêng cho từng kênh phát hành. Khi tạo kênh mới, lưu khóa ngoài kho, sao lưu ở nơi hạn chế truy cập và đặt nội dung PEM của khóa riêng vào secret `DESKBUDDY_OTA_SIGNING_KEY`. Giữ cùng khóa giữa các phiên bản để máy đã cài xác minh được bản tiếp theo. Đổi khóa cần nạp lại firmware chứa khóa công khai mới qua USB.
+
+Ví dụ tạo khóa **một lần cho kho riêng** và chuẩn bị header cho build cục bộ trong Bash. Dùng đường dẫn mới, tránh ghi đè khóa đang sử dụng.
 
 ```bash
-openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out /path/to/private/deskbuddy-ota-key.pem
 export DESKBUDDY_OTA_KEY_FILE=/path/to/private/deskbuddy-ota-key.pem
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$DESKBUDDY_OTA_KEY_FILE"
 python tools/firmware_package.py key-header "$DESKBUDDY_OTA_KEY_FILE" include/ota_public_key.local.h
-pio run -e desk-buddy-cyd
 ```
 
-Build CYD tự ký `.pio/build/desk-buddy-cyd/firmware.bin` khi tìm thấy khóa tại `DESKBUDDY_OTA_KEY_FILE`, hoặc `%LOCALAPPDATA%/DeskBuddy/ota-signing.pem` trên Windows và `~/.config/DeskBuddy/ota-signing.pem` trên Linux. Tăng phiên bản trong `include/version.h` trước mỗi lần phát hành OTA. Giữ khóa riêng và bản firmware có cấu hình riêng ngoài bản phát hành công khai. Với GitHub Actions, workflow tạo header khóa công khai từ secret trước khi build, rồi tự xác minh gói trước khi tải lên Releases.
+Môi trường `desk-buddy-cyd` tự ký khi tìm thấy khóa ở `DESKBUDDY_OTA_KEY_FILE`, `%LOCALAPPDATA%/DeskBuddy/ota-signing.pem` trên Windows hoặc `~/.config/DeskBuddy/ota-signing.pem` trên Linux. Môi trường `desk-buddy-gofa-test` tách bước ký khỏi bước build. Xem lệnh `sign --universal` và `verify` trong workflow Release. Chỉ dùng cấu hình mẫu để phát hành công khai.
+
+## Phát hành
+
+1. Cập nhật [version.h](../include/version.h), kiểm tra [trên CYD](CHECKLIST.md) và tạo tag trùng phiên bản. Ví dụ `v2.7.0` tương ứng `2.7.0`.
+2. Release build bằng `pio run -c platformio.gofa.ini -e desk-buddy-gofa-test`. Xem kết quả `tools/gofa_check.py` để biết dung lượng thực còn lại sau khi ký.
+3. Workflow xác minh gói tải qua GitHub API ở tag `ota-vX.Y.Z` rồi đính kèm hai bản sao cùng nội dung. `firmware.bin` dùng cho Web OTA, `firmware-config-v1-cyd.signed.bin` dành cho trình cập nhật GitHub. `gofa-demo.html` là demo ngoại tuyến.
+4. Kiểm tra mô tả, file tải về và phiên bản trên [Latest](https://github.com/btanh258/DeskBuddy/releases/latest). Thử **Tìm bản mới** từ máy dùng phiên bản cũ hơn cùng khóa.

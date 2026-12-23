@@ -1,77 +1,62 @@
 # DeskBuddy
 
-DeskBuddy là firmware cho màn hình cảm ứng để bàn **ESP32 CYD JC2432W328C**. Thiết bị hiển thị thời tiết, lịch âm và thông tin nhạc từ Nest Mini, theo dõi máy in 3D, điều khiển thiết bị Tuya và chạy bộ đếm cùng các lịch nhắc. Giao diện LVGL hiển thị ngang ở độ phân giải 320 × 240. Chọn **English** hoặc **Tiếng Việt** trong **Settings → System → Language**. Bản phát hành chính thức là **2.7.0**.
+**Màn hình thông minh cho bàn làm việc, kiêm HUD Bluetooth cho ứng dụng GOFA.** DeskBuddy chạy trên ESP32 CYD JC2432W328C, dùng màn hình cảm ứng 320 × 240 và giao diện LVGL bằng tiếng Việt hoặc tiếng Anh. Không cần thẻ nhớ.
 
-![Giao diện sáng của năm tab và màn hình Hẹn giờ với dữ liệu mẫu](docs/navigation-pages.png)
+[**Tải DeskBuddy 2.7.0**](https://github.com/btanh258/DeskBuddy/releases/latest) · [Cài đặt lần đầu](docs/SETUP.md#nạp-lần-đầu-qua-usb) · [Cập nhật OTA](docs/SETUP.md#cập-nhật) · [Kết nối GOFA](docs/GOFA.md) · [Giấy phép MIT](LICENSE)
 
-[Thanh điều hướng ở giao diện sáng và tối](docs/navigation-day-night.png) · [Bản phát hành 2.7.0](https://github.com/btanh258/DeskBuddy/releases/tag/v2.7.0)
+![Năm tab của DeskBuddy và màn hình Hẹn giờ với dữ liệu minh họa](docs/navigation-pages.png)
 
-## Sáu màn hình
+## Bắt đầu
 
-Chạm tab hoặc vuốt ngang theo thứ tự **Thiết bị → Máy in 3D → Trang chủ → Làm việc → Cài đặt**. Chạm số giờ trên **Trang chủ** để mở **Hẹn giờ**. Khi Nest Mini đang phát qua Google Cast, tên bài hát hoặc video hiện phía trên số giờ. Khi tạm dừng, tên bài vẫn hiện cạnh biểu tượng ⏸. Chạm tên ở cả hai trạng thái để mở điều khiển loa. [Xem giao diện Nest Mini](docs/nest-mini-preview.png) Dùng **Back** để rời trang chi tiết. Dùng các nút có tên mục để chuyển phần trong **Bedroom options** và **Print details**.
-
-| Màn hình | Chức năng |
+| Thiết bị của bạn | Cách thực hiện |
 | --- | --- |
-| **Home** | Giờ NTP, ngày dương, ngày âm Việt Nam, nhiệt độ, thời tiết và AQI. Chạm thẻ thời tiết để mở **Weather**, xem số liệu hiện tại và dự báo **24 hours** hoặc **7 days**. |
-| **Devices** | Chạm một thẻ để bật/tắt hoặc nhấn giữ để mở tùy chọn. **Bedroom** có độ sáng, tông trắng, chế độ cài sẵn và hẹn tắt. **Terrarium** và **Fish Tank** hiển thị trạng thái kết nối. **Plug i7** hiển thị công suất (W) và dòng điện (A). **Purifier** hiển thị PM2.5, chế độ, nhiệt độ, độ ẩm và tuổi thọ lõi lọc khi đã cấu hình máy lọc. |
-| **3D Printer** | Trạng thái, tiến độ, lớp in, thời gian còn lại và **Pause/Resume**. **Details** có thông số máy, dữ liệu lệnh in và thông báo. Giao diện ẩn dữ liệu Moonraker hết hạn sau 15 giây và công suất ổ cắm hết hạn sau 20 giây. DeskBuddy nhắc tắt nguồn sau 30 phút rảnh khi máy đã nguội. |
-| **Work** | Điều khiển phiên làm việc, theo dõi nhắc vận động và uống nước, ghi thêm cốc nước. **Reminders** có hướng dẫn nghỉ mắt 20-20-20. **Medicine** có lịch từ một đến bốn liều mỗi ngày. |
-| **Timer** | Các chế độ **Timer**, **Stopwatch** và **Alarms**. **Stopwatch** hiển thị đến 1/100 giây. Chọn **+ Time** để cộng 10 giây, 1 phút, 5 phút hoặc 10 phút. **Pause / Resume** giữ thời gian còn lại. Sau **Cancel**, nút **Undo** khôi phục bộ đếm trong 5 giây. Báo thức và đếm ngược đến hạn đánh thức màn hình. Hai báo thức lưu trên thiết bị và có thể báo các mốc đã lỡ khi đồng bộ giờ muộn. |
-| **Settings** | **Display & sound** có độ sáng, xoay 180°, âm lượng và thời gian tắt đèn nền. **Wi-Fi** có nút mở và hủy cấu hình. **System** có ngôn ngữ, công tắc ngủ sâu và giờ bắt đầu, kết thúc. **Update** cung cấp GitHub OTA và Web OTA. |
+| Đang dùng bản chính thức có OTA | Mở **Cài đặt → Cập nhật → Tìm bản mới → Cài bản mới**. Giữ nguồn ổn định cho đến khi máy khởi động lại. |
+| Không đọc được bản phát hành, nhất là trên 2.6.5 | Tải [firmware.bin](https://github.com/btanh258/DeskBuddy/releases/latest/download/firmware.bin), chọn **Mở Web OTA** và truy cập địa chỉ trên CYD từ cùng mạng. Dùng tên `deskbuddy` và mã trên màn hình trong 5 phút. |
+| Bo mới hoặc tự build | Kiểm tra đúng **ESP32 4 MB, ST7789, CST816/CST820**. [Nạp lần đầu bằng PlatformIO qua USB](docs/SETUP.md#nạp-lần-đầu-qua-usb) để ghi cả bootloader và bảng phân vùng. File OTA chỉ chứa ứng dụng đã ký. |
 
-Trong **Settings → Sleep mode**, nút **Awake** chuyển giữa **5s**, **10s**, **15s**, **30s** và **Always**. Khi hết thời gian chờ, đèn nền tắt còn bộ đếm và lời nhắc tiếp tục chạy. Chạm một lần để bật lại đèn nền. Máy mới dùng 30 giây. Máy nâng cấp giữ lựa chọn trước đó, kể cả **Always**.
+Khi máy mở mạng **DeskBuddy-Setup**, dùng khóa trên màn hình để kết nối. Chọn mạng Wi-Fi trong cổng cấu hình. Đổi ngôn ngữ tại **Settings → Language → Tiếng Việt**. Để thêm thiết bị sau này, mở **Cài đặt → Wi-Fi**, bật cấu hình Wi-Fi rồi chọn **DeskBuddy devices** trong cổng kết nối. [Chi tiết mạng và dữ liệu](docs/SETUP.md#mạng-và-dữ-liệu)
 
-## GOFA HUD
+## Dùng tại bàn
 
-Giữ biểu tượng **Home** để chuyển sang HUD. Máy khởi động lại một lần, tạm dừng Wi-Fi và quảng bá **HUD_DeskBuddy** qua Bluetooth. Đăng ký MAC Bluetooth của bo rồi kết nối từ ứng dụng GOFA khi xe đang đỗ. Bấm **Thoát** để trở về DeskBuddy và nối lại Wi-Fi. Không cần thẻ nhớ.
+Vuốt ngang hoặc chạm một trong năm biểu tượng ở cạnh dưới. **Chạm số giờ** để mở Hẹn giờ. **Giữ biểu tượng Trang chủ** để chuyển sang GOFA.
 
-[Hướng dẫn kết nối và xử lý khi thiếu dữ liệu](docs/GOFA.md) · [Tải demo ngoại tuyến](https://github.com/btanh258/DeskBuddy/releases/download/v2.7.0/gofa-demo.html)
-
-## Build và nạp lên CYD
-
-Cấu hình mặc định dùng **JC2432W328C**, flash **4 MB**, màn hình **ST7789** và cảm ứng **CST816/CST820**. Dùng VS Code với PlatformIO hoặc PlatformIO Core từ thư mục chứa `platformio.ini`. Các biến thể dùng ILI9341 có hướng dẫn riêng. [Thiết lập phần cứng và sơ đồ chân](docs/SETUP.md)
-
-```powershell
-pio run -c platformio.gofa.ini -e desk-buddy-gofa-test
-pio run -c platformio.gofa.ini -e desk-buddy-gofa-test -t upload
-pio device monitor -b 115200
-```
-
-Môi trường `desk-buddy-gofa-test` là cấu hình CYD có GOFA dùng cho bản 2.7.0. Cấu hình `desk-buddy-cyd` trong `platformio.ini` vẫn dành cho bản không có HUD. Nạp lần đầu qua USB để PlatformIO ghi bootloader và bảng phân vùng. Khi **DeskBuddy-Setup** xuất hiện, dùng khóa đang hiện trên màn hình CYD để vào mạng. Web OTA và GitHub OTA cần bản firmware có khóa công khai và gói cập nhật cùng chữ ký. [Thiết lập Wi-Fi và cập nhật firmware](docs/SETUP.md)
-
-## Cấu hình thiết bị và dịch vụ
-
-Mở **Settings → Wi-Fi → Wi-Fi setup**, vào mạng **DeskBuddy-Setup** và chọn **DeskBuddy devices** để cấu hình Moonraker, Tuya, máy lọc Xiaomi hoặc múi giờ dự báo. Thiết bị lưu cài đặt và khởi động lại. Có thể dùng `include/config.h` để cài sẵn cấu hình lúc nạp USB. Giữ file riêng và binary tương ứng trên máy cá nhân vì chúng có thể chứa thông tin đăng nhập. [Cấu hình mẫu](include/config.h.example)
-
-| Tích hợp | Cấu hình |
+| Tab | Thao tác thường dùng |
 | --- | --- |
-| **Thời tiết** | Điều chỉnh `WEATHER_LAT`, `WEATHER_LON` và `WEATHER_LOCATION` trong cấu hình build. Múi giờ dự báo nhận IANA hoặc `auto` theo tọa độ. Giá trị mặc định dùng vị trí Tân Phú, Đồng Nai. |
-| **Tuya LAN** | Nhập IP và khóa cục bộ của từng thiết bị trong cổng cấu hình. [Hướng dẫn Tuya](docs/TUYA.md) |
-| **Xiaomi Purifier 4** | Chọn Enable và nhập IP, token trong cổng cấu hình. Dùng Disable để tạm dừng hoặc Clear để bỏ cấu hình khỏi thiết bị. [Thiết lập máy lọc](docs/SETUP.md#máy-lọc-không-khí-xiaomi) |
-| **Moonraker** | Đặt host và cổng. Dùng HTTPS nếu cần API key, hoặc HTTP trên mạng nội bộ tin cậy. Tắt điện cần hai lần chạm và một lượt kiểm tra mới xác nhận máy rảnh, hai bộ gia nhiệt đã tắt và đầu in cùng bàn đều ≤40°C. Máy in offline sẽ giữ điện. [Hướng dẫn máy in](docs/PRINTER.md) |
-| **GitHub OTA** | **Settings → Update → Check update** mặc định kiểm tra `btanh258/DeskBuddy` để tìm gói mới hơn `firmware-config-v1-cyd.signed.bin`. [GitHub Releases](https://github.com/btanh258/DeskBuddy/releases) |
+| **Thiết bị** | Chạm để bật/tắt, giữ để xem tùy chọn. Điều chỉnh độ sáng, tông trắng và hẹn tắt đèn. Xem công suất ổ cắm, PM2.5 trong nhà và tuổi thọ lõi lọc. [Tuya LAN](docs/TUYA.md) · [Xiaomi Purifier 4](docs/SETUP.md#máy-lọc-không-khí-xiaomi) |
+| **Máy in 3D** | Theo dõi tiến độ, lớp in, nhiệt độ và thời gian còn lại qua Klipper/Moonraker. Tạm dừng hoặc tiếp tục in. DeskBuddy kiểm tra lại trạng thái và nhiệt độ trước khi cho tắt ổ cắm i7. [Điều khiển máy in](docs/PRINTER.md) |
+| **Trang chủ** | Xem giờ NTP, ngày dương, âm lịch Việt Nam, thời tiết và AQI ngoài trời. Chạm thẻ thời tiết để xem dự báo 24 giờ hoặc 7 ngày. Chạm tên bài phía trên đồng hồ để [điều khiển Nest Mini](docs/SETUP.md#google-nest-mini). |
+| **Làm việc** | Bắt đầu phiên làm việc, ghi số cốc nước, đặt nhắc vận động, nghỉ mắt 20-20-20 và lịch uống thuốc từ một đến bốn liều mỗi ngày. [Lịch nhắc](docs/WORK.md) |
+| **Cài đặt** | Cá nhân hóa độ sáng, âm thanh, chiều màn hình và giao diện. Chọn ngôn ngữ, mô hình dự báo, lịch ngủ sâu, Wi-Fi và cập nhật. [Chế độ ngủ](docs/SETUP.md#ngủ-sâu) |
 
-Nếu thiết bị đang chạy 1.5.0, hãy nâng cấp lần đầu qua USB hoặc Web OTA. Thiết bị 1.5.0 có cấu hình riêng cần nạp bản mới build với `include/config.h` của chính thiết bị để lưu cấu hình. [Hướng dẫn nâng cấp](docs/SETUP.md)
+**Hẹn giờ** có đếm ngược, bấm giờ đến 1/100 giây và hai báo thức. Có thể cộng nhanh 10 giây, 1, 5 hoặc 10 phút, tạm dừng hoặc hoàn tác trong 5 giây sau khi hủy. Khi đèn nền tắt, bộ đếm vẫn chạy. Chạm một lần để bật sáng màn hình.
 
-## Chạy trên Wokwi
+[Trang chủ sáng và tối](docs/navigation-day-night.png) · [Điều khiển nhạc](docs/nest-mini-preview.png) · [Chi tiết máy in](docs/printer-details-preview.png) · [Cách giao diện hoạt động](docs/HOME_STYLE.md)
 
-```powershell
-pio run -e desk-buddy-wokwi
-```
+## GOFA HUD trên 2.7.0
 
-Trong VS Code, chạy **Wokwi: Start Simulator**. Có thể bấm chạm hoặc kéo ngang trên LCD. Các phím **1–9** và **0** thử chuyển trang, đếm ngược 5 giây và các hộp thoại nhắc nhở hoặc máy in. Bản mô phỏng build cục bộ đọc cùng `include/config.h` với CYD. Kết nối với thiết bị thật trong LAN cần Private IoT Gateway. [Sơ đồ, phím tắt và kiểm thử Wokwi](docs/SIMULATOR.md)
+![HUD chờ điện thoại, địa chỉ Bluetooth minh họa](docs/gofa-wait.png) ![HUD đang dẫn đường với tốc độ và biển báo minh họa](docs/gofa-drive.png)
 
-## Đưa mã nguồn lên GitHub
+1. Khi xe đang đỗ, giữ **Trang chủ**. Máy khởi động lại một lần, tạm dừng Wi-Fi và bật Bluetooth LE.
+2. Đăng ký **Bluetooth MAC** hiện trên HUD với GOFA. Sau khi được duyệt, chọn **HUD_DeskBuddy** trong ứng dụng trên điện thoại.
+3. Khi có dữ liệu, HUD hiện tốc độ, giới hạn, chỉ đường và tối đa hai cảnh báo phía trước. Nếu bật âm thanh, mẫu B lặp mỗi 400 ms ở mức tối đa khi vượt giới hạn và dừng khi tốc độ trở về mức cho phép.
+4. Bấm **Thoát** để về Trang chủ và kết nối lại Wi-Fi.
 
-- Đưa lên mã nguồn, `include/config.h.example`, `.gitignore`, tài liệu, ảnh xem trước, sơ đồ Wokwi và workflow trong `.github/workflows/`. Kiểm tra danh sách file đã stage trước khi commit. Giữ `include/config.h`, `.pio/`, binary build cục bộ và dữ liệu thiết bị riêng ngoài Git.
-- Workflow **Build** biên dịch cả CYD và Wokwi khi push hoặc mở pull request. Workflow **Sim test** tự chạy khi push lên `main` hoặc mở pull request và cần `WOKWI_CLI_TOKEN` trong **GitHub Actions Secrets**.
-- Để phát hành bản mới, dùng tag `vX.Y.Z` khớp với `include/version.h`. Workflow **Release** build CYD có GOFA từ cấu hình mẫu, ký gói OTA và đính kèm cả gói ký lẫn binary CYD. [Cấu hình khóa phát hành](docs/RUNNER.md)
+**Chờ tốc độ** nghĩa là Bluetooth vẫn kết nối nhưng chưa có tốc độ mới. HUD tự hiện lại khi dữ liệu trở về. Khi mất Bluetooth, HUD tự phát tín hiệu để điện thoại tìm lại. Việc nối lại do ứng dụng quyết định. HUD còn thử nghiệm, hãy đối chiếu với đồng hồ xe và biển báo thực tế.
 
-[Chi tiết GitHub Actions](docs/RUNNER.md)
+[Ghép nối và xử lý sự cố](docs/GOFA.md) · [Tải demo HTML ngoại tuyến](https://github.com/btanh258/DeskBuddy/releases/download/v2.7.0/gofa-demo.html) · [Nghe mẫu cảnh báo](docs/gofa-alert-B-rapid.wav)
 
-## Mã nguồn và tài liệu
+## Phát triển và kiểm thử
 
-- `src/main.cpp` điều phối firmware và các dịch vụ mạng. `src/ui.cpp` chứa giao diện LVGL. `src/panel.cpp` xử lý màn hình, cảm ứng và đèn nền.
-- `src/data.cpp`, `src/printer.cpp` và `src/tuya.cpp` xử lý dữ liệu thời tiết, máy in và thiết bị Tuya. `src/lunar_calendar.cpp` đổi ngày âm Việt Nam.
-- `src/reminders.cpp` và `src/sound.cpp` xử lý lịch nhắc, bộ đếm và âm thanh. `partitions.csv` bố trí hai phân vùng OTA cho flash 4 MB.
-- [Kiểm tra trên board thật](docs/CHECKLIST.md) · [Đo hiệu năng](docs/PERFORMANCE.md) · [Giấy phép MIT](LICENSE)
+Dùng PlatformIO Core hoặc VS Code với PlatformIO. Chạy lệnh từ thư mục gốc của dự án.
+
+| Mục tiêu | Lệnh build |
+| --- | --- |
+| CYD với GOFA, cấu hình dùng cho bản 2.7.0 | `pio run -c platformio.gofa.ini -e desk-buddy-gofa-test` |
+| CYD cơ bản, không kèm HUD | `pio run -e desk-buddy-cyd` |
+| Mô phỏng giao diện trong Wokwi | `pio run -e desk-buddy-wokwi` |
+
+Bản build cục bộ cần khóa công khai tương ứng để xác thực OTA. Dùng [cấu hình mẫu](include/config.h.example) nếu cần đặt vị trí thời tiết hoặc thông tin tích hợp khi build. Giữ `include/config.h`, khóa riêng và firmware chứa dữ liệu cá nhân ngoài Git.
+
+**Build** kiểm tra mã và biên dịch CYD cơ bản cùng Wokwi. **Sim test** kiểm tra hiển thị, hộp thoại và khởi động lại. Nếu Wokwi báo hết phút CI miễn phí, phần tổng kết ghi rõ những bước đã bỏ qua. **Release** build riêng bản CYD có GOFA, kiểm tra dung lượng, ký và xác minh gói OTA.
+
+[Hướng dẫn Wokwi](docs/SIMULATOR.md) · [GitHub Actions và ký OTA](docs/RUNNER.md) · [Kiểm tra trên bo thật](docs/CHECKLIST.md) · [Đo hiệu năng](docs/PERFORMANCE.md) · [Lịch sử phát hành](https://github.com/btanh258/DeskBuddy/releases)

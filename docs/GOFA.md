@@ -1,42 +1,60 @@
 # GOFA HUD trên DeskBuddy 2.7.0
 
-Vào **Settings → Update → Check update** để tìm bản mới. Nếu máy dùng 2.6.5 và không truy cập được GitHub, tải `firmware.bin` từ [bản 2.7.0](https://github.com/btanh258/DeskBuddy/releases/tag/v2.7.0), mở **Open web OTA** rồi gửi tệp từ máy cùng mạng. Giữ nguồn ổn định đến lúc khởi động lại. OTA chỉ nhận phiên bản cao hơn bản đã cài. Đóng Web OTA và quay về Home để tiếp tục điều khiển Nest Mini.
+[DeskBuddy](../README.md) · [Cài đặt và cập nhật](SETUP.md#cập-nhật) · [Tải demo HTML](https://github.com/btanh258/DeskBuddy/releases/download/v2.7.0/gofa-demo.html) · [Nghe cảnh báo](gofa-alert-B-rapid.wav)
 
-[Mở demo ngoại tuyến](gofa-demo.html) để xem các trạng thái HUD và nghe mẫu B. MAC và dữ liệu trong demo đều là ví dụ.
+GOFA trên điện thoại gửi dữ liệu qua Bluetooth LE. DeskBuddy chuyển giữa chế độ để bàn dùng Wi-Fi và chế độ HUD. Không cần thẻ nhớ. Dữ liệu và MAC trong ảnh, demo đều là ví dụ. Tải tệp HTML và mở bằng trình duyệt để thử các trạng thái ngoại tuyến.
+
+![Địa chỉ Bluetooth mẫu trên HUD](gofa-wait.png) ![Tốc độ, giới hạn, hướng rẽ và cảnh báo minh họa](gofa-drive.png)
 
 ## Kết nối điện thoại
 
-1. Đăng ký MAC Bluetooth của bo theo [hướng dẫn GOFA](https://hud.platform.gofa.vn/docs#2-ket-noi-hud-voi-ung-dung-gofa). Chờ duyệt.
-2. Giữ Home để vào HUD. Máy chờ tác vụ mạng kết thúc rồi khởi động lại một lần để dành bộ nhớ cho BLE. Máy tự đóng cửa sổ Web OTA đang chờ. Đợi cập nhật hoàn tất và đóng trang cấu hình trước khi thử.
-3. Khi xe đang đỗ, quét HUD từ ứng dụng GOFA và chọn **HUD_DeskBuddy**. Kiểm tra kết nối, tốc độ, biển báo và khả năng kết nối lại.
-4. Bấm **Thoát** để dừng cảnh báo, tắt BLE và quay lại Home. Wi-Fi sẽ kết nối lại. Ở chế độ DeskBuddy, bộ nhớ bộ điều khiển Bluetooth được trả lại cho hệ thống để phục vụ HTTPS, bao gồm thời tiết, AQI và OTA.
+1. Khi xe đang đỗ, hoàn tất cập nhật nếu có, đóng cổng cấu hình Wi-Fi và giữ biểu tượng **Trang chủ**. Máy chờ tác vụ mạng kết thúc, đóng Web OTA đang chờ rồi khởi động lại một lần để dành bộ nhớ cho Bluetooth.
+2. Ghi lại **Bluetooth MAC** trên màn hình chờ. Dùng địa chỉ của chính bo trong [cổng GOFA HUD](https://hud.platform.gofa.vn/docs#2-ket-noi-hud-voi-ung-dung-gofa), đăng nhập và đăng ký MAC. Dùng địa chỉ Bluetooth, tránh nhập nhầm MAC Wi-Fi hoặc MAC ví dụ. Nếu thiết bị đã được duyệt, chuyển sang bước tiếp theo.
+3. Mở ứng dụng GOFA trên điện thoại, quét HUD và chọn **HUD_DeskBuddy**. Kiểm tra dữ liệu khi xe đang đỗ.
+4. Bấm **Thoát** để dừng cảnh báo, tắt Bluetooth và quay lại Trang chủ. Wi-Fi sẽ kết nối lại.
 
-Bản thử ghép tiền tố `00002a60-0000-1000-8000` theo [cấu hình GOFA của Kamoji](https://docs.kamoji.bot/docs/apps/examples/#gofa-hud) với MAC Bluetooth của từng bo. Có thể thay GOFA_UUID_PREFIX trong include/gofa.local.h để thử cục bộ. Các số trường Protobuf trong src/gofa_wire.h và đơn vị tốc độ vẫn là giả định. Cần đối chiếu với app thật trước khi tin vào dữ liệu hoặc cảnh báo. Nếu gói không được hỗ trợ, xem log USB để biết mã đặc tính, độ dài và byte khóa.
+## Đọc trạng thái HUD
+
+| Hiển thị | Ý nghĩa và cách xử lý |
+| --- | --- |
+| Chờ kết nối | HUD đang phát tín hiệu Bluetooth. Kiểm tra MAC đã được duyệt rồi tìm thiết bị trong GOFA. |
+| Tốc độ hoặc giới hạn hiện `--` | Chưa có giá trị hợp lệ. Dấu gạch không có nghĩa là tốc độ bằng 0. |
+| Hai hàng dưới trống | Ứng dụng chưa gửi biển báo hoặc camera phía trước mà HUD nhận diện được. Vẫn có thể nhận tốc độ bình thường. |
+| Chưa dẫn đường | Chưa có tuyến đang dẫn. Khi có dữ liệu, HUD hiển thị hướng rẽ, khoảng cách và tên đường. |
+| Chờ tốc độ | Bluetooth vẫn kết nối. Sau 5 giây thiếu tốc độ mới, HUD ẩn số cũ và dừng âm báo. Khi nhận lại dữ liệu, HUD tự cập nhật. |
+| Mất kết nối | HUD tự phát tín hiệu lại và kiểm tra mỗi 2 giây. Việc tự nối lại phụ thuộc ứng dụng điện thoại. |
+| Mạng bận | Đợi máy hoàn tất khởi động và tác vụ mạng. Đóng cổng cấu hình và xử lý hộp thoại còn mở rồi thử lại. |
+
+Chỉ dùng **Kết nối lại** khi đã đỗ xe và dữ liệu vẫn chưa trở về. Nút này ngắt phiên hiện tại để có thể chọn lại HUD trong ứng dụng.
+
+HUD còn thử nghiệm. Đã thử kết nối GOFA và nhận bản tin trên CYD. Độ chính xác của từng loại biển báo, đơn vị và độ trễ vẫn cần đối chiếu với dữ liệu thực. Luôn theo dõi đồng hồ xe và biển báo trên đường. Điều kiện sử dụng và phí dịch vụ do GOFA quy định.
 
 ## Đọc MAC qua USB trên Windows
 
-1. Cắm DeskBuddy bằng cáp USB dữ liệu, mở Device Manager → Ports (COM & LPT). Xác định cổng USB mới xuất hiện. Bỏ qua cổng có chữ “Standard Serial over Bluetooth link”.
-2. Đóng Serial Monitor. Trong thư mục dự án thử nghiệm, chạy lệnh bên dưới, thay COM7 bằng cổng vừa tìm. Lệnh sẽ khởi động lại bo và đọc MAC gốc, không ghi flash.
+Nếu chưa vào được màn hình chờ, cắm cáp dữ liệu, xác định cổng trong **Device Manager → Ports (COM & LPT)** và đóng Serial Monitor. Thay `COM7` bằng cổng của bo. Lệnh sau khởi động lại bo để đọc MAC gốc.
 
 ```powershell
 python tools/gofa_mac.py COM7
 ```
 
-3. Công cụ tính MAC Bluetooth dự kiến cho ESP32 đời gốc với bốn MAC mặc định. Khi có bản thử được duyệt, đối chiếu với địa chỉ Bluetooth thực của bo, ưu tiên địa chỉ hiện trên HUD khi quảng bá BLE. Không đăng ký MAC mẫu, Wi-Fi hoặc điện thoại. [Cách Espressif gán địa chỉ](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/system/misc_system_api.html) và [lệnh đọc MAC](https://docs.espressif.com/projects/esptool/en/latest/esp32/esptool/basic-commands.html).
-4. Từ [GOFA HUD Platform](https://hud.platform.gofa.vn/docs), chọn **Vào trang đăng ký thiết bị** → **Đăng nhập với Google** → nhập **MAC address** → **Đăng ký MAC**. Chờ thông báo thành công. Nếu không thấy liên kết hoặc quyền đăng ký, hỏi bộ phận hỗ trợ.
-5. Khi đã có cấu hình và firmware tương thích, quét HUD trong ứng dụng GOFA, chọn HUD_DeskBuddy. Kiểm tra dữ liệu khi xe đang đỗ, thử ngắt và nối lại. Chưa có xác nhận từ GOFA về phí hay quyền cho cá nhân.
+Công cụ tính MAC Bluetooth dự kiến cho ESP32 đời gốc với bốn MAC mặc định. Ưu tiên địa chỉ Bluetooth hiện trực tiếp trên màn hình chờ. [Cách Espressif gán địa chỉ](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/system/misc_system_api.html)
 
 ## Cảnh báo quá tốc độ
-
-Khi không có mẫu tốc độ mới trong 5 giây, HUD hiện **Chờ tốc độ**, ẩn các số cũ và dừng cảnh báo. Giữ nguyên kết nối BLE để nhận lại dữ liệu tự động. Nếu mất kết nối, HUD quảng bá lại ngay và kiểm tra mỗi 2 giây trong lúc chờ điện thoại. Ứng dụng trên điện thoại quyết định việc kết nối lại. Khi đã đỗ xe, có thể dùng **Kết nối lại** để ngắt phiên hiện tại rồi chọn HUD trong ứng dụng nếu cần.
 
 [Nghe mẫu B ở mức 100%](gofa-alert-B-rapid.wav). Hai tiếng bíp 1.047 Hz, mỗi tiếng dài 90 ms, cách nhau 85 ms. Sau 135 ms nghỉ, cụm tiếp theo bắt đầu. Mỗi chu kỳ dài 400 ms. Tệp mẫu có tám chu kỳ. Thiết bị tự tổng hợp âm bằng bộ phát sẵn có, không đọc WAV từ thẻ nhớ.
 
 - Khi đã biết giới hạn, HUD so sánh tốc độ mới nhất với giới hạn đó. Ví dụ, 61 km/h ở đoạn cho phép 60 sẽ phát ngay. Về 60 hoặc thấp hơn sẽ gửi lệnh ngắt ở vòng xử lý giao diện tiếp theo. Nếu chưa có giới hạn, HUD chỉ dựa vào cờ quá tốc độ mới nhận từ GOFA, kèm tốc độ hợp lệ.
 - Dừng khi thoát, mất kết nối, tốc độ ngừng cập nhật 5 giây hoặc GOFA gửi trạng thái mute. Giữ chế độ tắt tiếng toàn máy. Khi có âm thanh, riêng mẫu B dùng mức tối đa, không ghi lại cài đặt âm lượng. Nhắc thuốc và báo thức vẫn được ưu tiên.
-- Các giá trị và thời hạn trên dành cho bản thử. Cần đối chiếu nhịp gửi, mã biển báo và quy ước mute bằng gói tin đã xác nhận. Độ trễ thực còn phụ thuộc điện thoại, BLE và bộ đệm loa.
+- Độ trễ thực tế còn phụ thuộc điện thoại, BLE và bộ đệm loa.
 
-## Build và kiểm tra
+## Chẩn đoán qua Wi-Fi
+
+Bấm **Thoát**, đợi Wi-Fi kết nối lại rồi thử thời tiết, AQI và **Tìm bản mới**. Mở **Cài đặt → Cập nhật → Mở Web OTA**. Trên máy tính cùng mạng, dùng PowerShell với địa chỉ hiển thị trên CYD, chỉ lấy phần `http://` và IP. Đọc trước khi khởi động lại để giữ số liệu của phiên vừa thử.
+
+```powershell
+$base = Read-Host "Địa chỉ gốc của CYD"
+(Invoke-WebRequest "$base/").Headers['X-DeskBuddy-Health']
+```
 
 Sau khi thử HUD và bấm Thoát, `rx` cho biết số bản tin tổng cộng và số bản tin tốc độ đọc được. `idle` là số giây từ bản tin cuối và từ tốc độ cuối đến lúc thoát. Chỉ lưu số đếm trong RAM.
 
@@ -44,6 +62,10 @@ Trên CYD, LVGL dùng vùng riêng 26 KiB. Trang vượt mức này dùng thêm 
 
 Trong 5 phút người dùng mở Web OTA, phản hồi GET / trên mạng nội bộ có header `X-DeskBuddy-Health`. Bộ số `w` và `a` lần lượt ghi HTTP, lỗi TLS, lỗi JSON, heap trống và khối lớn nhất trước yêu cầu. `ok` cho biết dự báo và AQI còn hạn, `gh` ghi HTTP, lỗi TLS và lỗi JSON của Check update. `fail` là số byte của lần cấp phát thất bại gần nhất. `hud` bằng 1 nếu BLE đã chạy, -4 khi tác vụ mạng từ chối và -5 nếu BLE không khởi động được. Không ghi thông tin Wi-Fi, địa chỉ thiết bị, vị trí hoặc nội dung dẫn đường vào header.
 
-Dùng môi trường desk-buddy-gofa-test trong platformio.gofa.ini cho CYD JC2432W328C. Không cần thẻ nhớ. Môi trường desk-buddy-gofa-panel chỉ dùng để thử riêng màn hình và BLE. Không dùng nó để thay firmware DeskBuddy.
+## Build và kiểm tra
+
+Firmware ghép tiền tố `00002a60-0000-1000-8000` theo [cấu hình GOFA của Kamoji](https://docs.kamoji.bot/docs/apps/examples/#gofa-hud) với MAC Bluetooth của từng bo. Có thể thay `GOFA_UUID_PREFIX` trong `include/gofa.local.h` để thử cục bộ. Xem [bộ giải mã](../src/gofa_wire.h) để đối chiếu các trường Protobuf.
+
+Dùng môi trường `desk-buddy-gofa-test` trong `platformio.gofa.ini` cho CYD JC2432W328C. Không cần thẻ nhớ. Môi trường desk-buddy-gofa-panel chỉ dùng để thử riêng màn hình và BLE. Không dùng nó để thay firmware DeskBuddy.
 
 Chạy tests/host/gofa_tones.cpp, tests/host/policies.cpp, các bài thử Python và tools/gofa_check.py trước khi ký. Mỗi ô OTA chứa tối đa 1.966.080 byte gồm 134 byte chữ ký và thông tin đi kèm. Kiểm tra lại dung lượng sau mỗi lần build. Trên bo thật cần thử thời tiết, AQI, Check update trước và sau khi vào HUD, ngắt BLE giữa cảnh báo, kiểm tra báo thức và theo dõi heap.

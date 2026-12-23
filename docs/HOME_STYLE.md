@@ -1,5 +1,7 @@
 # Giao diện 320 × 240
 
+Từ [Trang chủ](../README.md#dùng-tại-bàn), chạm số giờ để mở Hẹn giờ hoặc giữ biểu tượng ngôi nhà ở thanh dưới để vào [GOFA HUD](GOFA.md). Khi HUD hoạt động, máy dành kết nối cho Bluetooth. Bấm **Thoát** để về Trang chủ và kết nối lại Wi-Fi. Đóng Web OTA trước khi kiểm tra điều khiển Nest Mini.
+
 Khi màn sáng ở Trang chủ hoặc trang dự báo, thời tiết cập nhật mỗi 15 phút và AQI ngoài trời mỗi 30 phút. Khi trở lại trang, dữ liệu còn hạn hiện ngay và từng mục đến hạn sẽ được tải lại. Trong màn điều khiển Nest Mini, hai lượt tải này chờ đến khi thoát màn điều khiển. Khi mở Hẹn giờ, chuyển sang tab khác hoặc tắt màn, DeskBuddy dừng lên lịch tải thời tiết, AQI và ngắt kết nối điều khiển loa. Loa tiếp tục phát nhạc độc lập. Khi dùng máy in qua HTTPS, DeskBuddy giữ kết nối Nest nếu bộ nhớ còn đủ cho hai kết nối. Khi bộ nhớ thấp, thiết bị nhường bộ nhớ cho máy in và đọc lại trạng thái nhạc.
 
 [Trang chủ với thanh điều hướng ở chế độ sáng và tối](navigation-day-night.png) · [Bản mô phỏng tương tác của giao diện cũ](dark-theme/index.html)
@@ -19,3 +21,9 @@ Hai tab Forecast dùng khung cùng kích thước và icon lịch thời tiết.
 Timer đặt đếm ngược, bấm giờ và báo thức trong ba tab. Devices xếp bốn thiết bị Tuya thành hai hàng và dành hàng cuối cho máy lọc. Chạm thẻ để bật/tắt thiết bị hoặc nhấn giữ để xem tùy chọn. 3D Printer đặt tiến độ và các thao tác in trên cùng màn hình. Work nhóm phiên làm việc, nước và các lối tắt nhắc nhở. Settings xếp sáu mục thành hai cột. Hộp thoại dùng chung bố cục, với viền cùng màu icon để nhận biết loại thông báo.
 
 **Bedroom options** chia thanh trượt và chế độ cài sẵn thành hai màn hình nối bằng nút **Presets** và **Adjust**. **Print details** hiển thị tên file, thời gian, công suất và các thông số trên một màn hình. Nút hủy lệnh in nằm phía dưới. Weather, Wi-Fi, Firmware update và hộp thoại dùng bố cục cố định.
+
+## Thao tác nhanh
+
+- **Hẹn giờ** có nút cộng nhanh 10 giây, 1 phút, 5 phút hoặc 10 phút. Tạm dừng giữ nguyên thời gian còn lại. Sau khi hủy, có 5 giây để hoàn tác. Hai báo thức lưu trên thiết bị và có thể báo mốc đã lỡ khi đồng bộ giờ muộn.
+- **Thiết bị** hiển thị trạng thái kết nối bể cạn và bể cá, công suất và dòng điện của ổ i7. Khi đã cấu hình máy lọc, nhấn giữ để xem PM2.5, chế độ, nhiệt độ, độ ẩm và tuổi thọ lõi lọc.
+- **Máy in 3D** ẩn dữ liệu Moonraker sau 15 giây và công suất ổ cắm sau 20 giây nếu thiếu mẫu mới. Sau 30 phút rảnh và khi máy đã nguội, DeskBuddy có thể nhắc tắt nguồn. [Điều kiện tắt nguồn](PRINTER.md)

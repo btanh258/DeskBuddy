@@ -1,4 +1,6 @@
-# Máy in SPARKX i7
+# Máy in 3D Klipper và Moonraker trên SPARKX i7
+
+[DeskBuddy](../README.md) · [Cấu hình thiết bị](SETUP.md#mạng-và-dữ-liệu) · [Kiểm tra trên CYD](CHECKLIST.md)
 
 Đặt host và cổng trong **DeskBuddy devices** sau khi mở cổng Wi-Fi setup. Nếu Moonraker yêu cầu xác thực, chọn **HTTPS**, nhập hostname của reverse proxy và API key. Với CA nội bộ, dán PEM của CA. DeskBuddy xác minh chứng thư, gửi `X-Api-Key` qua HTTPS và hiển thị lỗi xác thực cho phản hồi 401/403. HTTPS cần đồng hồ đã đồng bộ. Có thể dùng HTTP với Moonraker trên mạng tin cậy và giới hạn dải IP được phép truy cập. [Cấu hình Moonraker](https://moonraker.readthedocs.io/en/latest/configuration/#authorization)
 
