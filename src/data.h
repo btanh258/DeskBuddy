@@ -53,8 +53,12 @@ inline bool airQualityFresh(const WeatherData& data, uint32_t now) {
 }
 const char* wmoText(int code);
 const char* wmoIcon(int code);  // short ASCII glyph, LVGL-safe (no emoji font)
-bool fetchWeather(WeatherData &out);
-bool fetchAirQuality(WeatherData &out);
+// Numeric diagnostics travel in the worker's result queue, never in NVS.
+struct ClimateReport {
+  int http = 0, tls = 0, json = 0, heap = 0, block = 0;
+};
+bool fetchWeather(WeatherData &out, ClimateReport& report);
+bool fetchAirQuality(WeatherData &out, ClimateReport& report);
 void setWeatherLocation(WeatherData& out);
 
 struct PurifierData {

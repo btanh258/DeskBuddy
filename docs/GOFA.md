@@ -1,4 +1,4 @@
-# Thử GOFA trên DeskBuddy 2.6.6
+# Thử GOFA trên DeskBuddy 2.6.7
 
 Dùng **Settings → Update → Open web OTA** và tải lên tệp `firmware.bin` đã ký từ máy cùng mạng. Giữ nguồn ổn định đến lúc khởi động lại. Cần phiên bản cao hơn bản đã cài. Workflow GOFA preview ký riêng từ thẻ `gofa-vX.Y.Z`, không thay đổi bản Latest.
 
@@ -7,7 +7,7 @@ Dùng **Settings → Update → Open web OTA** và tải lên tệp `firmware.bi
 ## Kết nối thử
 
 1. Đăng ký MAC Bluetooth của bo theo [hướng dẫn GOFA](https://hud.platform.gofa.vn/docs#2-ket-noi-hud-voi-ung-dung-gofa). Chờ duyệt.
-2. Giữ Home để vào HUD. Máy chờ tác vụ mạng kết thúc rồi khởi động lại một lần để dành bộ nhớ cho BLE. Đóng OTA hoặc trang cấu hình trước khi thử.
+2. Giữ Home để vào HUD. Máy chờ tác vụ mạng kết thúc rồi khởi động lại một lần để dành bộ nhớ cho BLE. Máy tự đóng cửa sổ Web OTA đang chờ. Đợi cập nhật hoàn tất và đóng trang cấu hình trước khi thử.
 3. Khi xe đang đỗ, quét HUD từ ứng dụng GOFA và chọn **HUD_DeskBuddy**. Kiểm tra kết nối, tốc độ, biển báo và khả năng kết nối lại.
 4. Bấm **Thoát** để dừng cảnh báo, tắt BLE và quay lại Home. Wi-Fi sẽ kết nối lại. Ở chế độ DeskBuddy, bộ nhớ bộ điều khiển Bluetooth được trả lại cho hệ thống để phục vụ HTTPS, bao gồm thời tiết, AQI và OTA.
 
@@ -35,6 +35,8 @@ python tools/gofa_mac.py COM7
 - Các giá trị và thời hạn trên dành cho bản thử. Cần đối chiếu nhịp gửi, mã biển báo và quy ước mute bằng gói tin đã xác nhận. Độ trễ thực còn phụ thuộc điện thoại, BLE và bộ đệm loa.
 
 ## Build và kiểm tra
+
+Trong 5 phút người dùng mở Web OTA, phản hồi GET / trên mạng nội bộ có header `X-DeskBuddy-Health`. Bộ số `w` và `a` lần lượt ghi HTTP, lỗi TLS, lỗi JSON, heap trống và khối lớn nhất trước yêu cầu. `ok` cho biết dự báo và AQI còn hạn, `gh` ghi HTTP và lỗi TLS của Check update. `fail` là số byte của lần cấp phát thất bại gần nhất. `hud` bằng 1 nếu BLE đã chạy, -4 khi tác vụ mạng từ chối và -5 nếu BLE không khởi động được. Không ghi thông tin Wi-Fi, địa chỉ thiết bị, vị trí hoặc nội dung dẫn đường vào header.
 
 Dùng môi trường desk-buddy-gofa-test trong platformio.gofa.ini cho CYD JC2432W328C. Không cần thẻ nhớ. Môi trường desk-buddy-gofa-panel chỉ dùng để thử riêng màn hình và BLE. Không dùng nó để thay firmware DeskBuddy.
 

@@ -64,8 +64,7 @@ String forecastTimezone() {
 // "Weather offline". Accept either representation everywhere below.
 bool isNumber(JsonVariantConst value) { return value.is<float>() || value.is<int>(); }
 
-bool getWeatherJson(const String& url, JsonDocument& doc,
-                    const JsonDocument& filter) try {
+bool getWeatherJson(String url, JsonDocument& doc, ClimateReport& report, bool forecast) try {
   // This is the HTTP worker, independent of the UI. An in-flight printer
   // request should not count as a failed weather/AQI sample.
   const std::lock_guard<std::mutex> lock(backgroundTlsMutex);
@@ -76,46 +75,64 @@ bool getWeatherJson(const String& url, JsonDocument& doc,
 #else
   client.useBuiltinCACertBundle();
 #endif
-  client.setHandshakeTimeout(8);
+  client.setHandshakeTimeout(15);
   HTTPClient http;
   http.useHTTP10(true);
-  if (!http.begin(client, url)) return false;
-  http.setConnectTimeout(6000);
-  http.setTimeout(6000);
+  if (!http.begin(client, url)) {
+    report.http = -100;
+    return false;
+  }
+  url = String();  // HTTPClient now owns the host and path.
+  http.setConnectTimeout(10000);
+  http.setTimeout(8000);
 #ifdef DESKBUDDY_WOKWI
   if (!clockReady()) {
     const char* headers[] = {"Date"};
     http.collectHeaders(headers, 1);
   }
 #endif
-  client.startRequest(18000);
-  const int code = http.GET();
+  report.heap = ESP.getFreeHeap();
+  report.block = ESP.getMaxAllocHeap();
+  client.startRequest(25000);
+  const int code = report.http = http.GET();
 #ifdef DESKBUDDY_WOKWI
   if (code > 0) seedSimulatorClock(http.header("Date").c_str());
 #endif
   if (code != HTTP_CODE_OK) {
     char detail[72]{};
-    const int tls = client.lastError(detail, sizeof(detail));
+    const int tls = report.tls = client.lastError(detail, sizeof(detail));
     Serial.printf("Climate HTTP=%d TLS=%d %s heap=%u largest=%u\n", code, tls, detail,
                   static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
     return false;
   }
+  // Allocate the filter only after the TLS handshake has released its scratch space.
+  JsonDocument filter;
+  if (forecast) {
+    filter["current"] = true;
+    filter["hourly"]["time"] = true;
+    filter["hourly"]["temperature_2m"] = true;
+    filter["hourly"]["precipitation"] = true;
+    filter["daily"] = true;
+    filter["utc_offset_seconds"] = true;
+  } else {
+    filter["current"]["us_aqi"] = true;
+    filter["current"]["pm2_5"] = true;
+  }
+  if (filter.overflowed()) {
+    report.json = -1;
+    return false;
+  }
   const auto err = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter));
+  report.json = static_cast<int>(err.code());
   if (err) Serial.printf("Climate JSON=%s heap=%u\n", err.c_str(), static_cast<unsigned>(ESP.getFreeHeap()));
   return !err;
 } catch (const std::bad_alloc&) {
+  report.json = -2;
   Serial.println("Climate low heap");
   return false;
 }
 
-bool readForecast(JsonDocument& doc, ForecastModel model) {
-  JsonDocument filter;
-  filter["current"] = true;
-  filter["hourly"]["time"] = true;
-  filter["hourly"]["temperature_2m"] = true;
-  filter["hourly"]["precipitation"] = true;
-  filter["daily"] = true;
-  filter["utc_offset_seconds"] = true;
+bool readForecast(JsonDocument& doc, ForecastModel model, ClimateReport& report) {
   const char* modelId = model == ForecastModel::Auto ? "best_match" :
                         model == ForecastModel::GfsGlobal ? "gfs_global" : "icon_global";
   return getWeatherJson(
@@ -125,7 +142,7 @@ bool readForecast(JsonDocument& doc, ForecastModel model) {
           "&hourly=temperature_2m,precipitation"
           "&daily=weather_code,temperature_2m_max,temperature_2m_min"
           "&timezone=" + forecastTimezone() + "&forecast_days=7&forecast_hours=25",
-      doc, filter);
+      doc, report, true);
 }
 
 int hourAt(const char* timestamp) {
@@ -223,10 +240,10 @@ void setWeatherLocation(WeatherData& out) {
   strlcpy(out.location, legacyDefault ? "Tân Phú, Đồng Nai" : location, sizeof(out.location));
 }
 
-bool fetchWeather(WeatherData& out) {
+bool fetchWeather(WeatherData& out, ClimateReport& report) {
   JsonDocument doc;
   out.model = forecastModel.load();
-  if (!readForecast(doc, out.model)) return false;
+  if (!readForecast(doc, out.model, report)) return false;
   auto current = doc["current"].as<JsonObjectConst>();
   if (!isNumber(current["temperature_2m"]) || !current["weather_code"].is<int>()) {
     return false;
@@ -255,15 +272,12 @@ bool fetchWeather(WeatherData& out) {
   return true;
 }
 
-bool fetchAirQuality(WeatherData& out) {
-  JsonDocument filter;
-  filter["current"]["us_aqi"] = true;
-  filter["current"]["pm2_5"] = true;
+bool fetchAirQuality(WeatherData& out, ClimateReport& report) {
   JsonDocument doc;
   if (!getWeatherJson(
           String("https://air-quality-api.open-meteo.com/v1/air-quality?") +
               weatherCoordinates() + "&current=us_aqi,pm2_5",
-          doc, filter) ||
+          doc, report, false) ||
       !isNumber(doc["current"]["us_aqi"])) {
     return false;
   }

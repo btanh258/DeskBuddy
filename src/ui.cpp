@@ -2625,7 +2625,11 @@ uint32_t uiTick() {
 #ifdef DESKBUDDY_GOFA
   static uint32_t hudRefreshAt = 0;
   const bool hudRefused = view == View::Gofa && gofa::session.refused();
-  if (hudRefused) pendingPage = Home;
+  if (hudRefused) {
+    // A refusal may arrive before rebuildPage ever sets hudActive.
+    gofa::session.leave();
+    pendingPage = Home;
+  }
   if (view == View::Gofa && !rebuild) {
     const auto data = gofa::snapshot();
     const auto sampledAt = millis();

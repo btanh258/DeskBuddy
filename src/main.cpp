@@ -38,7 +38,7 @@
 #include "version.h"
 #ifdef DESKBUDDY_GOFA
 #include <esp32-hal-bt.h>
-#include <sys/time.h>
+#include <esp_heap_caps.h>
 #include "gofa.h"
 #include "gofa_session.h"
 #endif
@@ -178,6 +178,13 @@ struct Snapshot {
 QueueHandle_t commands = nullptr;
 QueueHandle_t internetRequests = nullptr, internetResults = nullptr;
 enum class InternetPoll : uint8_t { Weather, AirQuality, Music };
+#ifdef DESKBUDDY_GOFA
+// The network task alone reads these copies and serves the local OTA page.
+ClimateReport climateStatus[2];
+std::atomic<unsigned> lastAllocationFailure{0};
+std::atomic<int> hudStatus{0};
+#endif
+int githubHttp = 0, githubTls = 0;
 struct InternetRequest {
   InternetPoll kind;
   MusicRequest music{};
@@ -189,6 +196,7 @@ struct InternetResult {
   NestMusicStream* stream = nullptr;  // Ownership transfers through internetResults.
   bool success = false;
   WeatherData data;
+  ClimateReport report;
 };
 
 void internetLoop(void*) {
@@ -201,7 +209,8 @@ void internetLoop(void*) {
     const auto started = profileClock();
 #endif
     if (kind == InternetPoll::Music) result.success = readNestMusic(request.music, result.music, &result.stream);
-    else result.success = kind == InternetPoll::Weather ? fetchWeather(result.data) : fetchAirQuality(result.data);
+    else result.success = kind == InternetPoll::Weather ? fetchWeather(result.data, result.report)
+                                                       : fetchAirQuality(result.data, result.report);
 #ifdef DESKBUDDY_PROFILE
     profileNetworkPoll(kind == InternetPoll::Music ? "music" : kind == InternetPoll::Weather ? "weather" : "aqi", profileClock() - started);
     profileInternetReport();
@@ -344,6 +353,24 @@ class WebUpdate {
  public:
   void begin() {
     server.on("/", HTTP_GET, [this] {
+#ifdef DESKBUDDY_GOFA
+      // Only during a user-opened Web OTA window. No location, credentials or sensor values.
+      if (unlocked() && localClient()) {
+        const auto& w = climateStatus[0];
+        const auto& a = climateStatus[1];
+        char health[240];
+        snprintf(health, sizeof(health),
+                 "clock=%d worker=%d w=%d,%d,%d,%d,%d a=%d,%d,%d,%d,%d gh=%d,%d heap=%u,%u,%u fail=%u ok=%d,%d hud=%d",
+                 int(clockReady()), int(internetRequests != nullptr),
+                 w.http, w.tls, w.json, w.heap, w.block, a.http, a.tls, a.json, a.heap, a.block,
+                 githubHttp, githubTls, unsigned(ESP.getFreeHeap()), unsigned(ESP.getMaxAllocHeap()),
+                 unsigned(ESP.getMinFreeHeap()), lastAllocationFailure.load(),
+                 int(weatherFresh(network.weather, millis())), int(airQualityFresh(network.weather, millis())),
+                 hudStatus.load());
+        server.sendHeader("X-DeskBuddy-Health", health);
+        server.sendHeader("Cache-Control", "no-store");
+      }
+#endif
       server.send(200, "text/html",
           String("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><h1>DeskBuddy " DESKBUDDY_VERSION "</h1><p><a href=/update>") +
           tr("Update firmware") + "</a></p>");
@@ -524,16 +551,17 @@ bool beginGithubGet(WiFiClientSecure& client, HTTPClient& http, const String& ur
 }
 
 ReleaseAsset githubAsset(String& version) try {
+  githubHttp = githubTls = 0;
   WiFiClientSecure client;
   HTTPClient http;
   const auto& config = deviceConfig();
   String api = String("https://api.github.com/repos/") + config.githubOwner + "/" + config.githubRepo;
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   http.setRedirectLimit(4);
-  const int responseCode = beginGithubGet(client, http, api + "/releases/latest") ? http.GET() : 0;
+  const int responseCode = githubHttp = beginGithubGet(client, http, api + "/releases/latest") ? http.GET() : 0;
   if (responseCode != HTTP_CODE_OK) {
     char detail[72]{};
-    const int tls = client.lastError(detail, sizeof(detail));
+    const int tls = githubTls = client.lastError(detail, sizeof(detail));
     Serial.printf("GitHub HTTP=%d TLS=%d %s heap=%u largest=%u\n", responseCode, tls, detail,
                   static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
     updateStatus(responseCode == HTTP_CODE_NOT_FOUND ? "No public GitHub release" : "GitHub release unavailable");
@@ -599,6 +627,11 @@ ReleaseAsset checkGithubUpdate() {
   updateStatus("Checking GitHub releases...");
   String version;
   auto asset = githubAsset(version);
+  if (githubHttp < 0 && WiFi.status() == WL_CONNECTED) {
+    // Fresh client after a transient transport failure. Never retry an installation.
+    delay(350);
+    asset = githubAsset(version);
+  }
   if (!asset.url.length()) return {};
 
   char message[80];
@@ -740,6 +773,7 @@ class NetworkService {
     // session. Start Wi-Fi only after the controller has stopped.
     if (!gofa::session.idle()) {
       const bool started = gofa::session.active() && gofa::start();
+      hudStatus.store(started ? 1 : -5);
       if (started) {
         while (gofa::session.active()) delay(20);
         gofa::stop();
@@ -837,12 +871,18 @@ class NetworkService {
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
 #ifdef DESKBUDDY_GOFA
       } else if (gofa::session.pending()) {
-        // The network worker owns both radios. Never suspend OTA, the portal,
-        // a pending device confirmation or an active HTTP/TLS transaction.
-        if (firmwareBusy || portal || fallbackPending || sleep != NightSleepMode::None ||
+        // The network worker also handles uploads synchronously. Only an
+        // idle Web OTA listener can yield to an explicit Home long press.
+        if (network.webOta == WebOtaState::Receiving || githubCheckPending || githubInstallPending ||
+            portal || fallbackPending || sleep != NightSleepMode::None ||
             lightReadbacks || purifierConfirmLeft || verifyPrinterCommand || pendingIdleOff.idlePowerPrompt) {
+          hudStatus.store(-4);
           gofa::session.refuse();
         } else if (!internetBusy && gofa::session.allowRestart()) {
+          if (web.isOpen()) {
+            web.stop();
+            updateStatus("Web OTA closed");
+          }
           // The UI owns the timers and preferences. It can cancel until
           // it has checkpointed them for the one-shot software restart.
           while (gofa::session.switching()) delay(10);
@@ -1482,6 +1522,9 @@ class NetworkService {
     }
     auto& cached = network.weather;
     const bool forecast = result.request.kind == InternetPoll::Weather;
+#ifdef DESKBUDDY_GOFA
+    climateStatus[forecast ? 0 : 1] = result.report;
+#endif
     if (forecast && result.data.model != forecastModel.load()) {
       climateReads[0] = {};
       nextPoll = 0;
@@ -2142,10 +2185,16 @@ bool queueCommand(const Command& command) {
 
 #ifdef DESKBUDDY_GOFA
 bool gofa::requestHud() {
+  // A very early refusal can precede the first HUD frame.
+  if (session.refused()) session.leave();
+  hudStatus.store(-1);
   if (!session.idle()) return false;
+  hudStatus.store(-2);
   if (uiModalBusy() || workBreakActive() || g_timer.cdDone || !prepare()) return false;
+  hudStatus.store(-3);
   if (!networkStarted.load() || firmwareBootPending() || sleepRequested.load() != NightSleepMode::None ||
       !session.request()) return false;
+  hudStatus.store(2);
   wakeNetworkTask();
   return true;
 }
@@ -2286,6 +2335,11 @@ void updateReminders() {
 }  // namespace
 
 void setup() {
+#ifdef DESKBUDDY_GOFA
+  heap_caps_register_failed_alloc_callback([](size_t bytes, uint32_t, const char*) {
+    lastAllocationFailure.store(bytes, std::memory_order_relaxed);
+  });
+#endif
   uiTask = xTaskGetCurrentTaskHandle();
   Serial.begin(115200);
   const auto resetReason = esp_reset_reason();
@@ -2387,6 +2441,7 @@ void loop() {
 #ifdef DESKBUDDY_GOFA
   if (gofa::session.switching()) {
     if (!uiModalBusy() && !workBreakActive() && !g_timer.cdDone) restartForHud();
+    hudStatus.store(-6);
     gofa::session.refuse();
   }
 #endif
