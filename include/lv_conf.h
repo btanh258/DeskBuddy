@@ -4,13 +4,16 @@
 #define LV_CONF_H
 #define LV_CONF_INCLUDE_SIMPLE 1
 #define LV_COLOR_DEPTH 16
+#if defined(DESKBUDDY_GOFA) && defined(ESP_PLATFORM)
+// Keep small objects in a dedicated arena and return page overflow to ESP-IDF.
+#define LV_MEM_CUSTOM 1
+#define LV_MEM_CUSTOM_INCLUDE "gofa_lv_pool.h"
+#define LV_MEM_CUSTOM_ALLOC gofaLvAlloc
+#define LV_MEM_CUSTOM_REALLOC gofaLvRealloc
+#define LV_MEM_CUSTOM_FREE gofaLvFree
+#else
 #define LV_MEM_SIZE (44U * 1024U)
 #define LV_MEM_ADR 0
-#if defined(DESKBUDDY_GOFA) && defined(ESP_PLATFORM)
-// Allocate the same TLSF pool at lv_init(), before the network tasks start.
-// The ESP32 heap can use DRAM outside the statically addressable BSS area.
-#define LV_MEM_POOL_INCLUDE "gofa_lv_pool.h"
-#define LV_MEM_POOL_ALLOC gofaLvPool
 #endif
 #define LV_USE_PERF_MONITOR 0
 #define LV_USE_LOG 0

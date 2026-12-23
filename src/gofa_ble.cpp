@@ -21,6 +21,8 @@ extern "C" bool bleInUse(void) { return true; }
 namespace gofa {
 namespace {
 Data current;
+// One bit per characteristic. No speed, address or route data retained.
+unsigned packetFlags = 0;
 std::mutex guard;
 bool running = false;
 char uuid[37]{};
@@ -41,7 +43,9 @@ class Callbacks final : public NimBLEServerCallbacks, public NimBLECharacteristi
     std::lock_guard<std::mutex> lock(guard);
     if (current.link != Link::Connected) return;
     for (auto id : inputs) if (c->getUUID() == NimBLEUUID(id)) {
-      if (!decode(current, id, v.data(), v.size(), millis())) {
+      const bool accepted = decode(current, id, v.data(), v.size(), millis());
+      packetFlags |= 1u << ((id - 0x3030) + (accepted ? 0 : 16));
+      if (!accepted) {
         // Diagnostic only. Never print route text, coordinates or full packets.
         static uint32_t previous = 0;
         if (!previous || millis() - previous >= 5000) {
@@ -126,6 +130,10 @@ bool start() {
 Data snapshot() {
   std::lock_guard<std::mutex> lock(guard);
   return current;
+}
+unsigned packetStatus() {
+  std::lock_guard<std::mutex> lock(guard);
+  return packetFlags;
 }
 } // namespace gofa
 #endif

@@ -42,4 +42,5 @@ bool prepare();
 bool start();
 void stop();
 Data snapshot();
+unsigned packetStatus();
 } // namespace gofa

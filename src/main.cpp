@@ -360,13 +360,13 @@ class WebUpdate {
         const auto& a = climateStatus[1];
         char health[240];
         snprintf(health, sizeof(health),
-                 "clock=%d worker=%d w=%d,%d,%d,%d,%d a=%d,%d,%d,%d,%d gh=%d,%d heap=%u,%u,%u fail=%u ok=%d,%d hud=%d",
+                 "clock=%d worker=%d w=%d,%d,%d,%d,%d a=%d,%d,%d,%d,%d gh=%d,%d heap=%u,%u,%u fail=%u ok=%d,%d hud=%d ble=%x",
                  int(clockReady()), int(internetRequests != nullptr),
                  w.http, w.tls, w.json, w.heap, w.block, a.http, a.tls, a.json, a.heap, a.block,
                  githubHttp, githubTls, unsigned(ESP.getFreeHeap()), unsigned(ESP.getMaxAllocHeap()),
                  unsigned(ESP.getMinFreeHeap()), lastAllocationFailure.load(),
                  int(weatherFresh(network.weather, millis())), int(airQualityFresh(network.weather, millis())),
-                 hudStatus.load());
+                 hudStatus.load(), gofa::packetStatus());
         server.sendHeader("X-DeskBuddy-Health", health);
         server.sendHeader("Cache-Control", "no-store");
       }
