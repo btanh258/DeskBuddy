@@ -107,9 +107,9 @@ void wakeNetworkTask() {
 std::atomic<DisplayActivity> displayActivity{DisplayActivity::Visible};
 // Odd generations identify a visible Devices visit, including a return after screen-off.
 std::atomic<uint32_t> deviceViewGeneration{0};
-// The low two bits encode the visible Home subpage. The generation identifies a new visit.
+// The low three bits encode the active data subscriptions. The generation identifies a new visit.
 std::atomic<uint32_t> homeViewGeneration{0};
-HomeView homeView(uint32_t visit) { return static_cast<HomeView>(visit & 3U); }
+HomeView homeView(uint32_t visit) { return static_cast<HomeView>(visit & 7U); }
 std::atomic<uint32_t> printerViewGeneration{0};
 std::atomic<bool> jobIdRequested{false};
 #if defined(ST7789_2_DRIVER) && !defined(DESKBUDDY_WOKWI)
@@ -268,6 +268,7 @@ void paintNetwork(bool render, bool quietHours) {
   }
   xSemaphoreGive(snapshotLock);
   pendingPaint |= changes;
+  if (!render && (changes & (MusicChanged | WeatherChanged))) uiCacheAmbient(view.weather, view.music);
   if (changes & PrinterChanged) g_printerCache = view.printer;
   if ((render ? pendingPaint : changes) & (PrinterChanged | LightsChanged))
     uiUpdatePrinter(g_printerCache, view.plug);
@@ -1474,7 +1475,7 @@ class NetworkService {
 
   void serviceMusicStream() {
     if (!musicStream) return;
-    if (!online || homeView(homeViewGeneration.load()) == HomeView::Hidden ||
+    if (!online || !pollMusic(homeView(homeViewGeneration.load())) ||
         githubCheckPending || githubInstallPending || web.isOpen()) {
       releaseMusicStream();
       return;
@@ -1566,7 +1567,7 @@ class NetworkService {
     if (internetBusy || githubCheckPending || githubInstallPending || !internetRequests) return false;
     const auto visit = homeViewGeneration.load();
     const auto view = homeView(visit);
-    if (view == HomeView::Hidden || (kind != InternetPoll::Music && view != HomeView::Forecast)) return false;
+    if (kind == InternetPoll::Music ? !pollMusic(view) : !pollClimate(view, kind == InternetPoll::AirQuality)) return false;
     if (kind == InternetPoll::Music && web.isOpen()) return false;
     releaseMusicStream();  // Share the TLS heap with weather, commands and reconnects.
     if (kind == InternetPoll::Music && music.action == MusicAction::Status) music.refreshDiscovery = refreshDiscovery;
@@ -1682,7 +1683,7 @@ class NetworkService {
     const auto home = homeView(homeVisit);
     if (seenHomeView != homeVisit) {
       // The UI may leave and return while a synchronous LAN read occupies this task.
-      if (home == HomeView::Hidden || (homeVisit >> 2) - (seenHomeView >> 2) > 1) {
+      if (!pollMusic(home) || (homeVisit >> 3) - (seenHomeView >> 3) > 1) {
         releaseMusicStream();
         musicConnectionLost();
       }
@@ -1690,7 +1691,7 @@ class NetworkService {
       if (home == HomeView::Forecast) {
         for (auto& read : climateReads) read.resume();
       }
-      if (home != HomeView::Hidden) {
+      if (pollMusic(home)) {
         refreshDiscovery = !musicStream;
         musicRetry.reset();
         if (!awaitingMusicStatus) polls[5] = now;
@@ -1755,8 +1756,9 @@ class NetworkService {
     }
     // Start the active-session refresh before synchronous local-device polls.
     // Leave the shared worker available when a weather or air sample is due.
-    if (!musicStream && network.music.session && mdns && home != HomeView::Hidden && due(now, polls[5]) &&
-        !(home == HomeView::Forecast && clockReady() && (climateReads[0].due(now) || climateReads[1].due(now)))) {
+    if (!musicStream && network.music.session && mdns && pollMusic(home) && due(now, polls[5]) &&
+        !(clockReady() && ((pollClimate(home, false) && climateReads[0].due(now)) ||
+                            (pollClimate(home, true) && climateReads[1].due(now))))) {
       if (requestInternet(InternetPoll::Music)) polls[5] = now + 2000;
     }
     if (printerPollAllowed() && !printerTlsBusy() && (printerReadback || (!openingDevices && due(now, polls[2])))) {
@@ -1796,11 +1798,11 @@ class NetworkService {
       if (index < 2 && !clockValid) continue;
 #endif
       if (index < 2) {
-        if (home != HomeView::Forecast || !climateReads[index].due(now)) continue;
+        if (!pollClimate(home, index == 1) || !climateReads[index].due(now)) continue;
         const auto kind = index == 0 ? InternetPoll::Weather : InternetPoll::AirQuality;
         if (!requestInternet(kind)) continue;
       } else if (index == 5) {
-        if (musicStream || !mdns || home == HomeView::Hidden || !requestInternet(InternetPoll::Music)) continue;
+        if (musicStream || !mdns || !pollMusic(home) || !requestInternet(InternetPoll::Music)) continue;
       } else if (index == 3) {
         const auto interval = printMeterActive ? printMeterInterval(now - lastPrintConfirmed) : BackgroundPlugIntervalMs;
         if (interval == BackgroundPlugIntervalMs) printMeterActive = false;
@@ -2478,10 +2480,10 @@ void loop() {
     wasInDetails = inDetails;
   }
   const bool becameVisible = activity == DisplayActivity::Visible && activity != previousActivity;
-  const auto home = activity == DisplayActivity::Visible ? uiHomeView() : HomeView::Hidden;
+  const auto home = uiHomeView();
   const auto homeVisit = homeViewGeneration.load();
   if (homeView(homeVisit) != home)
-    homeViewGeneration.store(((homeVisit & ~3U) + 4U) | static_cast<uint32_t>(home));
+    homeViewGeneration.store(((homeVisit & ~7U) + 8U) | static_cast<uint32_t>(home));
   const auto visit = deviceViewGeneration.load();
   if (((visit & 1U) != 0) != (activity == DisplayActivity::Visible && uiViewingDevices()))
     deviceViewGeneration.store(visit + 1);

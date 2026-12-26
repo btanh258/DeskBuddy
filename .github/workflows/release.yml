@@ -79,7 +79,7 @@ jobs:
           cmp firmware.bin "$RUNNER_TEMP/ota-download.bin"
       - uses: softprops/action-gh-release@v2
         with:
-          name: DeskBuddy ${{ github.ref_name }} · GOFA HUD
+          name: DeskBuddy ${{ github.ref_name }}
           make_latest: true
           files: |
             firmware.bin

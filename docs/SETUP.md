@@ -34,21 +34,32 @@ Kết nối [Wi-Fi](#mạng-và-dữ-liệu), chọn **Settings → Language →
 
 ## Thông báo và thời gian sáng màn hình
 
-**Cài đặt → Cá nhân hóa** điều chỉnh độ sáng, âm lượng và xoay 180°. Trong **Chế độ ngủ**, chọn 5, 10, 15, 30 giây hoặc luôn sáng. Máy mới dùng 30 giây. Máy nâng cấp giữ lựa chọn đã lưu.
+**Cài đặt → Cá nhân hóa** điều chỉnh độ sáng, âm lượng và xoay 180°. Trong **Chế độ ngủ → Giữ sáng**, chọn 5, 10, 15, 30 giây hoặc luôn sáng. Máy mới dùng 30 giây. Máy nâng cấp giữ lựa chọn đã lưu.
 
-Khi màn sáng, DeskBuddy đọc cảm ứng mỗi 15 ms. Khi đèn nền tắt nhưng máy còn thức, chu kỳ thử nghiệm là 20 ms. Lần chạm đầu chỉ bật sáng màn hình và khôi phục chu kỳ 15 ms. Trong giấc ngủ sâu, máy dừng đọc cảm ứng.
+Khi màn sáng hoặc đang hiển thị AOD, DeskBuddy đọc cảm ứng mỗi 15 ms. Khi đèn nền tắt nhưng máy còn thức, chu kỳ thử nghiệm là 20 ms. Lần chạm đầu chỉ bật sáng màn hình và khôi phục chu kỳ 15 ms. Trong giấc ngủ sâu, máy dừng đọc cảm ứng.
 
 Khi máy thức, LED mặt trước sáng xanh lá dịu. LED chuyển sang **xanh dương sáng đều** khi có tác vụ chặn ngủ sâu, kể cả ban ngày. Ví dụ, đếm ngược đang chạy, bấm giờ đang chạy, cổng cấu hình Wi-Fi hoặc Web OTA đang mở, firmware đang kiểm tra, cài đặt hay chờ xác nhận, hoặc dịch vụ mạng đang bận xử lý yêu cầu. Cả hai màu dùng PWM 0,5%. Khi có hộp thoại hoặc thông báo ngắn, LED ưu tiên nháy xanh lá (sáng 0,5 giây, tắt 0,5 giây), kể cả khi đèn nền tắt. Đóng thông báo cuối cùng, LED trở về xanh dương nếu vẫn còn tác vụ chặn, hoặc xanh lá nếu đã hết. Trong giấc ngủ sâu, LED đỏ sáng mờ.
 
-Khi DeskBuddy đang chạy, mỗi lời nhắc mới bật đèn nền trong 30 giây, sau đó áp dụng thời gian **Awake**. Với **Awake 10 giây**, nếu không chạm, màn hình tắt ở giây thứ 40. Với **Awake Always**, màn hình tiếp tục sáng. Báo thức và đếm ngược kết thúc dùng trực tiếp thời gian **Awake** như trước.
+Khi DeskBuddy đang chạy, mỗi lời nhắc mới bật đèn nền trong 30 giây, sau đó áp dụng thời gian **Awake**. Nếu chọn **Giữ sáng 10 giây**, màn hình chuyển sang AOD hoặc tắt ở giây thứ 40 khi không có thao tác. Với **Awake Always**, màn hình tiếp tục sáng. Báo thức và đếm ngược kết thúc dùng trực tiếp thời gian **Awake** như trước.
 
 Tắt đèn nền vẫn giữ thông báo. Nếu có thông báo khác đến, DeskBuddy đưa nó lên trước và tính lại thời gian sáng. Xử lý thông báo trên cùng để trở lại thông báo trước còn hiệu lực. Lời nhắc tắt nguồn máy in tự rút khi điều kiện tắt nguồn không còn thỏa mãn.
 
 Khi màn tối, báo mất Wi-Fi và thông điệp trạng thái thường của máy in không bật đèn nền. Kết quả lệnh im lặng gần nhất sẽ hiện khi màn sáng và các lời nhắc đã đóng. Lỗi in, in xong và lời nhắc tắt nguồn vẫn dùng quy tắc riêng.
 
+## Màn hình chờ AOD
+
+Mở **Cài đặt → Chế độ ngủ → Màn hình chờ**. AOD mặc định **Tắt**. Chọn **1 phút**, **5 phút**, **15 phút** hoặc **Luôn**. Độ sáng AOD điều chỉnh riêng từ 5% đến 100%, mặc định 10%. **Xem thử** dùng dữ liệu hiện có và tự đóng sau 15 giây. Chạm để quay lại sớm.
+
+![Menu ngủ và năm chế độ AOD trên LVGL với dữ liệu mẫu](aod.png)
+
+* Với **Giữ sáng 30 giây** và **AOD 5 phút**, sau 30 giây không thao tác DeskBuddy chuyển sang AOD. Sau 5 phút nữa máy tắt đèn nền và cho ST7789 ngủ. Chạm lần đầu để trở lại đúng trang đang mở. Lời nhắc mới có thể đánh thức màn hình như trước.
+* **Giữ sáng → Luôn sáng** bỏ qua AOD. **AOD → Luôn** giữ màn hình chờ cho tới khi có thao tác, thông báo đánh thức hoặc máy vào ngủ sâu. AOD không trì hoãn lịch ngủ và không thay thế HUD khi đang dùng GOFA.
+* Trong **Nội dung**, bật hoặc tắt từng loại. Khi nhiều hoạt động trùng nhau, máy ưu tiên đếm ngược đang chạy, phiên in, phiên làm việc rồi nhạc đang phát. Thời gian đếm ngược từ một giờ trở lên hiển thị giờ và phút, dưới một giờ hiển thị phút và giây. Khi rảnh máy hiện giờ, ngày, thời tiết và âm lịch.
+* Khi AOD hoạt động, các tab dùng lịch đọc nền. Màn đồng hồ và nhạc cập nhật thời tiết khi đến hạn, bỏ qua AQI và chỉ kiểm tra Nest khi bật mục Nhạc. Các màn đếm ngược, in và làm việc không yêu cầu dữ liệu Trang chủ. AOD giữ đèn nền và ST7789 hoạt động nên sẽ tốn pin hơn tắt hẳn màn.
+
 ## Ngủ sâu
 
-Trên bản CYD ST7789, mở **Settings → Sleep mode** để bật hoặc tắt **Deep sleep** và đặt giờ bắt đầu, kết thúc. Mặc định là 23:00–07:00 theo giờ địa phương. Trong khung giờ đã đặt, DeskBuddy có thể ngủ sâu khi đã hết 30 phút không thao tác, kể cả khi chọn **Awake Always**. Báo thức hoặc đếm ngược vừa reo cũng bắt đầu lại khoảng chờ này. Đồng hồ cần có giờ hợp lệ. DeskBuddy hoãn lần vào ngủ khi có bộ đếm ngược đang chạy hoặc vừa hết giờ chờ báo, stopwatch đang chạy, đang đếm giờ nghỉ mắt/vận động, đang chờ xử lý thuốc hoặc báo thức hoặc khi cổng cấu hình hay cập nhật đang hoạt động. Lời nhắc sinh hoạt đang chờ được lưu lại khi ngủ sâu theo lịch và hiển thị lại khi thức. Các hộp thoại nhắc tắt nguồn máy in, báo lỗi và báo in xong cho phép DeskBuddy ngủ theo lịch khi đủ điều kiện. Đếm ngược chưa bắt đầu hoặc đang tạm dừng giữ số giây còn lại qua giấc ngủ sâu. Lịch ngủ áp dụng cả khi máy in đang in, tạm dừng hoặc mất kết nối.
+Trên CYD ST7789, mở **Cài đặt → Chế độ ngủ** và dùng công tắc bên phải **Lịch ngủ sâu**. Chạm vào khung giờ bên trái, chọn **Giờ ngủ** hoặc **Giờ thức**, điều chỉnh rồi nhấn **Lưu**. Hai mốc phải khác nhau. Mặc định là 23:00–07:00 theo giờ địa phương. Trong khung giờ đã đặt, DeskBuddy có thể ngủ sâu khi đã hết 30 phút không thao tác, kể cả khi chọn **Awake Always**. Báo thức hoặc đếm ngược vừa reo cũng bắt đầu lại khoảng chờ này. Đồng hồ cần có giờ hợp lệ. DeskBuddy hoãn lần vào ngủ khi có phiên làm việc đang chạy hoặc tạm dừng, bộ đếm ngược đang chạy hoặc vừa hết giờ chờ báo, stopwatch đang chạy, đang đếm giờ nghỉ mắt/vận động, đang chờ xử lý thuốc hoặc báo thức hoặc khi cổng cấu hình hay cập nhật đang hoạt động. Lời nhắc sinh hoạt đang chờ được lưu lại khi ngủ sâu theo lịch và hiển thị lại khi thức. Các hộp thoại nhắc tắt nguồn máy in, báo lỗi và báo in xong cho phép DeskBuddy ngủ theo lịch khi đủ điều kiện. Đếm ngược chưa bắt đầu hoặc đang tạm dừng giữ số giây còn lại qua giấc ngủ sâu. Lịch ngủ áp dụng cả khi máy in đang in, tạm dừng hoặc mất kết nối.
 
 - Trong phút chuẩn bị trước lời nhắc, màn giữ tối và các lượt tải Trang chủ chờ. Đến giờ nhắc, máy bật màn. Chạm hoặc bấm BOOT trong lúc chuẩn bị để sử dụng ngay. Khi tự thức với cấu hình mạng có sẵn và router chưa sẵn sàng, máy thử nối lại trong nền. Vẫn có thể bấm **Thiết lập Wi-Fi** để mở cổng.
 - ESP32 thức trước mốc sớm nhất 60 giây, gồm báo thức Timer, lịch thuốc và giờ nhắc lại liều đã hoãn còn hiệu lực trong ngày. Sau khi bạn tắt báo thức và đèn nền tự tắt, DeskBuddy có thể ngủ tiếp ngay đến báo thức kế tiếp hoặc đến giờ kết thúc đã đặt.
@@ -58,7 +69,7 @@ Trên bản CYD ST7789, mở **Settings → Sleep mode** để bật hoặc tắ
 
 Trong Deep Sleep, DeskBuddy tạm dừng Wi‑Fi, các lời nhắc uống nước, vận động, nghỉ mắt và việc theo dõi máy in. Nhấn **BOOT** để gọi dậy thủ công. Cảm ứng vẫn gọi dậy đèn nền trong trạng thái tắt màn hình thông thường. Thời gian thức thực tế phụ thuộc sai số đồng hồ RTC trên board.
 
-Trong **Settings → Sleep mode**, mở **Sleep options** để xem hai lựa chọn. Cả hai dùng được khi đã tắt lịch ngủ sâu.
+Hai nút ở cuối **Cài đặt → Chế độ ngủ** yêu cầu xác nhận trước khi cho máy ngủ. Cả hai dùng được khi đã tắt lịch ngủ sâu.
 
 - **Deep sleep now** (**Ngủ sâu ngay**) dùng được ngoài khung giờ tự động và bỏ qua khoảng chờ 30 phút. Khi đồng hồ đã đồng bộ, thiết bị thức vào giờ kết thúc đã đặt kế tiếp hoặc trước báo thức hay lời nhắc thuốc kế tiếp 60 giây, tùy mốc nào đến trước. Khi chưa đồng bộ, nhấn **BOOT** để thức. Nhấn **BOOT** sau khi ngủ thủ công sẽ bắt đầu một khoảng hoạt động mới ngay cả khi vẫn trong giờ ngủ.
 - **Test deep sleep** thử ngủ trong khoảng 60 giây. Nhấn **BOOT** để thức sớm. Sau khi thức, DeskBuddy hiện thông báo **Đã thức sau khi thử ngủ sâu**.

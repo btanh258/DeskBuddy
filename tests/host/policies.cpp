@@ -1,4 +1,5 @@
 #include "notification_wake.h"
+#include "aod.h"
 #include "bounded_http_client.h"
 #include "poll_backoff.h"
 #include "home_polling.h"
@@ -753,7 +754,35 @@ int main() {
   Preferences::records.clear();
   loadUserState();
   assert(!g_work.meds[0].enabled && !g_work.meds[1].enabled);
+  assert(!pollMusic(HomeView::Hidden) && !pollClimate(HomeView::Hidden, false));
+  assert(pollMusic(HomeView::AmbientMusic) && !pollMusic(HomeView::Ambient));
+  assert(pollClimate(HomeView::Ambient, false) && !pollClimate(HomeView::Ambient, true));
+  assert(pollClimate(HomeView::AmbientMusic, false) && !pollClimate(HomeView::AmbientMusic, true));
+  assert(pollClimate(HomeView::Forecast, true) && !pollClimate(HomeView::Music, false));
   assert(displayBrightness == 90 && uiAwakeSeconds() == 30);
+  {
+    auto& prefs = aod::settings;
+    assert(!prefs.duration && prefs.brightness == 10 && prefs.content == 15);
+    assert(prefs.choose(true,true,true,true) == aod::Countdown);
+    assert(prefs.choose(false,true,true,true) == aod::Print);
+    assert(prefs.choose(false,false,true,true) == aod::Work);
+    assert(prefs.choose(false,false,false,true) == aod::Music);
+    prefs = {2, 17, aod::contentBit(aod::Work)};
+    assert(prefs.choose(true,true,true,true) == aod::Work);
+    assert(prefs.choose(true,true,false,true) == aod::Clock);
+    assert(!prefs.expired(299999, false) && prefs.expired(300000, false));
+    assert(prefs.expired(15000, true));
+    persistUserState();
+    prefs = {};
+    loadUserState();
+    assert(prefs.duration == 2 && prefs.brightness == 17 && prefs.content == 2);
+    prefs.duration = 4;
+    assert(!prefs.expired(UINT32_MAX, false));
+    prefs = {123, 0, -1};
+    prefs.validate();
+    assert(!prefs.duration && prefs.brightness == 10 && prefs.content == 15);
+    persistUserState();
+  }
   loadUserState();
   assert(uiAwakeSeconds() == 30);
   uiLoadAwakeSeconds(0);

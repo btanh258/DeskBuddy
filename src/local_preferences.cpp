@@ -1,6 +1,7 @@
 #include "local_preferences.h"
 #include "data.h"
 #include "night_sleep.h"
+#include "aod.h"
 #include "ui_language.h"
 #include <Preferences.h>
 #include <algorithm>
@@ -47,6 +48,11 @@ class LocalPreferences {
     awakeSeconds = state.getInt("display_awake", existingInstall ? 0 : 30);
     uiLoadAwakeSeconds(awakeSeconds);
     if (!existingInstall && !state.putInt("display_awake", awakeSeconds)) awakeSeconds = -1;
+    savedAod.duration = state.getInt("aod_duration", 0);
+    savedAod.brightness = state.getInt("aod_bright", 10);
+    savedAod.content = state.getInt("aod_content", 15);
+    aod::settings = savedAod;
+    aod::settings.validate();
     savedBrightness = state.getInt("display_bright", DefaultDisplayBrightness);
     displayBrightness = constrain(savedBrightness, 10, 100);
     savedTheme = state.getInt("display_theme", 0);
@@ -159,6 +165,9 @@ class LocalPreferences {
     saveInt("forecast_model", static_cast<int>(forecastModel.load()), savedForecastModel);
     saveInt("ui_language", static_cast<int>(uiLanguage.load()), savedLanguage);
     saveInt("display_awake", uiAwakeSeconds(), awakeSeconds);
+    saveInt("aod_duration", aod::settings.duration, savedAod.duration);
+    saveInt("aod_bright", aod::settings.brightness, savedAod.brightness);
+    saveInt("aod_content", aod::settings.content, savedAod.content);
     saveInt("display_bright", displayBrightness, savedBrightness);
     saveBool("sleep_on", nightSleepSettings.enabled, savedSleepSettings.enabled);
     saveInt("sleep_from", nightSleepSettings.startMinute, savedSleepSettings.startMinute);
@@ -208,6 +217,7 @@ class LocalPreferences {
   bool ready = false;
   char keyBuffer[12];
   int awakeSeconds = 0, savedTheme = 0, savedLanguage = 0;
+  aod::Settings savedAod;
   int savedBrightness = DefaultDisplayBrightness;
   int savedForecastModel = static_cast<int>(ForecastModel::IconGlobal);
   TimerMgr::Alarm alarms[2];

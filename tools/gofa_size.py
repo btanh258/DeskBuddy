@@ -83,6 +83,8 @@ env.Append(LINKFLAGS=[
     # Smaller partitions limit spillover of C++ unwind tables into C code.
     "--param=lto-partitions=175", "--param=lto-min-partition=500", "-fno-inline-functions-called-once",
     "-Wl,-u,set_arduino_panic_handler",
+    # Only shorten diagnostic text. NetworkClientSecure still returns the original TLS status.
+    "-Wl,--wrap=mbedtls_strerror",
     # Link newlib's full formatters once for both regular and integer-only callers.
     "-Wl,--wrap=_svfiprintf_r,--defsym=__wrap__svfiprintf_r=_svfprintf_r",
     "-Wl,--wrap=__ssvfiscanf_r,--defsym=__wrap___ssvfiscanf_r=__ssvfscanf_r",

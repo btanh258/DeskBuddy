@@ -1,4 +1,6 @@
 #include "ui.h"
+#include "aod.h"
+#include "aod_clock.h"
 #ifdef DESKBUDDY_GOFA
 #include "gofa_view.h"
 #include "gofa_alert.h"
@@ -61,7 +63,7 @@ enum class View { Main, Music, Weather, Purifier, Hourly, Daily, Bulb, BulbPrese
 #ifdef DESKBUDDY_GOFA
                   Gofa,
 #endif
-                  WorkReminders, Medicine, Stopwatch, Alarms, Presets, Display, Wifi, Update, SleepSettings, Language, ForecastModelSettings };
+                  WorkReminders, Medicine, Stopwatch, Alarms, Presets, Display, Wifi, Update, SleepSettings, Awake, Schedule, Aod, AodContent, Language, ForecastModelSettings };
 constexpr bool isTimerTab(View tab) {
   return tab == View::Main || tab == View::Stopwatch || tab == View::Alarms;
 }
@@ -79,7 +81,7 @@ enum Control {
   Backlight, FlipDisplay, SoundToggle, WorkToggle, WorkPause, WaterPlus,
   MedCount, MedTime, MedToggle, ReminderDone, ReminderSnooze,
   TimeEditHour, TimeEditMinute, TimeEditDone, TimeEditCancel, AwakeMode, CycleTheme, SetLanguage,
-  SoundMenuOpen, SoundMenuClose, SamplePlay, SleepToggle, SleepTime, SleepOptions, SleepAction, SleepDismiss, SetForecastModel, MusicControl, OpenView, OpenPage
+  SoundMenuOpen, SoundMenuClose, SamplePlay, SleepToggle, SleepTime, SleepOptions, SleepAction, SleepDismiss, AodDuration, AodToggle, AodLevel, AodPreview, SetForecastModel, MusicControl, OpenView, OpenPage
 };
 static_assert(OpenPage < 64 && PageCount <= 8);
 enum class PrintConfirm { None, Pause, Cancel };
@@ -218,10 +220,13 @@ bool repeatingKind(int kind) {
 bool routineKind(int kind) { return kind >= 1 && kind <= 3; }
 bool medicineKind(int kind) { return kind == 4 || kind == MissedMedicineReminder; }
 
+void startAmbient(bool preview);
+void closeAmbient();
 void wakeForNotice(uint32_t holdMs, uint32_t now = millis()) {
   if (holdMs) notificationWake.start(now, holdMs);
   lastTouchAt = now;
   if (backlightSleeping) {
+    closeAmbient();
     backlightSleeping = false;
     panelBacklight(displayBrightness);
   }
@@ -235,7 +240,7 @@ bool breakFinished = false;          // countdown reached 0; button shows "Done"
 uint32_t breakStartedAt = 0, breakDurationMs = 0;
 uint32_t breakLastShown = 0;         // last whole second shown on the button
 
-enum class TimeEdit { Alarm, Medicine, SleepStart, SleepEnd };
+enum class TimeEdit { Alarm, Medicine };
 lv_obj_t *timeEditor = nullptr, *editTimeLabel = nullptr, *editTimeSave = nullptr;
 lv_obj_t* sleepActions = nullptr;
 lv_obj_t* soundMenu = nullptr;
@@ -534,7 +539,7 @@ lv_obj_t* slider(lv_obj_t* parent, int x, int y, int w, int lo, int value,
   lv_obj_set_style_radius(object, LV_RADIUS_CIRCLE, LV_PART_KNOB);
   lv_obj_set_style_pad_all(object, 3, LV_PART_KNOB);
   lv_obj_set_ext_click_area(object, (touchHeight - 12) / 2);
-  if (control == Brightness || control == Backlight) {
+  if (control == Brightness || control == Backlight || control == AodLevel) {
     lv_slider_set_range(object, brightnessPosition(lo), brightnessPosition(100));
     lv_slider_set_value(object, brightnessPosition(value), LV_ANIM_OFF);
   } else {
@@ -906,16 +911,19 @@ void drawArtwork(lv_event_t* event) {
       shape(10, 10, 8, 10, 3, blue);
       stroke(9, 17, 10, 21, inset);
       break;
-    case Artwork::Sleep:
-      for (const int pin : {9, 14, 19}) {
-        stroke(pin, 3, pin, 7, teal);
-        stroke(pin, 21, pin, 25, teal);
-        stroke(3, pin, 7, pin, teal);
-        stroke(21, pin, 25, pin, teal);
-      }
-      shape(6, 6, 17, 17, 3, teal);
-      shape(8, 8, 13, 13, 2, inset);
-      shape(11, 11, 7, 7, 1, teal);
+    case Artwork::Sleep: {
+      // Draw the crescent with two arcs so it also works on a black AOD.
+      lv_draw_arc_dsc_t arc;
+      lv_draw_arc_dsc_init(&arc);
+      arc.width = 2;
+      arc.color = lv_color_hex(iconRgb(highlight));
+      const lv_point_t a{lv_coord_t(bounds.x1+14), lv_coord_t(bounds.y1+14)};
+      const lv_point_t b{lv_coord_t(bounds.x1+20), lv_coord_t(bounds.y1+8)};
+      lv_draw_arc(draw, &arc, &a, 11, 22, 248);
+      lv_draw_arc(draw, &arc, &b, 11, 68, 202);
+      stroke(18, 4, 18, 10, highlight);
+      stroke(15, 7, 21, 7, highlight);
+    }
       break;
   }
 }
@@ -1002,6 +1010,9 @@ void viewIcon(lv_obj_t* parent, View icon, int x, int y) {
     case View::Display: iconLabel(parent, x, y, soundIcon); break;
     case View::Wifi: iconLabel(parent, x, y, wifiIcon); break;
     case View::Update: iconLabel(parent, x, y, updateIcon); break;
+    case View::Awake: case View::Schedule: illustrate(parent,x,y,Artwork::Clock); break;
+    case View::Aod: illustrate(parent, x, y, Artwork::Work); break;
+    case View::AodContent: iconLabel(parent,x,y,{LV_SYMBOL_LIST, accent}); break;
     case View::SleepSettings: illustrate(parent, x, y, Artwork::Sleep); break;
     case View::Language: iconLabel(parent, x, y, languageIcon); break;
     default: pageIcon(parent, active, x, y); break;
@@ -1049,7 +1060,9 @@ void header(const char* title) {
   static bool lastForecastMode = false, lastNight = false;
   const bool weatherDetail = view == View::Hourly || view == View::Daily;
   const bool backToClock = active == Timer && isTimerTab(view);
-  const View target = weatherDetail ? View::Weather :
+  const View target = view == View::AodContent ? View::Aod :
+                      (view == View::Aod || view == View::Awake || view == View::Schedule) ? View::SleepSettings :
+                      weatherDetail ? View::Weather :
                       view == View::BulbTimer ? bulbTimerReturn : View::Main;
   const View icon = view == View::Daily ? View::Hourly : view;
   const bool forecastMode = view == View::Hourly;
@@ -1541,11 +1554,6 @@ bool printerFresh() {
   return printerSampleFresh(printerData, millis());
 }
 
-void updateAwakeCaption(lv_obj_t* button) {
-  if (!uiAwakeSeconds()) caption(button, "Awake Always");
-  else format(lv_obj_get_child(button, 0), "Awake %ds", uiAwakeSeconds());
-}
-
 void updateSoundButton(lv_obj_t* control) {
   const bool on = soundEnabled();
   buttonColors(control, on ? selectedSurface : surface);
@@ -1625,13 +1633,325 @@ const char* themeCaption() {
          displayTheme == ThemeMode::Day ? "Day Mode" : "Night Mode";
 }
 
-void sleepTimeButton(const char* title, int x, int minute, bool end) {
-  constexpr int w = (contentWidth - margin) / 2;
-  auto* field = button(body, "", x, 120, w, rowHeight, SleepTime, end);
-  auto* value = lv_obj_get_child(field, 0);
-  format(value, "%02d:%02d", minute / 60, minute % 60);
-  lv_obj_align(value, LV_ALIGN_BOTTOM_MID, 0, -6);
-  label(field, title, 4, 6, w - 8, &lv_font_montserrat_14, muted, LV_TEXT_ALIGN_CENTER);
+struct PrintEstimate {
+  float elapsed, remaining;
+  bool validElapsed, validRemaining;
+};
+
+PrintEstimate printEstimate(const PrinterData& printer, bool hasJob, bool printing, uint32_t sampleCheckedAt) {
+  const float progress = printer.progress >= 0 ? printer.progress : printer.fileProgress;
+  const float elapsed = printer.printDuration > 0 || printer.totalDuration < 0 ?
+                        printer.printDuration : printer.totalDuration;
+  constexpr float maxDuration = 31536000;
+  const bool validElapsed = hasJob && isfinite(elapsed) && elapsed >= 0 && elapsed < maxDuration;
+  float remaining = validElapsed ? printer.estTime - elapsed : -1;
+  if (validElapsed && (!isfinite(remaining) || remaining <= 0) && elapsed > 0 &&
+      progress >= 0.02f && progress < 1.0f) {
+    remaining = elapsed * (1.0f / progress - 1.0f);
+  }
+  if (printing && remaining > 0) {
+    const uint32_t sampleAge = (sampleCheckedAt - printer.updatedMs) / 1000;
+    remaining -= sampleAge;
+  }
+  const bool validRemaining = isfinite(remaining) && remaining > 0 && remaining < maxDuration;
+  return {elapsed, remaining, validElapsed, validRemaining};
+}
+
+// AOD uses a single overlay. Keep the underlying tab and its draft, but
+// suppress its scrolling labels and foreground network visits until wake.
+struct Ambient {
+  aod::Digits digits;
+  aod::Face face = aod::Clock;
+  bool preview = false;
+  uint32_t started = 0, lastUpdate = 0;
+  time_t minute = -1;
+  lv_obj_t *date, *first, *second, *detail, *progress, *weather;
+  WeatherGlyph glyph = WeatherGlyph::None;
+
+  lv_obj_t* line(int x, int y, int w, uint32_t rgb, lv_text_align_t align = LV_TEXT_ALIGN_LEFT,
+                 const lv_font_t* font = &desk_font_vi_16) {
+    auto* item = label(digits.layer, "", x, y, w, font, text, align);
+    lv_label_set_long_mode(item, LV_LABEL_LONG_CLIP);
+    textColor(item, lv_color_hex(rgb));
+    return item;
+  }
+
+  void layout(aod::Face next) {
+    auto* layer = digits.layer;
+    lv_obj_clean(layer);
+    face = next;
+    minute = -1;
+    constexpr uint32_t accents[] = {0xFFB773,0xAFDBB0,0x90CAFE,0xF3AAA2,0xC7B4EF};
+    constexpr uint32_t white = 0xF6EEE2, gray = 0xC5C2BB;
+    const auto tint = accents[face];
+    digits.accent = lv_color_hex(tint);
+    lv_obj_invalidate(layer);
+    if (face == aod::Countdown) {
+      illustrate(layer, 20, 12, Artwork::Clock);
+      put(line(53, 17, 160, tint), "Countdown");
+      date = line(209, 17, 85, gray, LV_TEXT_ALIGN_RIGHT);
+      first = line(8, 165, 304, gray, LV_TEXT_ALIGN_CENTER);
+    } else {
+      date = line(5, 18, 310, 0xD2CFC7, LV_TEXT_ALIGN_CENTER);
+      if (face == aod::Clock) {
+        weather = box(layer, 36, 168, 35, 35, shadow);
+        lv_obj_set_style_bg_opa(weather, LV_OPA_TRANSP, 0);
+        lv_obj_add_event_cb(weather, drawWeatherGlyph, LV_EVENT_DRAW_MAIN, &glyph);
+        first = line(76, 173, 74, white, LV_TEXT_ALIGN_LEFT, &desk_font_vi_20);
+        color(box(layer, 153, 175, 2, 23, shadow), lv_color_hex(0x474641));
+        illustrate(layer, 166, 171, Artwork::Sleep);
+        second = line(199, 176, 118, gray);
+      } else if (face == aod::Music) {
+        put(line(27, 176, 36, tint, LV_TEXT_ALIGN_LEFT, &desk_font_vi_20), LV_SYMBOL_AUDIO);
+        first = line(66, 163, 236, white, LV_TEXT_ALIGN_LEFT, &desk_font_vi_20);
+        second = line(66, 195, 236, gray);
+      } else {
+        const bool work = face == aod::Work;
+        illustrate(layer, 22, 161, work ? Artwork::Work : Artwork::Printer);
+        first = line(54, 166, 112, tint);
+        second = line(165, 166, 134, white, LV_TEXT_ALIGN_RIGHT, &desk_font_vi_14);
+        if (work) {
+          put(line(28, 198, 24, tint), LV_SYMBOL_TINT);
+          put(line(54, 198, 133, gray), "Drinking water");
+          detail = line(190, 198, 109, white, LV_TEXT_ALIGN_RIGHT);
+        } else detail = line(241, 196, 58, tint, LV_TEXT_ALIGN_RIGHT);
+      }
+    }
+    if (face == aod::Print || face == aod::Countdown) {
+      const int w = face == aod::Print ? 212 : 268;
+      color(box(layer, 26, 204, w, 5, shadow, 2), lv_color_hex(0x292C2B));
+      progress = box(layer, 26, 204, 0, 5, shadow, 2);
+      color(progress, digits.accent);
+    }
+  }
+
+  void refresh(uint32_t now, bool force = false) {
+    if (!digits.layer || (!force && now - lastUpdate < 1000)) return;
+    lastUpdate = now;
+    const auto& p = printerData;
+    const auto next = aod::settings.choose(g_timer.cdRunning,
+        printerSampleFresh(p, now) && p.klippyReady && p.jobActive && !p.error,
+        g_work.running, music.playing && music.fresh(now));
+    if (force || next != face) layout(next);
+    const auto wall = time(nullptr);
+    if (minute != wall / 60) {
+      minute = wall / 60;
+      tm local{};
+      const bool valid = wall >= ClockValidSince && localtime_r(&wall, &local);
+      if (face == aod::Countdown) {
+        if (valid) format(date, "%02d:%02d", local.tm_hour, local.tm_min);
+        else put(date, "--:--");
+      } else {
+        digits.update(valid ? local.tm_hour : -1, valid ? local.tm_min : -1);
+        if (valid) {
+          static const char* const names[] = {"Chủ nhật","Thứ Hai","Thứ Ba","Thứ Tư","Thứ Năm","Thứ Sáu","Thứ Bảy"};
+          format(date, localized("%s, %02d/%02d","%s, %d tháng %d"),
+                 vietnamese() ? names[local.tm_wday] : tr(weekdays[local.tm_wday]), local.tm_mday, local.tm_mon+1);
+        } else put(date, WaitingForTime);
+      }
+      if (face == aod::Clock) {
+        const bool dark = !valid || nightWeatherAt(local.tm_hour);
+        if (moonWeather != dark) {
+          moonWeather = dark;
+          lv_obj_invalidate(weather);
+          renderedHomeMinute = -1;
+        }
+        const auto lunar = valid ? vietnameseLunarDate(local) : LunarDate{};
+        if (lunar.day) format(second, localized("Lunar %02u/%02u%s", "ÂL %02u/%02u%s"),
+            lunar.day, lunar.month, lunar.leap ? localized(" L", " N") : "");
+        else put(second, "--");
+      }
+    }
+    if (face == aod::Clock) {
+      const bool valid = weatherFresh(weatherData, now) && isfinite(weatherData.temp);
+      if (valid) format(first, "%.0f%s", weatherData.temp, Celsius);
+      else put(first, "--");
+      const auto icon = valid ? glyphForCode(weatherData.code) : WeatherGlyph::None;
+      if (glyph != icon) { glyph = icon; lv_obj_invalidate(weather); }
+    } else if (face == aod::Countdown) {
+      const long left = g_timer.cdLeftSec, total = max(1L, g_timer.cdTotalSec);
+      const long shown = left >= 3600 ? (left + 59) / 60 : left;
+      digits.update(shown / 60, shown % 60);
+      if (left >= 3600) format(first, localized("Hours : minutes  /  %ld min","Giờ : phút  /  %ld phút"), total / 60);
+      else if (total % 60) format(first, localized("Timer %ld min %ld s","Hẹn giờ %ld phút %ld giây"), total / 60, total % 60);
+      else format(first, localized("Timer %ld min","Hẹn giờ %ld phút"), total / 60);
+      lv_obj_set_width(progress, 268 * left / total);
+    } else if (face == aod::Music) {
+      putRaw(first, *music.title ? music.title : tr("Music"));
+      putRaw(second, *music.artist ? music.artist : "Nest Mini");
+    } else if (face == aod::Work) {
+      put(first, g_work.paused ? "Paused" : "Work");
+      const long minutes = g_work.sitSec / 60;
+      format(second, localized("%ld h %02ld min", "%ld giờ %02ld phút"), minutes / 60, minutes % 60);
+      format(detail, "Water %d/%d", g_work.waterGlasses, WORK_WATER_GOAL);
+    } else {
+      const bool paused = !strcmp(p.state, "paused");
+      put(first, paused ? "Paused" : "Printing");
+      const auto job = printEstimate(p, true, !paused, now);
+      if (job.validRemaining && !paused) {
+        const long minutes = ceilf(job.remaining / 60);
+        format(second, localized("%ld h %02ld min left", "Còn %ld giờ %02ld phút"), minutes / 60, minutes % 60);
+      } else put(second, "--");
+      const float pct = p.progress >= 0 ? p.progress : p.fileProgress;
+      const bool valid = isfinite(pct) && pct >= 0;
+      if (valid) format(detail, "%.0f%%", std::min(1.f,pct)*100);
+      else put(detail, "--");
+      lv_obj_set_width(progress, valid ? lroundf(std::min(1.f,pct)*212) : 0);
+    }
+  }
+
+  void start(bool test) {
+    preview = test;
+    started = millis();
+    hidden(body, true);
+    digits.layer = box(lv_layer_top(), 0, 0, width, height, shadow);
+    color(digits.layer, lv_color_black());
+    lv_obj_add_event_cb(digits.layer, aod::Digits::draw, LV_EVENT_DRAW_MAIN, &digits);
+    refresh(started, true);
+    panelBacklight(aod::settings.brightness);
+  }
+
+  void close() {
+    if (!digits.layer) return;
+    lv_obj_del(digits.layer);
+    digits.layer = nullptr;
+    hidden(body, false);
+  }
+} ambient;
+
+void clearPrinterConfirmation();
+void startAmbient(bool preview) {
+  backlightSleeping = true;
+  backlightOffAt = millis();
+  clearPrinterConfirmation();
+  plugConfirmation = PlugOffState::Blocked;
+  if (aod::settings.duration) ambient.start(preview);
+  else panelBacklight(0);
+}
+
+void closeAmbient() { ambient.close(); }
+
+int sleepDraft[2], sleepField;
+const char* const aodTimes[] = {"Off","1 min","5 min","15 min","Always"};
+const char* const aodContent[] = {"3D Printer","Work","Countdown","Music"};
+
+lv_obj_t* smallCaption(lv_obj_t* button, int y = 0) {
+  auto* item = lv_obj_get_child(button, 0);
+  const auto* font = uiFont(&lv_font_montserrat_14);
+  lv_obj_set_style_text_font(item, font, 0);
+  lv_obj_set_height(item, font->line_height);
+  if (y) lv_obj_align(item, LV_ALIGN_TOP_MID, 0, y);
+  return item;
+}
+
+void switchMark(lv_obj_t* parent, int x, int y, bool on) {
+  box(parent, x, y, 34, 18, on ? green : raised, 9);
+  box(parent, x + (on ? 18 : 3), y + 3, 12, 12, on ? canvas : muted, 6);
+}
+
+void sleepSettings() {
+  auto& pref = aod::settings;
+  const int awake = uiAwakeSeconds();
+  if (view == View::SleepSettings) {
+    header("Sleep mode");
+    auto* hold = viewButton("Keep screen on", 8, 60, 148, 56, View::Awake, surface, {LV_SYMBOL_EYE_OPEN, amber});
+    smallCaption(hold, 6);
+    auto* duration = label(hold, "Awake Always", 2, 28, 144, &lv_font_montserrat_16, accent, LV_TEXT_ALIGN_CENTER);
+    if (awake) format(duration, "%d s", awake);
+    auto* aodButton = viewButton("Screen saver", 164, 60, 148, 56, View::Aod);
+    illustrate(aodButton, 4, 1, Artwork::Work);
+    lv_obj_set_width(smallCaption(aodButton, 6), 115);
+    lv_obj_align(lv_obj_get_child(aodButton, 0), LV_ALIGN_TOP_LEFT, 29, 6);
+    auto* info = label(aodButton, "AOD paused", 2, 28, 144, &lv_font_montserrat_16, accent, LV_TEXT_ALIGN_CENTER);
+    if (awake || !pref.duration) format(info, "AOD " LV_SYMBOL_BULLET " %s", tr(aodTimes[pref.duration]));
+    auto* schedule = box(body, 8, 124, 304, 52, surface, cardRadius);
+    auto* edit = button(schedule, "Sleep schedule", 0, 0, 211, 52, OpenView, int(View::Schedule));
+    illustrate(edit, 9, 12, Artwork::Clock);
+    auto* title = lv_obj_get_child(edit, 0);
+    lv_obj_set_width(title, 145);
+    lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_align(title, LV_ALIGN_TOP_LEFT, 43, 5);
+    const int start = nightSleepSettings.startMinute, end = nightSleepSettings.endMinute;
+    format(label(edit, "", 43, 28, 145, &lv_font_montserrat_14, muted),
+           "%02d:%02d - %02d:%02d", start/60, start%60, end/60, end%60);
+    label(edit, LV_SYMBOL_RIGHT, 187, 18, 18, &lv_font_montserrat_14, muted);
+    box(schedule, 211, 10, 1, 32, raised);
+    const bool on = nightSleepSettings.enabled;
+    auto* toggle = button(schedule, on ? "On" : "Off", 212, 0, 92, 52, SleepToggle);
+    auto* state = smallCaption(toggle);
+    lv_obj_set_width(state, 45);
+    lv_obj_align(state, LV_ALIGN_LEFT_MID, 3, 0);
+    switchMark(toggle, 48, 17, on);
+    smallCaption(button(body, "Test deep sleep", 8, footerY, 148, 48, SleepOptions, 0, surface, {LV_SYMBOL_REFRESH, purple}));
+    smallCaption(button(body, "Deep sleep now", 164, footerY, 148, 48, SleepOptions, 1, surface, {LV_SYMBOL_POWER, accent}));
+  } else if (view == View::Awake) {
+    header("Keep screen on");
+    for (int i = 0; i < AwakeModeCount; ++i) {
+      const bool always = !AwakeSeconds[i];
+      auto* key = button(body, "Awake Always", 8 + (i%2)*156, 60 + (i/2)*58, always ? 304 : 148,
+                         always ? 56 : 50, AwakeMode, i, awakeMode == i ? activeNavigation : surface);
+      if (always) {
+        lv_obj_align(lv_obj_get_child(key, 0), LV_ALIGN_TOP_MID, 0, 6);
+        auto* note = label(key, "Skip AOD", 2, 31, 300, &lv_font_montserrat_12, muted, LV_TEXT_ALIGN_CENTER);
+        lv_obj_remove_local_style_prop(note, LV_STYLE_TEXT_COLOR, 0);
+      } else format(lv_obj_get_child(key, 0), "%d s", AwakeSeconds[i]);
+    }
+  } else if (view == View::Schedule) {
+    header("Sleep schedule");
+    for (int i = 0; i < 2; ++i) {
+      auto* key = button(body, i ? "Sleep end" : "Sleep start", 8+i*156, 60, 148, 54,
+                         SleepTime, i, sleepField == i ? activeNavigation : surface);
+      smallCaption(key, 4);
+      auto* value = label(key, "", 0, 23, 148, &lv_font_montserrat_20, text, LV_TEXT_ALIGN_CENTER);
+      lv_obj_remove_local_style_prop(value, LV_STYLE_TEXT_COLOR, 0);
+      format(value, "%02d:%02d", sleepDraft[i]/60, sleepDraft[i]%60);
+    }
+    const char* steps[] = {"-1 h","+1 h","-5 m","+5 m"};
+    for (int i = 0; i < 4; ++i) smallCaption(button(body, steps[i], 8+78*i, 121, 70, 48, SleepTime, i+2));
+    viewButton("Cancel", 8, footerY, 148, 48, View::SleepSettings);
+    const bool valid = sleepDraft[0] != sleepDraft[1];
+    enabled(button(body, valid ? "Save" : "Same time", 164, footerY, 148, 48, SleepTime, 6, green), valid);
+  } else if (view == View::Aod) {
+    header("Screen saver");
+    label(body, "AOD duration", 12, 55, 165);
+    auto* note = label(body, "Awake Always", 173, 58, 135, &lv_font_montserrat_12, muted, LV_TEXT_ALIGN_RIGHT);
+    if (awake) format(note, "After %d s", awake);
+    constexpr int widths[] = {44,58,58,66,58};
+    int x = 8;
+    for (int i = 0; i < 5; ++i) {
+      smallCaption(button(body, aodTimes[i], x, 80, widths[i], 44, AodDuration, i,
+                          i == pref.duration ? activeNavigation : surface));
+      x += widths[i] + 5;
+    }
+    const bool on = pref.duration != 0;
+    label(body, "AOD brightness", 12, 129, 220, &lv_font_montserrat_16, on ? text : muted);
+    fields.brightnessValue = label(body, "", 235, 129, 73, &lv_font_montserrat_16, on ? accent : muted, LV_TEXT_ALIGN_RIGHT);
+    format(fields.brightnessValue, "%d%%", pref.brightness);
+    auto* level = slider(body, 25, 157, 270, 5, pref.brightness, AodLevel, LV_EVENT_VALUE_CHANGED);
+    lv_obj_add_event_cb(level, [](lv_event_t* e) {
+      lv_slider_set_value(lv_event_get_target(e), brightnessPosition(aod::settings.brightness), LV_ANIM_OFF);
+      persistUserState();
+    }, LV_EVENT_RELEASED, nullptr);
+    enabled(level, on);
+    enabled(viewButton("Content", 8, footerY, 148, 48, View::AodContent, surface, {LV_SYMBOL_LIST, accent}), on);
+    enabled(button(body, "Preview", 164, footerY, 148, 48, AodPreview, 0, green, {LV_SYMBOL_EYE_OPEN, onFill}), on);
+  } else {
+    header("AOD content");
+    constexpr Artwork icons[] = {Artwork::Printer,Artwork::Work,Artwork::Clock};
+    for (int i = 0; i < 4; ++i) {
+      auto* key = button(body, aodContent[i], 8+i%2*156, 61+i/2*73, 148, 65, AodToggle, i);
+      auto* title = smallCaption(key);
+      lv_obj_set_width(title, 105);
+      lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_LEFT, 0);
+      lv_obj_align(title, LV_ALIGN_TOP_LEFT, 10, 10);
+      if (i < 3) illustrate(key, 112, 5, icons[i]);
+      else iconLabel(key, 112, 5, {LV_SYMBOL_AUDIO, purple});
+      const bool on = pref.shows(aod::Face(i+1));
+      label(key, on ? "On" : "Off", 10, 38, 85, &lv_font_montserrat_14, on ? green : muted);
+      switchMark(key, 104, 38, on);
+    }
+    label(body, "Clock when idle", 8, 210, 304, &lv_font_montserrat_14, muted, LV_TEXT_ALIGN_CENTER);
+  }
 }
 
 void settingsTile(int column, int row, View target, const char* title, const char* detail) {
@@ -1666,20 +1986,9 @@ void buildSettings() {
           &lv_font_montserrat_12, muted, LV_TEXT_ALIGN_CENTER);
     bind(fields.soundLevel, LV_EVENT_LONG_PRESSED, SoundMenuOpen, 0);
     lv_obj_update_layout(body);
-  } else if (view == View::SleepSettings) {
-    header("Sleep mode");
-    auto* sleep = box(body, margin, contentTop, contentWidth, rowHeight, surface, cardRadius);
-    label(sleep, "Sleep schedule", 14, 16, 194);
-    auto* toggle = button(sleep, "", 214, 4, 82, touchHeight, SleepToggle);
-    toggleState(toggle, nightSleepSettings.enabled);
-    sleepTimeButton("Sleep start", margin, nightSleepSettings.startMinute, false);
-    sleepTimeButton("Sleep end", 164, nightSleepSettings.endMinute, true);
-#if defined(ST7789_2_DRIVER) || defined(DESKBUDDY_WOKWI)
-    updateAwakeCaption(button(body, "", margin, footerY, 148, actionHeight, AwakeMode));
-    button(body, "Sleep options", 164, footerY, 148, actionHeight, SleepOptions);
-#else
-    updateAwakeCaption(button(body, "", margin, footerY, contentWidth, actionHeight, AwakeMode));
-#endif
+  } else if (view == View::SleepSettings || view == View::Aod || view == View::AodContent ||
+             view == View::Schedule || view == View::Awake) {
+    sleepSettings();
   } else if (view == View::Language) {
     header("Language");
     const char* names[] = {"English", "Tiếng Việt"};
@@ -2055,9 +2364,6 @@ void reminderActionTap() {
 
 void refreshEditTime() {
   format(editTimeLabel, "%02d:%02d", draftMinute / 60, draftMinute % 60);
-  const bool sameStart = editKind == TimeEdit::SleepEnd && draftMinute == nightSleepSettings.startMinute;
-  const bool sameEnd = editKind == TimeEdit::SleepStart && draftMinute == nightSleepSettings.endMinute;
-  enabled(editTimeSave, !sameStart && !sameEnd);
 }
 
 void closeTimeEditor() {
@@ -2126,18 +2432,19 @@ void runSleepAction(bool immediate) {
   else requestNightSleepTest();
 }
 
-void showSleepActions() {
+void showSleepActions(bool immediate) {
   if (uiModalBusy()) return;
   sleepActions = modalBackdrop();
-  bind(sleepActions, LV_EVENT_CLICKED, SleepDismiss, 0);
-  auto* dialog = dialogFrame(sleepActions, margin, 34, contentWidth, 172, accent);
-  lv_obj_add_flag(dialog, LV_OBJ_FLAG_CLICKABLE);
-  illustrate(dialog, 10, 10, Artwork::Sleep);
-  label(dialog, "Deep sleep", 46, 12, 246, &lv_font_montserrat_20);
-  auto* test = button(dialog, "Test deep sleep", 12, 52, 280, actionHeight, SleepAction, 0, surface);
-  auto* now = button(dialog, "Deep sleep now", 12, 110, 280, actionHeight, SleepAction, 1, activeNavigation);
-  bind(test, LV_EVENT_KEY, SleepDismiss, 0);
-  bind(now, LV_EVENT_KEY, SleepDismiss, 0);
+  auto* dialog = box(sleepActions, 0, 0, width, height, canvas);
+  illustrate(dialog, 9, 13, Artwork::Sleep);
+  label(dialog, immediate ? "Deep sleep now" : "Test deep sleep", 42, 17, 185, &lv_font_montserrat_20);
+  smallCaption(button(dialog, "Back", 232, 8, 80, 44, SleepDismiss, 0, surface, backIcon));
+  label(dialog, immediate ? "Sleep now?" : "Sleep for one minute?", 4, 74, 312, &lv_font_montserrat_20, text, LV_TEXT_ALIGN_CENTER);
+  auto* help = wrappedLabel(dialog, "BOOT wakes early", 20, 112, 280, &lv_font_montserrat_14, muted);
+  lv_obj_set_style_text_align(help, LV_TEXT_ALIGN_CENTER, 0);
+  button(dialog, "Cancel", 8, footerY, 148, 48, SleepDismiss);
+  auto* confirm = button(dialog, immediate ? "Sleep now" : "Test", 164, footerY, 148, 48, SleepAction, immediate, green);
+  bind(confirm, LV_EVENT_KEY, SleepDismiss, 0);
 }
 
 void showTimeEditor(TimeEdit kind, int slot = -1) {
@@ -2159,11 +2466,6 @@ void showTimeEditor(TimeEdit kind, int slot = -1) {
     draftMinute = dose.nextMinute >= 0 ? dose.nextMinute : dose.hour * 60 + dose.minute;
     snprintf(title, sizeof(title), tr("Medicine %d"), slot + 1);
     illustrate(dialog, 10, 8, Artwork::Medicine);
-  } else {
-    const bool end = kind == TimeEdit::SleepEnd;
-    draftMinute = end ? nightSleepSettings.endMinute : nightSleepSettings.startMinute;
-    strlcpy(title, end ? "Sleep end" : "Sleep start", sizeof(title));
-    illustrate(dialog, 10, 8, Artwork::Sleep);
   }
   label(dialog, title, 44, 10, 248, &lv_font_montserrat_20);
   editTimeLabel = label(dialog, "--:--", 12, 40, 280, &lv_font_montserrat_48, text, LV_TEXT_ALIGN_CENTER);
@@ -2216,6 +2518,11 @@ void interact(lv_event_t* event) {
           beepMenuOpen();
           uiCancelSwipe();
           lv_indev_wait_release(lv_indev_get_act());
+        }
+        if (target == View::Schedule) {
+          sleepDraft[0] = nightSleepSettings.startMinute;
+          sleepDraft[1] = nightSleepSettings.endMinute;
+          sleepField = 0;
         }
         if (target == View::BulbTimer) bulbTimerReturn = view;
 #ifdef DESKBUDDY_GOFA
@@ -2369,13 +2676,27 @@ void interact(lv_event_t* event) {
     }
     case SleepToggle:
       nightSleepSettings.enabled = !nightSleepSettings.enabled;
-      toggleState(source, nightSleepSettings.enabled);
+      rebuild = true;
       persistUserState();
       break;
-    case SleepTime: showTimeEditor(argument ? TimeEdit::SleepEnd : TimeEdit::SleepStart); break;
+    case SleepTime:
+      if (argument < 2) sleepField = argument;
+      else if (argument == 6) {
+        if (sleepDraft[0] == sleepDraft[1]) break;
+        nightSleepSettings.startMinute = sleepDraft[0];
+        nightSleepSettings.endMinute = sleepDraft[1];
+        persistUserState();
+        view = View::SleepSettings;
+      } else {
+        constexpr int steps[] = {-60,60,-5,5};
+        int& value = sleepDraft[sleepField];
+        value = (value + steps[argument-2] + 1440) % 1440;
+      }
+      rebuild = true;
+      break;
     case SleepOptions:
       if (active != Settings || view != View::SleepSettings || uiModalBusy()) break;
-      showSleepActions();
+      showSleepActions(argument != 0);
       break;
     case SleepAction: {
       const auto* input = lv_indev_get_act();
@@ -2385,8 +2706,7 @@ void interact(lv_event_t* event) {
       break;
     }
     case SleepDismiss:
-      if ((source == sleepActions && !deviceTouchMoved) ||
-          (eventCode == LV_EVENT_KEY && sleepActions && lv_obj_get_parent(lv_obj_get_parent(source)) == sleepActions))
+      if (sleepActions && lv_obj_get_parent(lv_obj_get_parent(source)) == sleepActions)
         closeSleepActions();
       break;
     case Backlight: {
@@ -2395,8 +2715,26 @@ void interact(lv_event_t* event) {
       break;
     }
     case AwakeMode:
-      awakeMode = (awakeMode + 1) % AwakeModeCount;
-      updateAwakeCaption(source);
+      awakeMode = argument;
+      persistUserState();
+      rebuild = true;
+      break;
+    case AodDuration:
+      aod::settings.duration = argument;
+      persistUserState();
+      rebuild = true;
+      break;
+    case AodToggle:
+      aod::settings.content ^= 1 << argument;
+      persistUserState();
+      rebuild = true;
+      break;
+    case AodLevel:
+      aod::settings.brightness = brightnessPercent(lv_slider_get_value(source));
+      format(fields.brightnessValue, "%d%%", aod::settings.brightness);
+      break;
+    case AodPreview:
+      if (aod::settings.duration && !uiModalBusy() && !backlightSleeping) startAmbient(true);
       break;
     case FlipDisplay:
       panelSetFlipped(!panelFlipped());
@@ -2457,10 +2795,6 @@ void interact(lv_event_t* event) {
       } else if (editKind == TimeEdit::Medicine) {
         workSetMedTime(editSlot, draftMinute);
         if (g_work.meds[editSlot].nextMinute >= 0) uiShowToast("New time starts tomorrow", ToastSound::Silent);
-      } else {
-        int& minute = editKind == TimeEdit::SleepEnd ? nightSleepSettings.endMinute : nightSleepSettings.startMinute;
-        minute = draftMinute;
-        rebuild = true;
       }
       persistUserState();
       closeTimeEditor();
@@ -2547,10 +2881,9 @@ bool uiTrackSwipe(lv_indev_t* input, lv_indev_data_t& sample) {
   if (pressed || touchDown) lastNightActivityAt = lastTouchAt = millis();
   touchDown = pressed;
   if (backlightSleeping && pressed) {
-    backlightSleeping = false;
+    wakeForNotice(0, lastTouchAt);
     wakingTouch = true;
     uiCancelSwipe();
-    panelBacklight(displayBrightness);
   }
   if (wakingTouch) {
     if (!pressed) wakingTouch = false;
@@ -2736,11 +3069,17 @@ uint32_t uiTick() {
   if (view != View::Gofa)
 #endif
   if (timeout && !backlightSleeping && !touchDown && notificationWake.canDim(millis(), lastTouchAt, timeout)) {
-    backlightSleeping = true;
-    backlightOffAt = millis();
-    clearPrinterConfirmation();
-    plugConfirmation = PlugOffState::Blocked;
-    panelBacklight(0);
+    startAmbient(false);
+  }
+  if (ambient.digits.layer) {
+    const auto sampled = millis();
+    if (aod::settings.expired(sampled - ambient.started, ambient.preview)) {
+      if (ambient.preview) wakeForNotice(0, sampled);
+      else {
+        closeAmbient();
+        panelBacklight(0);
+      }
+    } else ambient.refresh(sampled);
   }
   if (*deferredToast && !backlightSleeping && !touchDown && !uiModalBusy() && !toast) {
     uiShowToast(deferredToast, ToastSound::Silent);
@@ -2754,6 +3093,11 @@ bool uiViewingDevices() { return active == Lights; }
 bool uiViewingPrinterDetails() { return active == Printer && view != View::Main; }
 bool uiViewingPrinter() { return active == Printer; }
 HomeView uiHomeView() {
+  if (backlightSleeping) {
+    if (!ambient.digits.layer || ambient.preview) return HomeView::Hidden;
+    if (ambient.face != aod::Clock && ambient.face != aod::Music) return HomeView::Hidden;
+    return aod::settings.shows(aod::Music) ? HomeView::AmbientMusic : HomeView::Ambient;
+  }
 #ifdef DESKBUDDY_GOFA
   if (view == View::Gofa) return HomeView::Hidden;
 #endif
@@ -2792,7 +3136,8 @@ bool uiBlocksScheduledSleep(bool settingsIdle) {
 }
 
 void uiSetSleepBacklight(bool entering) {
-  panelBacklight(entering || backlightSleeping ? 0 : displayBrightness);
+  panelBacklight(entering ? 0 : ambient.digits.layer ? aod::settings.brightness :
+                 backlightSleeping ? 0 : displayBrightness);
 }
 
 bool uiSleepGestureInProgress() { return touchDown || wakingTouch; }
@@ -2800,7 +3145,7 @@ bool uiSleepGestureInProgress() { return touchDown || wakingTouch; }
 void uiBacklight(int percent) {
   displayBrightness = constrain(percent, 10, 100);
   if (!backlightSleeping) panelBacklight(displayBrightness);
-  if (active == Settings) showBrightness(fields.brightnessValue);
+  if (active == Settings && view == View::Display) showBrightness(fields.brightnessValue);
 }
 
 int uiAwakeSeconds() { return AwakeSeconds[awakeMode]; }
@@ -3050,6 +3395,9 @@ void renderNotice(bool arriving) {
   breakDurationMs = n.duration;
   breakLastShown = UINT32_MAX;
   reminder = modalBackdrop();
+  // Withdrawing a stale printer prompt may reveal an older, silent notice.
+  // Only an explicit wake should bring a dialog in front of the clock.
+  if (ambient.digits.layer) lv_obj_move_foreground(ambient.digits.layer);
   auto icon = bellIcon;
   const bool medicine = medicineKind(kind);
   if (kind == 1) {
@@ -3099,6 +3447,12 @@ void renderNotice(bool arriving) {
 #endif
 }
 }  // namespace
+
+void uiCacheAmbient(const WeatherData& weather, const MusicState& current) {
+  if (!ambient.digits.layer) return;
+  weatherData = weather;
+  music = current;
+}
 
 void uiUpdateMusic(const MusicState& state) {
   music = state;
@@ -3601,20 +3955,9 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug, bool aut
   else put(fields.layer, "Layer --");
   centerPrinterMetricLabel(fields.layer, layerTextWidth);
 
-  const float elapsed = printer.printDuration > 0 || printer.totalDuration < 0 ?
-                        printer.printDuration : printer.totalDuration;
-  constexpr float maxDuration = 31536000;
-  const bool validElapsed = hasJob && isfinite(elapsed) && elapsed >= 0 && elapsed < maxDuration;
-  float remaining = validElapsed ? printer.estTime - elapsed : -1;
-  if (validElapsed && (!isfinite(remaining) || remaining <= 0) && elapsed > 0 &&
-      progress >= 0.02f && progress < 1.0f) {
-    remaining = elapsed * (1.0f / progress - 1.0f);
-  }
-  if (printing && remaining > 0) {
-    const uint32_t sampleAge = (sampleCheckedAt - printer.updatedMs) / 1000;
-    remaining -= sampleAge;
-  }
-  const bool validRemaining = isfinite(remaining) && remaining > 0 && remaining < maxDuration;
+  const auto job = printEstimate(printer, hasJob, printing, sampleCheckedAt);
+  const float elapsed = job.elapsed, remaining = job.remaining;
+  const bool validElapsed = job.validElapsed, validRemaining = job.validRemaining;
   if (validElapsed) {
     const auto minutes = static_cast<long>(elapsed / 60);
     format(fields.printTime, "Time %ld:%02ld", minutes / 60, minutes % 60);

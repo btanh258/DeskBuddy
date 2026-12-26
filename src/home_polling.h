@@ -1,7 +1,14 @@
 #pragma once
 #include <cstdint>
 
-enum class HomeView : uint8_t { Hidden, Forecast, Music };
+enum class HomeView : uint8_t { Hidden, Forecast, Music, Ambient, AmbientMusic };
+
+constexpr bool pollMusic(HomeView view) {
+  return view == HomeView::Forecast || view == HomeView::Music || view == HomeView::AmbientMusic;
+}
+constexpr bool pollClimate(HomeView view, bool air) {
+  return view == HomeView::Forecast || (!air && (view == HomeView::Ambient || view == HomeView::AmbientMusic));
+}
 
 // Keep independent ages and failure delays across tab changes and Wi-Fi reconnects.
 struct HomeReadSchedule {
