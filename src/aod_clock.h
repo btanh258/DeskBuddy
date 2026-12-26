@@ -154,7 +154,8 @@ struct Digits {
     const auto& clip = *ctx->clip_area;
     if (clip.y2 < 62 || clip.y1 > 141) return;
     lv_color_t shades[32];
-    for (int k=0; k<32; ++k) shades[k] = lv_color_make(246*k/31,238*k/31,226*k/31);
+    for (int k = 0; k < 32; ++k)
+      shades[k] = lv_color_mix(clock.accent, lv_color_black(), k * 255 / 31);
     lv_draw_img_dsc_t style;
     lv_draw_img_dsc_init(&style);
     int pos = clock.left();

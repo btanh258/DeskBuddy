@@ -1722,7 +1722,8 @@ struct Ambient {
     lv_obj_clean(layer);
     face = next;
     minute = -1;
-    constexpr uint32_t accents[] = {0xFFB773,0xAFDBB0,0x90CAFE,0xF3AAA2,0xC7B4EF};
+    constexpr uint32_t apricot = 0xFFB773;
+    constexpr uint32_t accents[] = {apricot,0xAFDBB0,0x90CAFE,0xFF6868,0xC7B4EF};
     constexpr uint32_t white = 0xF6EEE2, gray = 0xC5C2BB;
     const auto tint = accents[face];
     digits.accent = lv_color_hex(tint);
@@ -1730,26 +1731,29 @@ struct Ambient {
     if (face == aod::Countdown) {
       illustrate(layer, 20, 12, Artwork::Clock);
       put(line(53, 17, 160, tint), "Countdown");
-      date = line(209, 17, 85, gray, LV_TEXT_ALIGN_RIGHT);
-      first = line(8, 165, 304, gray, LV_TEXT_ALIGN_CENTER);
+      date = line(209, 17, 85, white, LV_TEXT_ALIGN_RIGHT);
+      first = line(8, 165, 304, apricot, LV_TEXT_ALIGN_CENTER);
     } else {
-      date = line(5, 18, 310, 0xD2CFC7, LV_TEXT_ALIGN_CENTER);
+      date = line(5, 16, 310, tint, LV_TEXT_ALIGN_CENTER, &desk_font_vi_20);
       if (face == aod::Clock) {
-        weather = box(layer, 36, 168, 35, 35, shadow);
+        // Use the same pixel axis as the clock, even when one side contains a narrow 1.
+        constexpr int axis = aod::Digits::colonX;
+        weather = box(layer, axis - 114, 168, 35, 35, shadow);
         lv_obj_set_style_bg_opa(weather, LV_OPA_TRANSP, 0);
         lv_obj_add_event_cb(weather, drawWeatherGlyph, LV_EVENT_DRAW_MAIN, &glyph);
-        first = line(76, 173, 74, white, LV_TEXT_ALIGN_LEFT, &desk_font_vi_20);
-        color(box(layer, 153, 175, 2, 23, shadow), lv_color_hex(0x474641));
-        illustrate(layer, 166, 171, Artwork::Sleep);
-        second = line(199, 176, 118, gray);
+        first = line(axis - 74, 173, 72, white, LV_TEXT_ALIGN_LEFT, &desk_font_vi_20);
+        color(box(layer, axis - 1, 175, 3, 23, shadow), lv_color_hex(0x474641));
+        const int moonX = axis + (vietnamese() ? 25 : 6);
+        illustrate(layer, moonX, 171, Artwork::Sleep);
+        second = line(moonX + 33, 176, width - moonX - 35, gray);
       } else if (face == aod::Print && printOffline) {
         illustrate(layer, 22, 173, Artwork::Printer);
-        first = line(59, 163, 254, 0xFFB773);
+        first = line(59, 163, 254, apricot);
         put(line(59, 193, 254, gray, LV_TEXT_ALIGN_LEFT, &desk_font_vi_14), "Print status unknown");
       } else if (face == aod::Music) {
         put(line(27, 176, 36, tint, LV_TEXT_ALIGN_LEFT, &desk_font_vi_20), LV_SYMBOL_AUDIO);
-        first = line(66, 163, 236, white, LV_TEXT_ALIGN_LEFT, &desk_font_vi_20);
-        second = line(66, 195, 236, gray);
+        first = line(66, 163, 236, apricot, LV_TEXT_ALIGN_LEFT, &desk_font_vi_20);
+        second = line(66, 195, 236, white);
       } else {
         const bool work = face == aod::Work;
         illustrate(layer, 22, 161, work ? Artwork::Work : Artwork::Printer);
