@@ -45,8 +45,8 @@ struct WeatherData {
 inline int forecastDate(const tm& local) {
   return (local.tm_year + 1900) * 10000 + (local.tm_mon + 1) * 100 + local.tm_mday;
 }
-inline bool weatherFresh(const WeatherData& data, uint32_t now) {
-  return data.ok && data.model == forecastModel.load() && now - data.updatedMs < WeatherFreshMs;
+inline bool weatherFresh(const WeatherData& data, uint32_t now, uint32_t lifetime = WeatherFreshMs) {
+  return data.ok && data.model == forecastModel.load() && now - data.updatedMs < lifetime;
 }
 inline bool airQualityFresh(const WeatherData& data, uint32_t now) {
   return data.aqi >= 0 && now - data.aqiUpdatedMs < AirQualityFreshMs;

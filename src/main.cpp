@@ -109,6 +109,8 @@ std::atomic<DisplayActivity> displayActivity{DisplayActivity::Visible};
 std::atomic<uint32_t> deviceViewGeneration{0};
 // The low three bits encode the active data subscriptions. The generation identifies a new visit.
 std::atomic<uint32_t> homeViewGeneration{0};
+// A change of AOD content can change subscriptions without waking the screen.
+std::atomic<bool> resetAmbientPolling{false};
 HomeView homeView(uint32_t visit) { return static_cast<HomeView>(visit & 7U); }
 std::atomic<uint32_t> printerViewGeneration{0};
 std::atomic<bool> jobIdRequested{false};
@@ -853,6 +855,11 @@ class NetworkService {
     for (;;) {
       maintainConnection();
       refreshIdlePowerPrompt(millis());
+      if (resetAmbientPolling.load()) {
+        resetAmbientPolling.store(false);
+        ambientNestSchedule.reset();
+        climateReads[0].wake();
+      }
       collectInternet();
       if (pendingIdleOff.idlePowerPrompt && (!printerTlsBusy() || plugCommandExpired(millis(), pendingIdleOff.queuedAt))) {
         const Command pending = pendingIdleOff;
@@ -956,6 +963,7 @@ class NetworkService {
   bool clockWasValid = false, mdns = false;
   uint32_t polls[6] = {};
   HomeReadSchedule climateReads[2];
+  AmbientNestSchedule ambientNestSchedule;
   uint32_t seenHomeView = 0;
   uint32_t connectionGeneration = 0;
   PollBackoff printerRetry, musicRetry;
@@ -1147,6 +1155,8 @@ class NetworkService {
     musicRetry.reset();
     const uint32_t now = millis();
     for (unsigned i = 2; i < 6; ++i) polls[i] = now;
+    if (ambientNest(homeView(homeViewGeneration.load())) && ambientNestSchedule.waiting(now))
+      polls[5] = ambientNestSchedule.deadline();
     seenPrinterView = 0;
     printerReadback = verifyPrinterCommand;
     nextPlugCheck = now;
@@ -1473,12 +1483,12 @@ class NetworkService {
     }
   }
 
-  void deferIdleNest(uint32_t now) {
+  void deferIdleNest(uint32_t now, bool confirmedIdle) {
     // No active track. A paused Cast connection would otherwise keep refreshing
     // every ten seconds. Leave the receiver untouched and release our socket.
     releaseMusicStream();
     musicRetry.reset();
-    polls[5] = now + AmbientNestIdleMs;
+    polls[5] = ambientNestSchedule.defer(now, confirmedIdle);
   }
 
   void serviceMusicStream() {
@@ -1494,7 +1504,9 @@ class NetworkService {
     if (event == MusicEvent::Updated) publish(MusicChanged);
     const uint32_t now = millis();
     if (nestIdle(view, network.music.playing)) {
-      deferIdleNest(now);
+      const bool idle = event == MusicEvent::Updated ||
+                        (event == MusicEvent::None && network.music.fresh(now));
+      deferIdleNest(now, idle);
       return;
     }
     if (event == MusicEvent::Reconnect || !network.music.session) {
@@ -1550,8 +1562,9 @@ class NetworkService {
       // A brief failure during playback still gets a fast retry.
       const bool playing = network.music.session && network.music.playing &&
                            now - network.music.sampledAt < MusicFreshMs;
+      if (playing) ambientNestSchedule.reset();
       if (nestIdle(home, playing)) {
-        deferIdleNest(now);
+        deferIdleNest(now, result.success && !result.music.playing);
         return;
       }
       if (musicStream || command) musicRetry.reset();
@@ -1571,7 +1584,10 @@ class NetworkService {
       nextPoll = 0;
       return;
     }
-    climateReads[forecast ? 0 : 1].complete(millis(), result.success, forecast ? WeatherInterval : AirInterval);
+    // Reuse a late response, but don't advance a new visit's idle interval.
+    const auto visit = homeViewGeneration.load();
+    const auto origin = forecast && result.request.homeVisit == visit ? homeView(visit) : HomeView::Forecast;
+    climateReads[forecast ? 0 : 1].complete(millis(), result.success, forecast ? WeatherInterval : AirInterval, origin);
     if (!result.success) return;
     if (forecast) {
       result.data.aqi = cached.aqi;
@@ -1719,12 +1735,14 @@ class NetworkService {
         for (auto& read : climateReads) read.resume();
       }
       // Clock <-> now playing only changes weather eligibility. Do not
-      // replace a pending 2-minute idle deadline with an immediate poll.
+      // replace a pending idle deadline with an immediate poll.
       if (pollMusic(home) && (skipped || !ambientNest(previous) || !ambientNest(home))) {
         refreshDiscovery = !musicStream;
         musicRetry.reset();
-        if (nestIdle(home, network.music.playing) && network.music.fresh(now))
-          deferIdleNest(now);
+        if (ambientNest(home) && ambientNestSchedule.waiting(now))
+          polls[5] = ambientNestSchedule.deadline();
+        else if (nestIdle(home, network.music.playing) && network.music.fresh(now))
+          deferIdleNest(now, true);
         else if (!awaitingMusicStatus && !(ambientNest(home) && musicStream)) polls[5] = now;
         nextPoll = 0;
       }
@@ -2511,6 +2529,7 @@ void loop() {
     wasInDetails = inDetails;
   }
   const bool becameVisible = activity == DisplayActivity::Visible && activity != previousActivity;
+  if (becameVisible) resetAmbientPolling.store(true);
   const auto home = uiHomeView();
   const auto homeVisit = homeViewGeneration.load();
   if (homeView(homeVisit) != home)
@@ -2549,6 +2568,7 @@ void loop() {
   if (periodic) {
     lastSecond = now;
     updateReminders();
+    if (!screenVisible) uiAmbientWorkTick();
     persistUserState();
   }
   if (becameVisible || (screenVisible && periodic)) {

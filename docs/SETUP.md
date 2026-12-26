@@ -56,8 +56,10 @@ Mở **Cài đặt → Chế độ ngủ → Màn hình chờ**. AOD mặc đị
 * **Giữ sáng → Luôn sáng** bỏ qua AOD. **AOD → Luôn** giữ màn hình chờ cho tới khi có thao tác, thông báo đánh thức hoặc máy vào ngủ sâu. AOD không trì hoãn lịch ngủ và không thay thế HUD khi đang dùng GOFA.
 * Trong **Nội dung**, bật hoặc tắt từng loại. Khi nhiều hoạt động trùng nhau, máy ưu tiên đếm ngược đang chạy, phiên in, phiên làm việc rồi nhạc đang phát. Thời gian đếm ngược từ một giờ trở lên hiển thị giờ và phút, dưới một giờ hiển thị phút và giây. Khi rảnh máy hiện giờ, ngày, thời tiết và âm lịch.
 * Khi đang in mà mất liên lạc, AOD ẩn tiến độ cũ và báo **Đang kết nối lại**. Sau 15 giây kể từ lần cập nhật hợp lệ cuối cùng, AOD báo **Máy in mất kết nối** cho đến khi có trạng thái mới hoặc xác nhận ổ cắm đã tắt.
-* Đồng hồ cập nhật khi đổi phút. Khi kết nối bình thường, AOD lấy thời tiết mỗi 30 phút trên màn đồng hồ. Khi phát nhạc, AOD tạm dừng lấy thời tiết. AOD không yêu cầu AQI.
-* Nếu bật mục **Nhạc**, khi đang hiện đồng hồ, DeskBuddy kiểm tra Nest Mini mỗi 2 phút. Bài mới mở từ thiết bị khác có thể mất gần 2 phút mới xuất hiện. Khi phát nhạc, máy nhận sự kiện từ loa và kiểm tra trạng thái mỗi 10 giây.
+* Đồng hồ dùng bộ số lớn theo dáng chữ Trang chủ, với dấu hai chấm cố định ở giữa. Thời gian làm việc và lượng nước chỉ cập nhật khi giá trị hiển thị thay đổi. Tiến độ in cập nhật theo dữ liệu máy in, mốc đổi phút còn lại và thời hạn dữ liệu.
+* Màn đồng hồ giãn các lần lấy thời tiết thành **30 → 45 → 60 phút** khi đọc thành công. Nếu chưa lấy được dữ liệu mới sau 65 phút, AOD hiện `--`. Trang chủ vẫn kiểm tra mỗi 15 phút và ẩn mẫu từ 45 phút trở lên. AOD không lấy AQI và tạm ngừng lấy thời tiết khi hiện nhạc.
+* Nếu bật **Nhạc**, khi Nest Mini rảnh hoặc tạm dừng, khoảng cách giữa các lần kiểm tra trên màn đồng hồ tăng từ **2 → 5 → 30 → 60 phút**. Bài mở từ thiết bị khác có thể xuất hiện chậm gần một giờ hoặc bị bỏ lỡ nếu phát xong giữa hai lần kiểm tra. Khi đã phát hiện nhạc, máy nhận sự kiện từ loa và kiểm tra mỗi 10 giây.
+* Khi màn hình trở lại giao diện chính, cả hai lịch giãn được đặt lại. Để kiểm tra nhạc ngay, mở Trang chủ hoặc trang Nhạc.
 * Các màn đếm ngược, in và làm việc không yêu cầu dữ liệu Trang chủ. AOD giữ đèn nền và ST7789 hoạt động nên sẽ tốn pin hơn tắt hẳn màn.
 
 ## Ngủ sâu

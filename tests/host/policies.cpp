@@ -332,6 +332,9 @@ int main() {
   weather.aqi = 42;
   assert(weatherFresh(weather, weatherSample + WeatherFreshMs - 1));
   assert(!weatherFresh(weather, weatherSample + WeatherFreshMs));
+  assert(weatherFresh(weather, weatherSample + 60U * 60000, AmbientWeatherFreshMs));
+  assert(weatherFresh(weather, weatherSample + 65U * 60000 - 1, AmbientWeatherFreshMs));
+  assert(!weatherFresh(weather, weatherSample + 65U * 60000, AmbientWeatherFreshMs));
   assert(airQualityFresh(weather, weatherSample + AirQualityFreshMs - 1));
   assert(!airQualityFresh(weather, weatherSample + AirQualityFreshMs));
 
@@ -760,7 +763,29 @@ int main() {
   assert(touchReadPeriod(0, false) == 20 && touchReadPeriod(100, true) == 20);
   assert(pollMusic(HomeView::AmbientPlaying) && !pollClimate(HomeView::AmbientPlaying, false));
   assert(!pollClimate(HomeView::AmbientPlaying, true));
-  assert(AmbientNestIdleMs == 120000 && nestIdle(HomeView::AmbientMusic, false));
+  assert(nestIdle(HomeView::AmbientMusic, false));
+  {
+    AmbientNestSchedule idle;
+    uint32_t stamp = UINT32_MAX - 1000;
+    assert(!idle.waiting(stamp));
+    for (unsigned minutes : {2, 5, 30, 60, 60}) {
+      const auto next = idle.defer(stamp, true);
+      assert(next == stamp + minutes * 60000U);
+      assert(idle.waiting(stamp) && idle.waiting(next - 1) && !idle.waiting(next));
+      assert(idle.deadline() == next);
+      stamp = next;
+    }
+    idle.reset();
+    assert(!idle.waiting(stamp));
+    assert(idle.defer(stamp, true) == stamp + 120000);
+    stamp += 120000;
+    assert(idle.defer(stamp, false) == stamp + 120000);
+    stamp += 120000;
+    assert(idle.defer(stamp, true) == stamp + 300000);
+    idle.reset();
+    assert(idle.defer(stamp, false) == stamp + 120000);
+    assert(idle.defer(stamp + 120000, true) == stamp + 240000);
+  }
   assert(nestIdle(HomeView::AmbientPlaying, false) && !nestIdle(HomeView::AmbientMusic, true));
   assert(!nestIdle(HomeView::Music, false));
   {
@@ -772,8 +797,26 @@ int main() {
     assert(!weather.due(start + 900000, HomeView::Ambient));
     assert(!weather.due(start + 1799999, HomeView::AmbientMusic));
     assert(weather.due(start + 1800000, HomeView::Ambient));
+    uint32_t stamp = start;
+    for (unsigned minutes : {30, 45, 60, 60}) {
+      const auto next = stamp + minutes * 60000;
+      assert(!weather.due(next - 1, HomeView::AmbientMusic));
+      assert(weather.due(next, HomeView::Ambient));
+      assert(weather.due(stamp + 900000, HomeView::Forecast));
+      weather.complete(next, true, 900000, HomeView::AmbientMusic);
+      stamp = next;
+    }
+    weather.resume();  // A Wi-Fi reconnect must preserve a successful read.
+    assert(!weather.due(stamp + 1800000, HomeView::Ambient));
+    weather.wake();  // Any foreground tab restarts AOD at 30 minutes.
+    assert(weather.due(stamp + 1800000, HomeView::Ambient));
     weather.complete(0, false, 900000);
     assert(!weather.due(29999, HomeView::Ambient) && weather.due(30000, HomeView::Ambient));
+    weather.complete(30000, true, 900000, HomeView::Ambient);
+    assert(weather.due(1830000, HomeView::Ambient));
+    HomeReadSchedule cold;
+    cold.complete(0, true, 900000, HomeView::AmbientMusic);
+    assert(!cold.due(1799999, HomeView::Ambient) && cold.due(1800000, HomeView::Ambient));
   }
   assert(pollMusic(HomeView::AmbientMusic) && !pollMusic(HomeView::Ambient));
   assert(pollClimate(HomeView::Ambient, false) && !pollClimate(HomeView::Ambient, true));

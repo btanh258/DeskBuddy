@@ -2,7 +2,7 @@
 
 **Màn hình thông minh cho bàn làm việc, kiêm HUD Bluetooth cho ứng dụng GOFA.** DeskBuddy chạy trên ESP32 CYD JC2432W328C, dùng màn hình cảm ứng 320 × 240 và giao diện LVGL bằng tiếng Việt hoặc tiếng Anh. Không cần thẻ nhớ.
 
-[**Tải DeskBuddy 2.8.1**](https://github.com/btanh258/DeskBuddy/releases/latest) · [Cài đặt lần đầu](docs/SETUP.md#nạp-lần-đầu-qua-usb) · [Cập nhật OTA](docs/SETUP.md#cập-nhật) · [Kết nối GOFA](docs/GOFA.md) · [Giấy phép MIT](LICENSE)
+[**Tải DeskBuddy 2.8.2**](https://github.com/btanh258/DeskBuddy/releases/latest) · [Cài đặt lần đầu](docs/SETUP.md#nạp-lần-đầu-qua-usb) · [Cập nhật OTA](docs/SETUP.md#cập-nhật) · [Kết nối GOFA](docs/GOFA.md) · [Giấy phép MIT](LICENSE)
 
 ![Năm tab của DeskBuddy và màn hình Hẹn giờ với dữ liệu minh họa](docs/navigation-pages.png)
 
@@ -51,7 +51,7 @@ GOFA dùng chung giao diện với Trang chủ. Tại **Cài đặt → Cá nhâ
 
 **Chờ tốc độ** nghĩa là Bluetooth vẫn kết nối nhưng chưa có tốc độ mới. HUD tự hiện lại khi dữ liệu trở về. Khi mất Bluetooth, HUD tự phát tín hiệu để điện thoại tìm lại. Việc nối lại do ứng dụng quyết định. HUD còn thử nghiệm, hãy đối chiếu với đồng hồ xe và biển báo thực tế.
 
-[Ghép nối và xử lý sự cố](docs/GOFA.md) · [Tải demo HTML ngoại tuyến](https://github.com/btanh258/DeskBuddy/releases/download/v2.8.1/gofa-demo.html) · [Nghe mẫu cảnh báo](docs/gofa-alert-B-rapid.wav)
+[Ghép nối và xử lý sự cố](docs/GOFA.md) · [Tải demo HTML ngoại tuyến](https://github.com/btanh258/DeskBuddy/releases/download/v2.8.2/gofa-demo.html) · [Nghe mẫu cảnh báo](docs/gofa-alert-B-rapid.wav)
 
 ## Phát triển và kiểm thử
 
@@ -59,7 +59,7 @@ Dùng PlatformIO Core hoặc VS Code với PlatformIO. Chạy lệnh từ thư m
 
 | Mục tiêu | Lệnh build |
 | --- | --- |
-| CYD với GOFA, cấu hình dùng cho bản 2.8.1 | `pio run -c platformio.gofa.ini -e desk-buddy-gofa-test` |
+| CYD với GOFA, cấu hình dùng cho bản 2.8.2 | `pio run -c platformio.gofa.ini -e desk-buddy-gofa-test` |
 | CYD cơ bản, không kèm HUD | `pio run -e desk-buddy-cyd` |
 | Mô phỏng giao diện trong Wokwi | `pio run -e desk-buddy-wokwi` |
 

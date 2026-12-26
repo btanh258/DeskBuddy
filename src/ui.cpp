@@ -1677,6 +1677,19 @@ struct Ambient {
   uint32_t started = 0, lastUpdate = 0, refreshIn = 0;
   bool trackingPrint = false, printOffline = false;
   uint32_t lastPrintAt = 0;
+  long workMinute = -1, nextCountdown = 0;
+  int water = -1;
+  bool pausedWork = false;
+
+  // The work clock need not line up with the wall clock. Compare the displayed
+  // values after workTick1s, including pauses and the daily water reset.
+  void checkWork() {
+    if (!digits.layer || !aod::settings.shows(aod::Work)) return;
+    if (face == aod::Work) {
+      if (!g_work.running || g_work.paused != pausedWork ||
+          g_work.sitSec / 60 != workMinute || g_work.waterGlasses != water) refreshIn = 0;
+    } else if (g_work.running && (face == aod::Clock || face == aod::Music)) refreshIn = 0;
+  }
 
   void printerChanged(const PrinterData& p, uint32_t now) {
     const bool wasTracked = trackingPrint;
@@ -1686,7 +1699,10 @@ struct Ambient {
       trackingPrint = p.jobActive && p.klippyReady && !p.error;
       if (trackingPrint) lastPrintAt = p.updatedMs;
     }
-    if (wasTracked || trackingPrint) refreshIn = 0;
+    if (digits.layer && face != aod::Countdown && aod::settings.shows(aod::Print) &&
+        (wasTracked || trackingPrint) && (wasTracked != trackingPrint ||
+         p.updatedMs != printerData.updatedMs || p.ok != printerData.ok || p.issue != printerData.issue))
+      refreshIn = 0;
   }
 
   time_t minute = -1;
@@ -1755,20 +1771,23 @@ struct Ambient {
   }
 
   void refresh(uint32_t now, bool force = false) {
-    if (!digits.layer || (!force && now - lastUpdate < refreshIn)) return;
+    if (!digits.layer) return;
+    if (!force && now - lastUpdate < refreshIn &&
+        (face != aod::Countdown || (g_timer.cdRunning && g_timer.cdLeftSec > nextCountdown))) return;
     lastUpdate = now;
     const auto& p = printerData;
     const bool live = printerSampleFresh(p, now) && p.klippyReady && p.jobActive && !p.error;
     const auto next = aod::settings.choose(g_timer.cdRunning, live || trackingPrint,
                                            g_work.running, music.playing && music.fresh(now));
     const bool offline = next == aod::Print && !live;
-    if (force || next != face || offline != printOffline) {
+    const bool changed = force || next != face || offline != printOffline;
+    if (changed) {
       printOffline = offline;
       layout(next);
     }
     // The main loop signals minute changes (including NTP corrections).
     // New samples and freshness deadlines wake a stationary clock earlier.
-    refreshIn = face == aod::Clock || face == aod::Music || offline ? 60000 : 1000;
+    refreshIn = 60000;
     const auto wall = time(nullptr);
     if (minute != wall / 60) {
       minute = wall / 60;
@@ -1799,8 +1818,8 @@ struct Ambient {
       }
     }
     if (face == aod::Clock) {
-      const bool valid = weatherFresh(weatherData, now) && isfinite(weatherData.temp);
-      if (valid) refreshIn = std::min(refreshIn, WeatherFreshMs - (now-weatherData.updatedMs));
+      const bool valid = weatherFresh(weatherData, now, AmbientWeatherFreshMs) && isfinite(weatherData.temp);
+      if (valid) refreshIn = std::min(refreshIn, AmbientWeatherFreshMs - (now-weatherData.updatedMs));
       if (valid) format(first, "%.0f%s", weatherData.temp, Celsius);
       else put(first, "--");
       const auto icon = valid ? glyphForCode(weatherData.code) : WeatherGlyph::None;
@@ -1808,6 +1827,8 @@ struct Ambient {
     } else if (face == aod::Countdown) {
       const long left = g_timer.cdLeftSec, total = max(1L, g_timer.cdTotalSec);
       const long shown = left >= 3600 ? (left + 59) / 60 : left;
+      // Change at the next displayed minute, including the switch to 59:59.
+      nextCountdown = left > 3600 ? (shown - 1) * 60 : left - 1;
       digits.update(shown / 60, shown % 60);
       if (left >= 3600) format(first, localized("Hours : minutes  /  %ld min","Giờ : phút  /  %ld phút"), total / 60);
       else if (total % 60) format(first, localized("Timer %ld min %ld s","Hẹn giờ %ld phút %ld giây"), total / 60, total % 60);
@@ -1818,10 +1839,18 @@ struct Ambient {
       putRaw(first, *music.title ? music.title : tr("Music"));
       putRaw(second, *music.artist ? music.artist : "Nest Mini");
     } else if (face == aod::Work) {
-      put(first, g_work.paused ? "Paused" : "Work");
-      const long minutes = g_work.sitSec / 60;
-      format(second, localized("%ld h %02ld min", "%ld giờ %02ld phút"), minutes / 60, minutes % 60);
-      format(detail, "Water %d/%d", g_work.waterGlasses, WORK_WATER_GOAL);
+      if (changed || pausedWork != g_work.paused) {
+        pausedWork = g_work.paused;
+        put(first, pausedWork ? "Paused" : "Work");
+      }
+      if (changed || workMinute != g_work.sitSec / 60) {
+        workMinute = g_work.sitSec / 60;
+        format(second, localized("%ld h %02ld min", "%ld giờ %02ld phút"), workMinute / 60, workMinute % 60);
+      }
+      if (changed || water != g_work.waterGlasses) {
+        water = g_work.waterGlasses;
+        format(detail, "Water %d/%d", water, WORK_WATER_GOAL);
+      }
     } else if (printOffline) {
       const uint32_t age = now-lastPrintAt;
       if (age < PrinterFreshMs) refreshIn = PrinterFreshMs-age;
@@ -1832,7 +1861,11 @@ struct Ambient {
       put(first, paused ? "Paused" : "Printing");
       const auto job = printEstimate(p, true, !paused, now);
       if (job.validRemaining && !paused) {
-        const long minutes = ceilf(job.remaining / 60);
+        // Advance the rounded ETA only at its own minute boundary or expiry.
+        const uint32_t seconds = uint32_t(ceilf(job.remaining));
+        const uint32_t etaChange = ((seconds - 1) % 60 + 1) * 1000 - (now - p.updatedMs) % 1000;
+        refreshIn = std::min(refreshIn, etaChange);
+        const long minutes = (seconds + 59) / 60;
         format(second, localized("%ld h %02ld min left", "Còn %ld giờ %02ld phút"), minutes / 60, minutes % 60);
       } else put(second, "--");
       const float pct = p.progress >= 0 ? p.progress : p.fileProgress;
@@ -3492,6 +3525,8 @@ void renderNotice(bool arriving) {
 }
 }  // namespace
 
+void uiAmbientWorkTick() { ambient.checkWork(); }
+
 void uiAmbientMinute() {
   if (ambient.digits.layer) ambient.refreshIn = 0;
 }
@@ -3499,9 +3534,12 @@ void uiAmbientMinute() {
 void uiCacheAmbient(const WeatherData& weather, const MusicState& current) {
   if (!ambient.digits.layer) return;
   if (weather.updatedMs != weatherData.updatedMs || weather.ok != weatherData.ok ||
-      (current.playing && current.session) || ambient.face == aod::Music)
-    ambient.refreshIn = 0;
-  weatherData = weather;
+      weather.model != weatherData.model) {
+    weatherData = weather;
+    if (ambient.face == aod::Clock) ambient.refreshIn = 0;
+  }
+  if (ambient.face == aod::Music || (ambient.face == aod::Clock && current.playing &&
+      current.session && aod::settings.shows(aod::Music))) ambient.refreshIn = 0;
   music = current;
 }
 
@@ -3941,16 +3979,13 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug, bool aut
   if (printerSupersedesCompletion(printer, millis())) {
     withdrawNotices(PrintCompleteReminder, automatic);
   }
-  if (active == Lights && fields.power) uiUpdateLights(bulbData, switchData, plug);
+  if (!backlightSleeping && active == Lights && fields.power) uiUpdateLights(bulbData, switchData, plug);
   if (active != Printer || (!fields.printerState && !fields.cancelButton)) return;
   const uint32_t sampleCheckedAt = millis();
   const bool fresh = printerSampleFresh(printer, sampleCheckedAt);
   // The idle polling interval while dark can outlive a valid sample.
   // Evaluate its age when visible. Actual read failures still follow the normal path.
   if (backlightSleeping && printer.ok && printer.powerOffSafe && !fresh) return;
-  printerRenderedFresh = fresh;
-  const bool plugFresh = plugSampleFresh(plug, sampleCheckedAt, PlugDisplayFreshMs);
-  plugPowerRenderedFresh = plugFresh;
   const char* unavailable = printer.issue == PrinterIssue::Unauthorized ? "Moonraker auth failed" :
                             printer.issue == PrinterIssue::NotConfigured ? "Printer not configured" : "Printer offline";
   if (!fresh && printer.issue == PrinterIssue::None) {
@@ -3962,6 +3997,12 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug, bool aut
     printerLossStarted = printerLossConfirmed = false;
     if (printer.issue == PrinterIssue::PowerOff) unavailable = plug.ok ? "Printer power off" : "Plug offline";
   }
+  // Keep loss and notification handling live. paintNetwork replays pending
+  // samples on wake, so skip the hidden printer tab's text and layout work.
+  if (backlightSleeping) return;
+  printerRenderedFresh = fresh;
+  const bool plugFresh = plugSampleFresh(plug, sampleCheckedAt, PlugDisplayFreshMs);
+  plugPowerRenderedFresh = plugFresh;
   if (!fresh && checkingPrinterPlug) unavailable = "Checking plug i7...";
   const bool available = fresh && printer.klippyReady;
   const bool paused = available && strcmp(printer.state, "paused") == 0;
