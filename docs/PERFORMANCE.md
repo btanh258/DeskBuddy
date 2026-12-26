@@ -24,6 +24,6 @@ Khi đo trên máy in thật, ưu tiên kiểm tra trạng thái và tương tá
 
 CI Build ghi dung lượng binary CYD và số byte còn lại trong slot OTA nhỏ nhất vào phần tổng kết. Khi có phiên bản cơ sở, CI build phiên bản đó với cùng khóa thử nghiệm để báo chênh lệch dung lượng.
 
-**Dung lượng bản có GOFA** được đo riêng trong [Release](RUNNER.md#phát-hành). Bản build cục bộ 2.8.3 dự kiến chiếm 1.961.830 trong 1.966.080 byte mỗi phân vùng OTA, gồm 134 byte chữ ký và thông tin đi kèm, còn 4.250 byte. Bản có GOFA ghi mã lỗi TLS dạng thập phân và hex trên Serial để tiết kiệm flash cho AOD. Việc kiểm tra chứng chỉ và chữ ký OTA giữ nguyên. Kiểm tra lại từng bản build vì tùy chọn biên dịch và cấu hình riêng có thể thay đổi kích thước.
+**Dung lượng bản có GOFA** được đo riêng trong [Release](RUNNER.md#phát-hành). Bản build cục bộ 2.8.4 dự kiến chiếm 1.961.830 trong 1.966.080 byte mỗi phân vùng OTA, gồm 134 byte chữ ký và thông tin đi kèm, còn 4.250 byte. Bản có GOFA ghi mã lỗi TLS dạng thập phân và hex trên Serial để tiết kiệm flash cho AOD. Việc kiểm tra chứng chỉ và chữ ký OTA giữ nguyên. Kiểm tra lại từng bản build vì tùy chọn biên dịch và cấu hình riêng có thể thay đổi kích thước.
 
 Khi kiểm tra bộ nhớ, thử lại thời tiết, AQI và GitHub OTA trước và sau một phiên HUD. Đọc [chẩn đoán qua Wi-Fi](GOFA.md#chẩn-đoán-qua-wi-fi) sau khi chạy thử. Đóng Web OTA trước khi đo lại kết nối Nest Mini.

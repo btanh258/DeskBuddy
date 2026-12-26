@@ -1723,7 +1723,7 @@ struct Ambient {
     face = next;
     minute = -1;
     constexpr uint32_t apricot = 0xFFB773;
-    constexpr uint32_t accents[] = {apricot,0xAFDBB0,0x90CAFE,0xFF6868,0xC7B4EF};
+    constexpr uint32_t accents[] = {apricot,0xAFDBB0,0x90CAFE,0xFF6868,0xE88CFF};
     constexpr uint32_t white = 0xF6EEE2, gray = 0xC5C2BB;
     const auto tint = accents[face];
     digits.accent = lv_color_hex(tint);
