@@ -23,6 +23,7 @@ bool uiViewingPrinterDetails();
 bool uiViewingDevices();
 void uiWakeForUser();
 HomeView uiHomeView();
+void uiAmbientMinute();
 void uiCacheAmbient(const WeatherData& weather, const MusicState& current);
 bool uiCanResumeAfterAlarm();
 bool uiInactiveForNightSleep(uint32_t now);

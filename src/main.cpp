@@ -1473,9 +1473,18 @@ class NetworkService {
     }
   }
 
+  void deferIdleNest(uint32_t now) {
+    // No active track. A paused Cast connection would otherwise keep refreshing
+    // every ten seconds. Leave the receiver untouched and release our socket.
+    releaseMusicStream();
+    musicRetry.reset();
+    polls[5] = now + AmbientNestIdleMs;
+  }
+
   void serviceMusicStream() {
     if (!musicStream) return;
-    if (!online || !pollMusic(homeView(homeViewGeneration.load())) ||
+    const auto view = homeView(homeViewGeneration.load());
+    if (!online || !pollMusic(view) ||
         githubCheckPending || githubInstallPending || web.isOpen()) {
       releaseMusicStream();
       return;
@@ -1484,6 +1493,10 @@ class NetworkService {
     const auto event = receiveNestMusic(*musicStream, network.music);
     if (event == MusicEvent::Updated) publish(MusicChanged);
     const uint32_t now = millis();
+    if (nestIdle(view, network.music.playing)) {
+      deferIdleNest(now);
+      return;
+    }
     if (event == MusicEvent::Reconnect || !network.music.session) {
       if (event == MusicEvent::Reconnect) musicConnectionLost();
       releaseMusicStream();
@@ -1515,7 +1528,11 @@ class NetworkService {
       return;
     }
     if (result.request.kind == InternetPoll::Music) {
-      if (result.request.homeVisit != homeViewGeneration.load()) {
+      const auto visit = homeViewGeneration.load();
+      const auto home = homeView(visit);
+      const bool sameAmbientSession = ambientNest(home) && ambientNest(homeView(result.request.homeVisit)) &&
+          ((visit & ~7U) - (result.request.homeVisit & ~7U) == 8U);
+      if (result.request.homeVisit != visit && !sameAmbientSession) {
         closeNestMusic(result.stream);
         return;
       }
@@ -1529,6 +1546,14 @@ class NetworkService {
         publish(MusicChanged);
       } else musicConnectionLost();
       if (command && !result.success) notify("Music control unavailable", ToastSound::Silent);
+      const auto now = millis();
+      // A brief failure during playback still gets a fast retry.
+      const bool playing = network.music.session && network.music.playing &&
+                           now - network.music.sampledAt < MusicFreshMs;
+      if (nestIdle(home, playing)) {
+        deferIdleNest(now);
+        return;
+      }
       if (musicStream || command) musicRetry.reset();
       uint32_t interval = 0;
       if (musicStream) interval = 10 * Second;
@@ -1683,7 +1708,9 @@ class NetworkService {
     const auto home = homeView(homeVisit);
     if (seenHomeView != homeVisit) {
       // The UI may leave and return while a synchronous LAN read occupies this task.
-      if (!pollMusic(home) || (homeVisit >> 3) - (seenHomeView >> 3) > 1) {
+      const auto previous = homeView(seenHomeView);
+      const bool skipped = (homeVisit & ~7U) - (seenHomeView & ~7U) != 8U;
+      if (!pollMusic(home) || skipped) {
         releaseMusicStream();
         musicConnectionLost();
       }
@@ -1691,10 +1718,14 @@ class NetworkService {
       if (home == HomeView::Forecast) {
         for (auto& read : climateReads) read.resume();
       }
-      if (pollMusic(home)) {
+      // Clock <-> now playing only changes weather eligibility. Do not
+      // replace a pending 2-minute idle deadline with an immediate poll.
+      if (pollMusic(home) && (skipped || !ambientNest(previous) || !ambientNest(home))) {
         refreshDiscovery = !musicStream;
         musicRetry.reset();
-        if (!awaitingMusicStatus) polls[5] = now;
+        if (nestIdle(home, network.music.playing) && network.music.fresh(now))
+          deferIdleNest(now);
+        else if (!awaitingMusicStatus && !(ambientNest(home) && musicStream)) polls[5] = now;
         nextPoll = 0;
       }
     }
@@ -1757,7 +1788,7 @@ class NetworkService {
     // Start the active-session refresh before synchronous local-device polls.
     // Leave the shared worker available when a weather or air sample is due.
     if (!musicStream && network.music.session && mdns && pollMusic(home) && due(now, polls[5]) &&
-        !(clockReady() && ((pollClimate(home, false) && climateReads[0].due(now)) ||
+        !(clockReady() && ((pollClimate(home, false) && climateReads[0].due(now, home)) ||
                             (pollClimate(home, true) && climateReads[1].due(now))))) {
       if (requestInternet(InternetPoll::Music)) polls[5] = now + 2000;
     }
@@ -1798,7 +1829,7 @@ class NetworkService {
       if (index < 2 && !clockValid) continue;
 #endif
       if (index < 2) {
-        if (!pollClimate(home, index == 1) || !climateReads[index].due(now)) continue;
+        if (!pollClimate(home, index == 1) || !climateReads[index].due(now, home)) continue;
         const auto kind = index == 0 ? InternetPoll::Weather : InternetPoll::AirQuality;
         if (!requestInternet(kind)) continue;
       } else if (index == 5) {
@@ -2499,6 +2530,7 @@ void loop() {
   const bool periodic = now - lastSecond >= Second;
   const time_t wallTime = time(nullptr);
   if (wallTime != lastQuietCheck) {
+    if (wallTime / 60 != lastQuietCheck / 60) uiAmbientMinute();
     lastQuietCheck = wallTime;
     quietHours = printerQuietHours(wallTime);
     if (quietHours) {

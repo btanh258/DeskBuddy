@@ -1,5 +1,6 @@
 #include "notification_wake.h"
 #include "aod.h"
+#include "panel.h"
 #include "bounded_http_client.h"
 #include "poll_backoff.h"
 #include "home_polling.h"
@@ -65,8 +66,8 @@ int main() {
     assert(brightnessPercent(brightnessPosition(percent)) == percent);
     assert(bulbBrightnessPercent(10 + percent * 990 / 100) == percent);
   }
-  // Match LVGL's pointer rounding on the 270 px bulb and backlight tracks.
-  for (int low : {0, 10}) {
+  // Match LVGL's pointer rounding on the 270 px bulb, AOD and display tracks.
+  for (int low : {0, 5, 10}) {
     int hits[101] = {};
     const int start = brightnessPosition(low);
     const int range = brightnessPosition(100) - start;
@@ -755,6 +756,25 @@ int main() {
   loadUserState();
   assert(!g_work.meds[0].enabled && !g_work.meds[1].enabled);
   assert(!pollMusic(HomeView::Hidden) && !pollClimate(HomeView::Hidden, false));
+  assert(touchReadPeriod(10, true) == 20 && touchReadPeriod(10, false) == 15);
+  assert(touchReadPeriod(0, false) == 20 && touchReadPeriod(100, true) == 20);
+  assert(pollMusic(HomeView::AmbientPlaying) && !pollClimate(HomeView::AmbientPlaying, false));
+  assert(!pollClimate(HomeView::AmbientPlaying, true));
+  assert(AmbientNestIdleMs == 120000 && nestIdle(HomeView::AmbientMusic, false));
+  assert(nestIdle(HomeView::AmbientPlaying, false) && !nestIdle(HomeView::AmbientMusic, true));
+  assert(!nestIdle(HomeView::Music, false));
+  {
+    HomeReadSchedule weather;
+    constexpr uint32_t start = UINT32_MAX - 99;
+    assert(weather.due(0, HomeView::Ambient));
+    weather.complete(start, true, 900000);
+    assert(weather.due(start + 900000, HomeView::Forecast));
+    assert(!weather.due(start + 900000, HomeView::Ambient));
+    assert(!weather.due(start + 1799999, HomeView::AmbientMusic));
+    assert(weather.due(start + 1800000, HomeView::Ambient));
+    weather.complete(0, false, 900000);
+    assert(!weather.due(29999, HomeView::Ambient) && weather.due(30000, HomeView::Ambient));
+  }
   assert(pollMusic(HomeView::AmbientMusic) && !pollMusic(HomeView::Ambient));
   assert(pollClimate(HomeView::Ambient, false) && !pollClimate(HomeView::Ambient, true));
   assert(pollClimate(HomeView::AmbientMusic, false) && !pollClimate(HomeView::AmbientMusic, true));

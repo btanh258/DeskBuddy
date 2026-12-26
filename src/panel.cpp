@@ -253,7 +253,7 @@ void panelBegin() {
   lv_timer_set_period(pointer.read_timer, TouchReadScreenOnMs);
 }
 
-void panelBacklight(int percent) {
+void panelBacklight(int percent, bool ambient) {
   const bool on = percent > 0;
 #ifndef DESKBUDDY_WOKWI
   const uint8_t duty = map(constrain(percent, 0, 100), 0, 100, 0, 255);
@@ -268,9 +268,10 @@ void panelBacklight(int percent) {
   ledcWrite(backlightPin, duty);
 #endif
 #endif
+  // AOD and normal UI both light the panel but use different touch periods.
+  lv_timer_set_period(pointer.read_timer, touchReadPeriod(percent, ambient));
   if (backlightOn == on) return;
   backlightOn = on;
-  lv_timer_set_period(pointer.read_timer, on ? TouchReadScreenOnMs : TouchReadScreenOffMs);
   // LVGL invalidations resume the refresh timer, so pause both while dark.
   lv_disp_enable_invalidation(nullptr, on);
   auto* refresh = _lv_disp_get_refr_timer(nullptr);

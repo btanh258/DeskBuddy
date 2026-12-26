@@ -8,6 +8,7 @@
 #endif
 #include "lunar_calendar.h"
 #include "ui_icons.h"
+#include "leaf_clock.h"
 #include "ui_language.h"
 #include "ui_theme.h"
 #include "panel.h"
@@ -442,6 +443,7 @@ void format(lv_obj_t* object, const char* fmt, Args... args) {
 }
 
 constexpr ColoredIcon backIcon{LV_SYMBOL_LEFT, accent};
+constexpr ColoredIcon awakeIcon{LV_SYMBOL_EYE_OPEN, amber};
 constexpr ColoredIcon soundIcon{LV_SYMBOL_VOLUME_MID, purple}, wifiIcon{LV_SYMBOL_WIFI, blue};
 constexpr ColoredIcon updateIcon{LV_SYMBOL_DOWNLOAD, amber}, bellIcon{LV_SYMBOL_BELL, amber};
 constexpr ColoredIcon eyeIcon{LV_SYMBOL_EYE_OPEN, accent}, waterIcon{LV_SYMBOL_TINT, blue};
@@ -849,6 +851,14 @@ void drawArtwork(lv_event_t* event) {
       shape(4, 12, 20, 4, 2, primary);
       shape(4, 18, 20, 4, 2, gold);
       break;
+    case Artwork::Ambient: {
+      lv_draw_img_dsc_t style;
+      lv_draw_img_dsc_init(&style);
+      style.recolor = lv_color_hex(night ? 0x68D990 : 0x187440);
+      style.recolor_opa = LV_OPA_COVER;
+      lv_draw_img(draw, &style, &bounds, &leafClock);
+      break;
+    }
     case Artwork::Work:
       shape(3, 5, 22, 15, 3, primary);
       shape(6, 8, 16, 9, 1, inset);
@@ -1010,8 +1020,9 @@ void viewIcon(lv_obj_t* parent, View icon, int x, int y) {
     case View::Display: iconLabel(parent, x, y, soundIcon); break;
     case View::Wifi: iconLabel(parent, x, y, wifiIcon); break;
     case View::Update: iconLabel(parent, x, y, updateIcon); break;
-    case View::Awake: case View::Schedule: illustrate(parent,x,y,Artwork::Clock); break;
-    case View::Aod: illustrate(parent, x, y, Artwork::Work); break;
+    case View::Awake: iconLabel(parent, x, y, awakeIcon); break;
+    case View::Schedule: illustrate(parent,x,y,Artwork::Clock); break;
+    case View::Aod: illustrate(parent, x, y, Artwork::Ambient); break;
     case View::AodContent: iconLabel(parent,x,y,{LV_SYMBOL_LIST, accent}); break;
     case View::SleepSettings: illustrate(parent, x, y, Artwork::Sleep); break;
     case View::Language: iconLabel(parent, x, y, languageIcon); break;
@@ -1663,7 +1674,21 @@ struct Ambient {
   aod::Digits digits;
   aod::Face face = aod::Clock;
   bool preview = false;
-  uint32_t started = 0, lastUpdate = 0;
+  uint32_t started = 0, lastUpdate = 0, refreshIn = 0;
+  bool trackingPrint = false, printOffline = false;
+  uint32_t lastPrintAt = 0;
+
+  void printerChanged(const PrinterData& p, uint32_t now) {
+    const bool wasTracked = trackingPrint;
+    if (p.issue == PrinterIssue::PowerOff || p.issue == PrinterIssue::NotConfigured) {
+      trackingPrint = false;
+    } else if (printerSampleFresh(p, now)) {
+      trackingPrint = p.jobActive && p.klippyReady && !p.error;
+      if (trackingPrint) lastPrintAt = p.updatedMs;
+    }
+    if (wasTracked || trackingPrint) refreshIn = 0;
+  }
+
   time_t minute = -1;
   lv_obj_t *date, *first, *second, *detail, *progress, *weather;
   WeatherGlyph glyph = WeatherGlyph::None;
@@ -1701,6 +1726,10 @@ struct Ambient {
         color(box(layer, 153, 175, 2, 23, shadow), lv_color_hex(0x474641));
         illustrate(layer, 166, 171, Artwork::Sleep);
         second = line(199, 176, 118, gray);
+      } else if (face == aod::Print && printOffline) {
+        illustrate(layer, 22, 173, Artwork::Printer);
+        first = line(59, 163, 254, 0xFFB773);
+        put(line(59, 193, 254, gray, LV_TEXT_ALIGN_LEFT, &desk_font_vi_14), "Print status unknown");
       } else if (face == aod::Music) {
         put(line(27, 176, 36, tint, LV_TEXT_ALIGN_LEFT, &desk_font_vi_20), LV_SYMBOL_AUDIO);
         first = line(66, 163, 236, white, LV_TEXT_ALIGN_LEFT, &desk_font_vi_20);
@@ -1717,7 +1746,7 @@ struct Ambient {
         } else detail = line(241, 196, 58, tint, LV_TEXT_ALIGN_RIGHT);
       }
     }
-    if (face == aod::Print || face == aod::Countdown) {
+    if ((face == aod::Print && !printOffline) || face == aod::Countdown) {
       const int w = face == aod::Print ? 212 : 268;
       color(box(layer, 26, 204, w, 5, shadow, 2), lv_color_hex(0x292C2B));
       progress = box(layer, 26, 204, 0, 5, shadow, 2);
@@ -1726,13 +1755,20 @@ struct Ambient {
   }
 
   void refresh(uint32_t now, bool force = false) {
-    if (!digits.layer || (!force && now - lastUpdate < 1000)) return;
+    if (!digits.layer || (!force && now - lastUpdate < refreshIn)) return;
     lastUpdate = now;
     const auto& p = printerData;
-    const auto next = aod::settings.choose(g_timer.cdRunning,
-        printerSampleFresh(p, now) && p.klippyReady && p.jobActive && !p.error,
-        g_work.running, music.playing && music.fresh(now));
-    if (force || next != face) layout(next);
+    const bool live = printerSampleFresh(p, now) && p.klippyReady && p.jobActive && !p.error;
+    const auto next = aod::settings.choose(g_timer.cdRunning, live || trackingPrint,
+                                           g_work.running, music.playing && music.fresh(now));
+    const bool offline = next == aod::Print && !live;
+    if (force || next != face || offline != printOffline) {
+      printOffline = offline;
+      layout(next);
+    }
+    // The main loop signals minute changes (including NTP corrections).
+    // New samples and freshness deadlines wake a stationary clock earlier.
+    refreshIn = face == aod::Clock || face == aod::Music || offline ? 60000 : 1000;
     const auto wall = time(nullptr);
     if (minute != wall / 60) {
       minute = wall / 60;
@@ -1764,6 +1800,7 @@ struct Ambient {
     }
     if (face == aod::Clock) {
       const bool valid = weatherFresh(weatherData, now) && isfinite(weatherData.temp);
+      if (valid) refreshIn = std::min(refreshIn, WeatherFreshMs - (now-weatherData.updatedMs));
       if (valid) format(first, "%.0f%s", weatherData.temp, Celsius);
       else put(first, "--");
       const auto icon = valid ? glyphForCode(weatherData.code) : WeatherGlyph::None;
@@ -1777,6 +1814,7 @@ struct Ambient {
       else format(first, localized("Timer %ld min","Hẹn giờ %ld phút"), total / 60);
       lv_obj_set_width(progress, 268 * left / total);
     } else if (face == aod::Music) {
+      refreshIn = MusicFreshMs - (now-music.sampledAt);
       putRaw(first, *music.title ? music.title : tr("Music"));
       putRaw(second, *music.artist ? music.artist : "Nest Mini");
     } else if (face == aod::Work) {
@@ -1784,7 +1822,12 @@ struct Ambient {
       const long minutes = g_work.sitSec / 60;
       format(second, localized("%ld h %02ld min", "%ld giờ %02ld phút"), minutes / 60, minutes % 60);
       format(detail, "Water %d/%d", g_work.waterGlasses, WORK_WATER_GOAL);
+    } else if (printOffline) {
+      const uint32_t age = now-lastPrintAt;
+      if (age < PrinterFreshMs) refreshIn = PrinterFreshMs-age;
+      put(first, age < PrinterFreshMs ? "Reconnecting..." : "Printer offline");
     } else {
+      refreshIn = std::min(refreshIn, PrinterFreshMs - (now-p.updatedMs));
       const bool paused = !strcmp(p.state, "paused");
       put(first, paused ? "Paused" : "Printing");
       const auto job = printEstimate(p, true, !paused, now);
@@ -1808,7 +1851,7 @@ struct Ambient {
     color(digits.layer, lv_color_black());
     lv_obj_add_event_cb(digits.layer, aod::Digits::draw, LV_EVENT_DRAW_MAIN, &digits);
     refresh(started, true);
-    panelBacklight(aod::settings.brightness);
+    panelBacklight(aod::settings.brightness, true);
   }
 
   void close() {
@@ -1854,12 +1897,12 @@ void sleepSettings() {
   const int awake = uiAwakeSeconds();
   if (view == View::SleepSettings) {
     header("Sleep mode");
-    auto* hold = viewButton("Keep screen on", 8, 60, 148, 56, View::Awake, surface, {LV_SYMBOL_EYE_OPEN, amber});
+    auto* hold = viewButton("Keep screen on", 8, 60, 148, 56, View::Awake, surface, awakeIcon);
     smallCaption(hold, 6);
     auto* duration = label(hold, "Awake Always", 2, 28, 144, &lv_font_montserrat_16, accent, LV_TEXT_ALIGN_CENTER);
     if (awake) format(duration, "%d s", awake);
     auto* aodButton = viewButton("Screen saver", 164, 60, 148, 56, View::Aod);
-    illustrate(aodButton, 4, 1, Artwork::Work);
+    illustrate(aodButton, 4, 1, Artwork::Ambient);
     lv_obj_set_width(smallCaption(aodButton, 6), 115);
     lv_obj_align(lv_obj_get_child(aodButton, 0), LV_ALIGN_TOP_LEFT, 29, 6);
     auto* info = label(aodButton, "AOD paused", 2, 28, 144, &lv_font_montserrat_16, accent, LV_TEXT_ALIGN_CENTER);
@@ -3095,7 +3138,8 @@ bool uiViewingPrinter() { return active == Printer; }
 HomeView uiHomeView() {
   if (backlightSleeping) {
     if (!ambient.digits.layer || ambient.preview) return HomeView::Hidden;
-    if (ambient.face != aod::Clock && ambient.face != aod::Music) return HomeView::Hidden;
+    if (ambient.face == aod::Music) return HomeView::AmbientPlaying;
+    if (ambient.face != aod::Clock) return HomeView::Hidden;
     return aod::settings.shows(aod::Music) ? HomeView::AmbientMusic : HomeView::Ambient;
   }
 #ifdef DESKBUDDY_GOFA
@@ -3137,7 +3181,7 @@ bool uiBlocksScheduledSleep(bool settingsIdle) {
 
 void uiSetSleepBacklight(bool entering) {
   panelBacklight(entering ? 0 : ambient.digits.layer ? aod::settings.brightness :
-                 backlightSleeping ? 0 : displayBrightness);
+                 backlightSleeping ? 0 : displayBrightness, ambient.digits.layer != nullptr);
 }
 
 bool uiSleepGestureInProgress() { return touchDown || wakingTouch; }
@@ -3448,8 +3492,15 @@ void renderNotice(bool arriving) {
 }
 }  // namespace
 
+void uiAmbientMinute() {
+  if (ambient.digits.layer) ambient.refreshIn = 0;
+}
+
 void uiCacheAmbient(const WeatherData& weather, const MusicState& current) {
   if (!ambient.digits.layer) return;
+  if (weather.updatedMs != weatherData.updatedMs || weather.ok != weatherData.ok ||
+      (current.playing && current.session) || ambient.face == aod::Music)
+    ambient.refreshIn = 0;
   weatherData = weather;
   music = current;
 }
@@ -3884,6 +3935,7 @@ void uiUpdatePrinter(const PrinterData& printer, const PlugState& plug, bool aut
     latestStatus[0] = 0;
   if (printer.ok && !printer.error && *printer.message)
     strlcpy(latestStatus, printer.message, sizeof(latestStatus));
+  ambient.printerChanged(printer, millis());
   printerData = printer;
   plugData = plug;
   if (printerSupersedesCompletion(printer, millis())) {

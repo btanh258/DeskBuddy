@@ -1,10 +1,19 @@
 #pragma once
 #include <cstdint>
 
-enum class HomeView : uint8_t { Hidden, Forecast, Music, Ambient, AmbientMusic };
+enum class HomeView : uint8_t { Hidden, Forecast, Music, Ambient, AmbientMusic, AmbientPlaying };
+
+constexpr bool ambientNest(HomeView view) {
+  return view == HomeView::AmbientMusic || view == HomeView::AmbientPlaying;
+}
+constexpr uint32_t AmbientNestIdleMs = 120000;
+constexpr uint32_t AmbientWeatherMs = 1800000;
+constexpr bool nestIdle(HomeView view, bool playing) {
+  return ambientNest(view) && !playing;
+}
 
 constexpr bool pollMusic(HomeView view) {
-  return view == HomeView::Forecast || view == HomeView::Music || view == HomeView::AmbientMusic;
+  return view == HomeView::Forecast || view == HomeView::Music || ambientNest(view);
 }
 constexpr bool pollClimate(HomeView view, bool air) {
   return view == HomeView::Forecast || (!air && (view == HomeView::Ambient || view == HomeView::AmbientMusic));
@@ -15,7 +24,12 @@ struct HomeReadSchedule {
   uint32_t completedAt = 0, interval = 0;
   unsigned failures = 0;
 
-  bool due(uint32_t now) const { return now - completedAt >= interval; }
+  bool due(uint32_t now, HomeView view = HomeView::Forecast) const {
+    // Extend successful forecast samples only while on the ambient clock.
+    // Returning to Home must immediately recover its normal 15-minute cadence.
+    const bool ambient = view == HomeView::Ambient || view == HomeView::AmbientMusic;
+    return now - completedAt >= (ambient && interval && !failures ? AmbientWeatherMs : interval);
+  }
 
   // Retry a failed request on return to Home or Wi-Fi recovery. Never
   // discard a successful sample or poll more than once per ten seconds.

@@ -36,7 +36,7 @@ Kết nối [Wi-Fi](#mạng-và-dữ-liệu), chọn **Settings → Language →
 
 **Cài đặt → Cá nhân hóa** điều chỉnh độ sáng, âm lượng và xoay 180°. Trong **Chế độ ngủ → Giữ sáng**, chọn 5, 10, 15, 30 giây hoặc luôn sáng. Máy mới dùng 30 giây. Máy nâng cấp giữ lựa chọn đã lưu.
 
-Khi màn sáng hoặc đang hiển thị AOD, DeskBuddy đọc cảm ứng mỗi 15 ms. Khi đèn nền tắt nhưng máy còn thức, chu kỳ thử nghiệm là 20 ms. Lần chạm đầu chỉ bật sáng màn hình và khôi phục chu kỳ 15 ms. Trong giấc ngủ sâu, máy dừng đọc cảm ứng.
+Khi dùng giao diện chính, DeskBuddy đọc cảm ứng mỗi 15 ms. Khi hiển thị AOD hoặc khi đèn nền tắt mà máy còn thức, chu kỳ là 20 ms. Lần chạm đầu chỉ bật sáng màn hình và khôi phục chu kỳ 15 ms. Trong giấc ngủ sâu, máy dừng đọc cảm ứng.
 
 Khi máy thức, LED mặt trước sáng xanh lá dịu. LED chuyển sang **xanh dương sáng đều** khi có tác vụ chặn ngủ sâu, kể cả ban ngày. Ví dụ, đếm ngược đang chạy, bấm giờ đang chạy, cổng cấu hình Wi-Fi hoặc Web OTA đang mở, firmware đang kiểm tra, cài đặt hay chờ xác nhận, hoặc dịch vụ mạng đang bận xử lý yêu cầu. Cả hai màu dùng PWM 0,5%. Khi có hộp thoại hoặc thông báo ngắn, LED ưu tiên nháy xanh lá (sáng 0,5 giây, tắt 0,5 giây), kể cả khi đèn nền tắt. Đóng thông báo cuối cùng, LED trở về xanh dương nếu vẫn còn tác vụ chặn, hoặc xanh lá nếu đã hết. Trong giấc ngủ sâu, LED đỏ sáng mờ.
 
@@ -48,14 +48,17 @@ Khi màn tối, báo mất Wi-Fi và thông điệp trạng thái thường củ
 
 ## Màn hình chờ AOD
 
-Mở **Cài đặt → Chế độ ngủ → Màn hình chờ**. AOD mặc định **Tắt**. Chọn **1 phút**, **5 phút**, **15 phút** hoặc **Luôn**. Độ sáng AOD điều chỉnh riêng từ 5% đến 100%, mặc định 10%. **Xem thử** dùng dữ liệu hiện có và tự đóng sau 15 giây. Chạm để quay lại sớm.
+Mở **Cài đặt → Chế độ ngủ → Màn hình chờ**. AOD mặc định **Tắt**. Chọn **1 phút**, **5 phút**, **15 phút** hoặc **Luôn**. Độ sáng AOD điều chỉnh riêng từ 5% đến 100%, mặc định 10%. Thanh trượt ưu tiên các mốc 5% và vẫn cho chọn từng 1%. **Xem thử** dùng dữ liệu hiện có và tự đóng sau 15 giây. Chạm để quay lại sớm.
 
 ![Menu ngủ và năm chế độ AOD trên LVGL với dữ liệu mẫu](aod.png)
 
 * Với **Giữ sáng 30 giây** và **AOD 5 phút**, sau 30 giây không thao tác DeskBuddy chuyển sang AOD. Sau 5 phút nữa máy tắt đèn nền và cho ST7789 ngủ. Chạm lần đầu để trở lại đúng trang đang mở. Lời nhắc mới có thể đánh thức màn hình như trước.
 * **Giữ sáng → Luôn sáng** bỏ qua AOD. **AOD → Luôn** giữ màn hình chờ cho tới khi có thao tác, thông báo đánh thức hoặc máy vào ngủ sâu. AOD không trì hoãn lịch ngủ và không thay thế HUD khi đang dùng GOFA.
 * Trong **Nội dung**, bật hoặc tắt từng loại. Khi nhiều hoạt động trùng nhau, máy ưu tiên đếm ngược đang chạy, phiên in, phiên làm việc rồi nhạc đang phát. Thời gian đếm ngược từ một giờ trở lên hiển thị giờ và phút, dưới một giờ hiển thị phút và giây. Khi rảnh máy hiện giờ, ngày, thời tiết và âm lịch.
-* Khi AOD hoạt động, các tab dùng lịch đọc nền. Màn đồng hồ và nhạc cập nhật thời tiết khi đến hạn, bỏ qua AQI và chỉ kiểm tra Nest khi bật mục Nhạc. Các màn đếm ngược, in và làm việc không yêu cầu dữ liệu Trang chủ. AOD giữ đèn nền và ST7789 hoạt động nên sẽ tốn pin hơn tắt hẳn màn.
+* Khi đang in mà mất liên lạc, AOD ẩn tiến độ cũ và báo **Đang kết nối lại**. Sau 15 giây kể từ lần cập nhật hợp lệ cuối cùng, AOD báo **Máy in mất kết nối** cho đến khi có trạng thái mới hoặc xác nhận ổ cắm đã tắt.
+* Đồng hồ cập nhật khi đổi phút. Khi kết nối bình thường, AOD lấy thời tiết mỗi 30 phút trên màn đồng hồ. Khi phát nhạc, AOD tạm dừng lấy thời tiết. AOD không yêu cầu AQI.
+* Nếu bật mục **Nhạc**, khi đang hiện đồng hồ, DeskBuddy kiểm tra Nest Mini mỗi 2 phút. Bài mới mở từ thiết bị khác có thể mất gần 2 phút mới xuất hiện. Khi phát nhạc, máy nhận sự kiện từ loa và kiểm tra trạng thái mỗi 10 giây.
+* Các màn đếm ngược, in và làm việc không yêu cầu dữ liệu Trang chủ. AOD giữ đèn nền và ST7789 hoạt động nên sẽ tốn pin hơn tắt hẳn màn.
 
 ## Ngủ sâu
 

@@ -302,6 +302,7 @@ constexpr Translation translations[] = {
     {"Print Plate Detection", "Đang dò bàn in", "Detecting build plate"},
     {"Print complete", "Đã in xong"},
     {"Print details", "Chi tiết in"},
+    {"Print status unknown", "Chưa rõ trạng thái in"},
     {"Printer address", "Địa chỉ máy in"},
     {"Printer did not accept the command", "Máy in từ chối yêu cầu.", "Printer rejected the request."},
     {"Printer error", "Máy in báo lỗi"},
